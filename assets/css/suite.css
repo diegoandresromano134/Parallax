@@ -9,6 +9,9 @@
   color: #06121a; background: var(--grad);
 }
 .container.narrow { max-width: 880px; }
+.form-ok { padding: 10px 12px; border-radius: 10px; font-size: 13.5px; color: #bff6fb; background: var(--cyan-a10); border: 1px solid rgba(63, 230, 245, 0.35); }
+.aviso-flotante { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 300; max-width: min(520px, calc(100vw - 32px)); padding: 14px 18px; border-radius: 14px; background: #14171d; border: 1px solid rgba(63, 230, 245, 0.4); box-shadow: var(--shadow), var(--glow-cyan); font-size: 14.5px; }
+.aviso-flotante.is-mal { border-color: rgba(224, 76, 240, 0.5); box-shadow: var(--shadow), var(--glow-magenta); }
 .lnk { color: var(--cyan); text-decoration: underline; text-underline-offset: 3px; }
 
 /* ---------- Hero ---------- */

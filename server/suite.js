@@ -16,6 +16,12 @@
      SUITE_BASE_URL              URL pública (https) para los retornos de pago
      SUITE_PRECIO_ARS            Precio mensual del Plan Ejecutivo (20000)
      MP_ACCESS_TOKEN · MP_WEBHOOK_SECRET   Mercado Pago
+     MAIL_URL · MAIL_FROM        Correo saliente (ver server/correo.js)
+     SUITE_ARCA_CUIT · SUITE_ARCA_CERT · SUITE_ARCA_KEY · SUITE_ARCA_PUNTO_VENTA
+     · SUITE_ARCA_PRODUCCION     Facturación PROPIA del servicio (la factura que
+                                 PARALLAX Suite le emite a cada suscriptor)
+     SUITE_EMISOR_IVA            Condición del operador (Responsable Inscripto)
+     SUITE_IVA                   Alícuota de IVA incluida en el precio (21)
    ========================================================================== */
 'use strict';
 
@@ -25,6 +31,8 @@ const crypto = require('crypto');
 const { abrirCuenta, readJson, writeJsonAtomic, hashPassword, uid } = require('./cuenta.js');
 const arcaLib = require('./arca.js');
 const mercadopago = require('./mercadopago.js');
+const correoLib = require('./correo.js');
+const reglas = require('../assets/js/core/reglas.js');
 
 const DAY = 86400000;
 const TRIAL_DIAS = 14;
@@ -32,6 +40,9 @@ const GRACIA_DIAS = 3;
 const MAX_ABONOS_BASE = 5;
 const RE_ID = /^t_[a-f0-9]{16}$/;
 const RE_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+/** Versión vigente de los Términos y la Política de Privacidad (ver terminos.html y privacidad.html). */
+const LEGAL_VERSION = '2026-11';
+const sha = (t) => crypto.createHash('sha256').update(String(t)).digest('hex');
 
 const slugDe = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'coworking';
 const iso = (ms) => new Date(ms).toISOString();
@@ -51,6 +62,20 @@ function crear({ dataDir, cookieSecure }) {
     webhookSecret: process.env.MP_WEBHOOK_SECRET || '',
     apiUrl: process.env.MP_API_URL || ''
   });
+
+  const correo = correoLib.crear({ dataDir });
+  const EMISOR_IVA = process.env.SUITE_EMISOR_IVA || 'Responsable Inscripto';
+  const IVA = process.env.SUITE_IVA === undefined ? 21 : Number(process.env.SUITE_IVA);
+
+  /** Facturación propia del servicio: el CUIT, el certificado y el punto de venta son los del OPERADOR. */
+  const leer = (f) => { try { return f ? fs.readFileSync(f, 'utf8') : ''; } catch (e) { return ''; } };
+  const arcaPlataforma = arcaLib.crear(() => ({
+    cuit: String(process.env.SUITE_ARCA_CUIT || '').replace(/\D/g, ''),
+    certPem: leer(process.env.SUITE_ARCA_CERT),
+    keyPem: leer(process.env.SUITE_ARCA_KEY),
+    ptoVta: Number(process.env.SUITE_ARCA_PUNTO_VENTA) || 0,
+    produccion: process.env.SUITE_ARCA_PRODUCCION === '1'
+  }));
 
   /* ---------- Clave de cifrado de claves privadas ---------- */
   function claveMaestra() {
@@ -106,6 +131,11 @@ function crear({ dataDir, cookieSecure }) {
       solicitudPendiente: !!a.keyEnc && !a.certPem, conexionProbada: a.probadoEn || null, conexionOk: !!a.probadoOk
     };
   }
+  const resumenFactura = (f) => ({
+    id: f.id, numero: f.numero, fecha: f.fecha, total: f.total, estado: f.estado, error: f.estado === 'error' ? f.error : undefined,
+    letra: f.factura ? f.factura.letra : null, puntoVenta: f.factura ? f.factura.puntoVenta : null, comprobante: f.factura ? f.factura.numero : null,
+    cae: f.factura ? f.factura.cae : null, entorno: f.factura ? f.factura.entorno : null
+  });
   /** Datos de la cuenta que se envían al navegador (sin secretos). */
   function cuentaPublica(T) {
     const c = reg(T.id);
@@ -117,6 +147,10 @@ function crear({ dataDir, cookieSecure }) {
       trialHasta: c.trialHasta || null, proximoCobro: c.proximoCobro || null, creado: c.creado,
       pagos: (c.pagos || []).slice(0, 24), tickets: (c.tickets || []).slice(-20),
       cobro: { disponible: mp.configurado(), precioArs: PRECIO, suscripcionMp: !!(c.mp && c.mp.preapprovalId), estadoMp: (c.mp && c.mp.status) || null },
+      emailVerificado: c.emailVerificado !== false,
+      legal: { versionVigente: LEGAL_VERSION, aceptada: (c.aceptoTerminos && c.aceptoTerminos.version) || null },
+      facturacion: c.facturacion || {},
+      facturasServicio: (c.facturasServicio || []).slice().reverse().slice(0, 24).map(resumenFactura),
       arca: arcaPublico(c)
     };
   }
@@ -165,7 +199,49 @@ function crear({ dataDir, cookieSecure }) {
     return c ? cuenta(c.id) : null;
   }
 
-  function crearCuenta({ coworking, duenio, email, password }) {
+  /* ---------- Códigos de un solo uso (verificación de email y recuperación) ---------- */
+  function nuevoCodigo(horas) {
+    const token = crypto.randomBytes(32).toString('base64url');
+    return { token, h: sha(token), exp: Date.now() + horas * 3600000 };
+  }
+  function guardarCodigo(c, tipo, cod) {
+    c.codigos = c.codigos || {};
+    c.codigos[tipo] = { h: cod.h, exp: cod.exp };
+    guardarRegistro();
+  }
+  function cuentaPorCodigo(tipo, token) {
+    if (!token) return null;
+    const h = sha(token);
+    return registro.find((c) => c.codigos && c.codigos[tipo] && c.codigos[tipo].h === h && c.codigos[tipo].exp > Date.now()) || null;
+  }
+  const origenDe = (req) => BASE_URL || `${req.headers['x-forwarded-proto'] || 'http'}://${req.headers['x-forwarded-host'] || req.headers.host}`;
+
+  async function enviarVerificacion(c, origen) {
+    const cod = nuevoCodigo(24 * 7);
+    guardarCodigo(c, 'verif', cod);
+    const url = `${origen}/suite.html?verificar=${cod.token}`;
+    const parrafos = [`Hola ${c.duenio}, creaste la cuenta de ${c.nombre} en PARALLAX Suite.`, 'Confirmá tu email para poder activar el Plan Ejecutivo y conectar la facturación AFIP. El enlace vale 7 días.'];
+    return correo.enviar({
+      to: c.email, subject: 'Confirmá tu email · PARALLAX Suite',
+      text: `${parrafos.join('\n\n')}\n\nConfirmar mi email: ${url}\n\nSi no fuiste vos, ignorá este mensaje.`,
+      html: correoLib.plantilla({ titulo: 'Confirmá tu email', parrafos, boton: { texto: 'Confirmar mi email', url } })
+    });
+  }
+
+  async function enviarRecuperacion(c, origen) {
+    const cod = nuevoCodigo(1);
+    guardarCodigo(c, 'reset', cod);
+    const url = `${origen}/suite.html?restablecer=${cod.token}`;
+    const parrafos = [`Recibimos un pedido para restablecer la contraseña de ${c.nombre} en PARALLAX Suite.`, 'El enlace vale 1 hora y se puede usar una sola vez.'];
+    return correo.enviar({
+      to: c.email, subject: 'Restablecer tu contraseña · PARALLAX Suite',
+      text: `${parrafos.join('\n\n')}\n\nElegir una contraseña nueva: ${url}\n\nSi no fuiste vos, ignorá este mensaje: tu contraseña no cambia.`,
+      html: correoLib.plantilla({ titulo: 'Restablecer tu contraseña', parrafos, boton: { texto: 'Elegir una contraseña nueva', url }, pie: 'Si no fuiste vos, ignorá este mensaje: tu contraseña no cambia.' })
+    });
+  }
+
+  function crearCuenta({ coworking, duenio, email, password, acepto, ip }) {
+    if (acepto !== true) throw Object.assign(new Error('Para crear la cuenta tenés que aceptar los Términos y la Política de Privacidad.'), { status: 400 });
     const e = String(email || '').trim().toLowerCase();
     const nombre = String(coworking || '').trim().slice(0, 80);
     if (nombre.length < 2) throw Object.assign(new Error('Ingresá el nombre de tu coworking.'), { status: 400 });
@@ -180,12 +256,17 @@ function crear({ dataDir, cookieSecure }) {
     const rec = {
       id, slug, nombre, duenio: String(duenio || '').trim().slice(0, 80) || nombre, email: e,
       plan: 'ejecutivo', estado: 'trial', trialHasta: iso(hoy0() + TRIAL_DIAS * DAY), proximoCobro: null,
-      creado: iso(ahora), pagos: [], tickets: [], mp: {}, arca: {}
+      creado: iso(ahora), pagos: [], tickets: [], mp: {}, arca: {},
+      emailVerificado: false, aceptoTerminos: { version: LEGAL_VERSION, fecha: iso(ahora), ip: String(ip || '').slice(0, 64) },
+      facturacion: {}, facturasServicio: []
     };
     registro.push(rec);
     guardarRegistro();
     const T = cuenta(id);
-    T.users.push(Object.assign({ id: uid('usr'), usuario: e, rol: 'admin', nombre: rec.duenio, activo: true, creadoEn: iso(ahora) }, hashPassword(password)));
+    const duenioUser = Object.assign({ id: uid('usr'), usuario: e, rol: 'admin', nombre: rec.duenio, activo: true, creadoEn: iso(ahora) }, hashPassword(password));
+    T.users.push(duenioUser);
+    rec.duenioUserId = duenioUser.id;
+    guardarRegistro();
     T.saveUsers();
     // Configuración inicial: el nombre comercial ya queda cargado
     T.db.config = { prestador: { nombre, razonSocial: '', cuit: '', condicionIva: 'Responsable Inscripto', domicilio: '', email: e }, inicializado: false };
@@ -197,8 +278,70 @@ function crear({ dataDir, cookieSecure }) {
   function registrarPago(c, { mpId, monto, fecha, estado }) {
     c.pagos = c.pagos || [];
     if (mpId && c.pagos.some((p) => p.mpId === String(mpId))) return;
-    c.pagos.unshift({ id: `pg_${crypto.randomBytes(4).toString('hex')}`, fecha: fecha || iso(Date.now()), concepto: 'Suscripción Plan Ejecutivo', ars: monto || PRECIO, usd: 15, medio: 'Mercado Pago', mpId: mpId ? String(mpId) : null, estado: estado || 'acreditado' });
+    const pago = { id: `pg_${crypto.randomBytes(4).toString('hex')}`, fecha: fecha || iso(Date.now()), concepto: 'Suscripción Plan Ejecutivo', ars: monto || PRECIO, usd: 15, medio: 'Mercado Pago', mpId: mpId ? String(mpId) : null, estado: estado || 'acreditado' };
+    c.pagos.unshift(pago);
+    crearFacturaServicio(c, pago);
+    procesarFacturas(c).catch((e) => console.error('[factura del servicio]', e.message));
   }
+
+  /* ---------- Facturación propia del servicio ---------- */
+  const r2 = (n) => Math.round(Number(n) * 100) / 100;
+  const enProceso = new Set();
+
+  function crearFacturaServicio(c, pago) {
+    c.facturasServicio = c.facturasServicio || [];
+    if (c.facturasServicio.some((f) => f.pagoId === pago.id)) return null;
+    const n = c.facturasServicio.length + 1;
+    const total = r2(pago.ars);
+    const rec = {
+      id: `fs_${crypto.randomBytes(6).toString('hex')}`, numero: `FS-${String(n).padStart(4, '0')}`, fecha: new Date().toISOString().slice(0, 10),
+      concepto: 'Suscripción mensual PARALLAX Suite · Plan Ejecutivo', total, pagoId: pago.id, estado: 'pendiente-datos', creadoEn: iso(Date.now())
+    };
+    c.facturasServicio.push(rec);
+    guardarRegistro();
+    return rec;
+  }
+
+  /** Emite las facturas pendientes de una cuenta (si ya cargó sus datos fiscales y el operador configuró ARCA). */
+  async function procesarFacturas(c, origen) {
+    const f = c.facturacion || {};
+    for (const rec of (c.facturasServicio || [])) {
+      if (rec.estado === 'emitida' || enProceso.has(rec.id)) continue;
+      if (!f.cuit || !f.razonSocial) { rec.estado = 'pendiente-datos'; continue; }
+      if (arcaPlataforma.estado().configurado === false) { rec.estado = 'pendiente-emision'; rec.error = 'El operador todavía no configuró su certificado de ARCA.'; continue; }
+      enProceso.add(rec.id);
+      try {
+        const emisorRI = EMISOR_IVA === 'Responsable Inscripto';
+        const total = rec.total;
+        const neto = emisorRI ? r2(total / (1 + IVA / 100)) : total;
+        const iva = emisorRI ? r2(total - neto) : 0;
+        const d = new Date(`${rec.fecha}T12:00:00`);
+        const desde = `${rec.fecha.slice(0, 8)}01`;
+        const hasta = new Date(d.getFullYear(), d.getMonth() + 1, 0).toISOString().slice(0, 10);
+        const loc = { id: c.id, nombreComercial: c.nombre, razonSocial: f.razonSocial, cuit: f.cuit, condicionIva: f.condicionIva || 'Responsable Inscripto', domicilio: f.domicilio || '' };
+        const db = { config: { prestador: { nombre: 'PARALLAX Suite', condicionIva: EMISOR_IVA, cuit: String(process.env.SUITE_ARCA_CUIT || '').replace(/\D/g, '') }, cobros: { diaVencimiento: 10 } }, locatarios: [loc], resumenes: [] };
+        const resumen = { id: rec.id, estado: 'emitido', periodo: rec.fecha.slice(0, 7), locatarioId: c.id, snapshot: { locatario: loc, desde, hasta, totales: { subtotal: neto, iva, total, alicuota: IVA } } };
+        rec.factura = await arcaPlataforma.facturar(db, resumen, { id: rec.id });
+        rec.estado = 'emitida';
+        delete rec.error;
+        guardarRegistro();
+        if (origen !== null) {
+          const fa = rec.factura;
+          const nro = `${String(fa.puntoVenta).padStart(4, '0')}-${String(fa.numero).padStart(8, '0')}`;
+          const parrafos = [`Emitimos la Factura ${fa.letra} ${nro} por ${rec.concepto}.`, `Importe: $ ${rec.total.toLocaleString('es-AR', { minimumFractionDigits: 2 })} · CAE ${fa.cae}.`, 'Podés verla y descargarla desde «Suscripción y marca» en tu panel.'];
+          correo.enviar({ to: c.email, subject: `Factura ${fa.letra} ${nro} · PARALLAX Suite`, text: parrafos.join('\n\n'), html: correoLib.plantilla({ titulo: 'Tu factura está lista', parrafos }) });
+        }
+      } catch (e) {
+        rec.estado = 'error';
+        rec.error = e.message;
+        guardarRegistro();
+      } finally { enProceso.delete(rec.id); }
+    }
+  }
+
+  // Reintenta cada hora las facturas pendientes o con error
+  const reintentos = setInterval(() => { registro.forEach((c) => { if ((c.facturasServicio || []).some((x) => x.estado === 'error' || x.estado === 'pendiente-emision')) procesarFacturas(c).catch(() => {}); }); }, 3600000);
+  reintentos.unref();
 
   /** Aplica a la cuenta el estado que informa Mercado Pago para su suscripción. */
   function aplicarSuscripcion(c, s) {
@@ -249,7 +392,7 @@ function crear({ dataDir, cookieSecure }) {
 
   /* ---------- Rutas /api/suite/* ---------- */
   async function handle(x) {
-    const { req, res, url, p, ses, ip, json, fail, readJsonBody, limited, createSession, cookieHeader, SESSION_TTL } = x;
+    const { req, res, url, p, ses, ip, json, fail, readJsonBody, limited, createSession, cookieHeader, SESSION_TTL, revocarSesiones } = x;
     const ruta = p.replace(/^suite\//, '');
     const m = req.method;
 
@@ -258,10 +401,49 @@ function crear({ dataDir, cookieSecure }) {
       if (limited(`registro:${ip}`, 6, 60 * 60000)) return fail(res, 429, 'Demasiados registros desde tu conexión. Probá más tarde.');
       const b = await readJsonBody(req, 16 * 1024);
       try {
-        const T = crearCuenta({ coworking: b.coworking, duenio: b.duenio, email: b.email, password: b.password });
+        const T = crearCuenta({ coworking: b.coworking, duenio: b.duenio, email: b.email, password: b.password, acepto: b.acepto, ip });
         const admin = T.users[0];
+        enviarVerificacion(reg(T.id), origenDe(req)).catch(() => {});
         return json(res, 201, { cuenta: cuentaPublica(T), usuario: x.publicUser(admin) }, { 'Set-Cookie': cookieHeader(createSession(T, admin.id), SESSION_TTL / 1000) });
       } catch (e) { return fail(res, e.status || 400, e.message); }
+    }
+
+    // Confirmación de email (enlace del correo)
+    if (ruta === 'verificar' && m === 'POST') {
+      if (limited(`verificar:${ip}`, 30, 60 * 60000)) return fail(res, 429, 'Demasiados intentos. Probá más tarde.');
+      const b = await readJsonBody(req, 4 * 1024);
+      const c = cuentaPorCodigo('verif', b.token);
+      if (!c) return fail(res, 400, 'El enlace no es válido o venció. Pedí uno nuevo desde tu panel.');
+      c.emailVerificado = true;
+      delete c.codigos.verif;
+      guardarRegistro();
+      return json(res, 200, { ok: true });
+    }
+
+    // Recuperación de contraseña: la respuesta es siempre la misma, exista o no la cuenta
+    if (ruta === 'recuperar' && m === 'POST') {
+      const b = await readJsonBody(req, 4 * 1024);
+      const e = String(b.email || '').trim().toLowerCase();
+      if (limited(`recuperar:${ip}`, 10, 60 * 60000) || limited(`recuperar:${e}`, 3, 60 * 60000)) return fail(res, 429, 'Pediste demasiados enlaces. Probá más tarde.');
+      const c = registro.find((x) => x.email.toLowerCase() === e);
+      if (c) enviarRecuperacion(c, origenDe(req)).catch(() => {});
+      return json(res, 200, { ok: true });
+    }
+    if (ruta === 'restablecer' && m === 'POST') {
+      if (limited(`restablecer:${ip}`, 20, 60 * 60000)) return fail(res, 429, 'Demasiados intentos. Probá más tarde.');
+      const b = await readJsonBody(req, 4 * 1024);
+      if (String(b.password || '').length < 8) return fail(res, 400, 'La contraseña debe tener al menos 8 caracteres.');
+      const c = cuentaPorCodigo('reset', b.token);
+      if (!c) return fail(res, 400, 'El enlace no es válido o venció. Pedí uno nuevo.');
+      const T = cuenta(c.id);
+      const u = T.users.find((x) => x.id === c.duenioUserId) || T.users.find((x) => x.rol === 'admin');
+      Object.assign(u, hashPassword(b.password));
+      T.saveUsers();
+      delete c.codigos.reset;
+      c.emailVerificado = true; // recibió el correo: queda verificado
+      guardarRegistro();
+      revocarSesiones(c.id, u.id); // cierra cualquier sesión abierta con la contraseña anterior
+      return json(res, 200, { ok: true });
     }
 
     if (ruta === 'webhook/mercadopago' && m === 'POST') {
@@ -299,7 +481,39 @@ function crear({ dataDir, cookieSecure }) {
     }
 
     // Suscripción
+    if (ruta === 'verificacion/reenviar' && m === 'POST') {
+      if (c.emailVerificado !== false) return json(res, 200, { ok: true, yaVerificado: true });
+      if (limited(`reenviar:${c.id}`, 3, 60 * 60000)) return fail(res, 429, 'Ya pediste varios correos. Revisá tu bandeja o probá más tarde.');
+      const r = await enviarVerificacion(c, origenDe(req));
+      return json(res, 200, { ok: true, enviado: r.enviado, desarrollo: !!r.desarrollo });
+    }
+
+    // Datos fiscales del suscriptor para recibir la factura del servicio
+    if (ruta === 'facturacion/datos' && m === 'POST') {
+      const b = await readJsonBody(req, 8 * 1024);
+      const cuit = String(b.cuit || '').replace(/\D/g, '');
+      if (cuit.length !== 11) return fail(res, 400, 'El CUIT debe tener 11 dígitos.');
+      const razonSocial = String(b.razonSocial || '').trim().slice(0, 120);
+      if (razonSocial.length < 2) return fail(res, 400, 'Ingresá la razón social.');
+      const cond = ['Responsable Inscripto', 'Monotributo', 'Exento', 'Consumidor Final'].includes(b.condicionIva) ? b.condicionIva : 'Responsable Inscripto';
+      c.facturacion = { cuit, razonSocial, condicionIva: cond, domicilio: String(b.domicilio || '').trim().slice(0, 160) };
+      guardarRegistro();
+      await procesarFacturas(c, origenDe(req));
+      return json(res, 200, { cuenta: cuentaPublica(T) });
+    }
+    const mFac = ruta.match(/^facturas\/(fs_[a-f0-9]+)$/);
+    if (mFac && m === 'GET') {
+      const f = (c.facturasServicio || []).find((x) => x.id === mFac[1]);
+      if (!f) return fail(res, 404, 'Comprobante no encontrado.');
+      return json(res, 200, { factura: f, receptor: c.facturacion || {}, emisor: { nombre: 'PARALLAX Suite', condicionIva: EMISOR_IVA, cuit: String(process.env.SUITE_ARCA_CUIT || '') } });
+    }
+    if (ruta === 'facturas/reintentar' && m === 'POST') {
+      await procesarFacturas(c, origenDe(req));
+      return json(res, 200, { cuenta: cuentaPublica(T) });
+    }
+
     if (ruta === 'suscripcion/iniciar' && m === 'POST') {
+      if (c.emailVerificado === false) return fail(res, 403, 'Confirmá tu email antes de activar el Plan Ejecutivo. Te enviamos un enlace al registrarte.');
       if (!mp.configurado()) return fail(res, 503, 'El cobro no está configurado en este servidor (falta MP_ACCESS_TOKEN).');
       const b = await readJsonBody(req, 16 * 1024);
       const email = String(b.emailMercadoPago || c.email).trim();
@@ -344,6 +558,7 @@ function crear({ dataDir, cookieSecure }) {
       const ef = efectivo(c);
       if (ef.bloqueada) return fail(res, 402, 'Suscripción impaga: Gestoría suspendida.');
       if (ef.plan !== 'ejecutivo') return fail(res, 403, 'La facturación AFIP está disponible en el Plan Ejecutivo.');
+      if (c.emailVerificado === false) return fail(res, 403, 'Confirmá tu email antes de conectar la facturación AFIP.');
       c.arca = c.arca || {};
       const a = c.arca;
       const sub = ruta.slice(5);
@@ -419,7 +634,7 @@ function crear({ dataDir, cookieSecure }) {
   }
 
   void cookieSecure;
-  return { cuenta, cuentaPublica, cuentaParaIngreso, arcaDe, guardia, contarAbonos, validarOps, handle, efectivo, _reg: reg, _registro: () => registro, _procesarAviso: procesarAviso };
+  return { cuenta, cuentaPublica, cuentaParaIngreso, arcaDe, guardia, contarAbonos, validarOps, handle, efectivo, LEGAL_VERSION, _reg: reg, _registro: () => registro, _procesarAviso: procesarAviso, _procesarFacturas: procesarFacturas };
 }
 
 module.exports = { crear };

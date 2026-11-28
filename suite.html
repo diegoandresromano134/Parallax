@@ -317,7 +317,7 @@
           <p class="small text-2">Software de Gestoría para dueños de coworking.</p>
         </div>
         <nav class="footer-nav" aria-label="Pie de página">
-          <a href="#solucion">La solución</a><a href="#precios">Precios</a><a href="#preguntas">Preguntas</a><a href="index.html">Parallax Coworking</a>
+          <a href="#solucion">La solución</a><a href="#precios">Precios</a><a href="#preguntas">Preguntas</a><a href="terminos.html">Términos</a><a href="privacidad.html">Privacidad</a><a href="index.html">Parallax Coworking</a>
         </nav>
       </div>
       <p class="footer-legal">© <span id="year"></span> PARALLAX Suite. <span id="legal-demo">Demostración con datos ilustrativos: el registro, el ingreso y el cobro de la suscripción son simulados y quedan solo en este navegador.</span></p>
@@ -337,6 +337,7 @@
       <div class="field"><label for="rg-nom">Tu nombre</label><input class="input" id="rg-nom" name="duenio" autocomplete="name" placeholder="Nombre y apellido"></div>
       <div class="field"><label for="rg-mail">Email<span class="req">*</span></label><input class="input" id="rg-mail" name="email" type="email" autocomplete="email" required placeholder="vos@tucoworking.com"></div>
       <div class="field"><label for="rg-pass">Contraseña<span class="req">*</span></label><input class="input" id="rg-pass" name="password" type="password" autocomplete="new-password" minlength="8" required><span class="hint">Mínimo 8 caracteres.</span></div>
+      <label class="check"><input type="checkbox" name="acepto" id="rg-acepto" required><span>Acepto los <a href="terminos.html" target="_blank" rel="noopener" class="lnk">Términos y Condiciones</a> y la <a href="privacidad.html" target="_blank" rel="noopener" class="lnk">Política de Privacidad</a>.</span></label>
       <p class="form-error" id="rg-err" role="alert" hidden></p>
       <button class="btn btn-primary btn-lg btn-block" type="submit">Crear mi cuenta y entrar <svg class="i"><use href="#i-arrow-right"/></svg></button>
       <p class="tiny muted"><span class="solo-demo">Demostración: la cuenta queda solo en este navegador. </span>¿Ya tenés una? <a href="#" data-open="login" class="lnk">Ingresá</a>.</p>
@@ -350,9 +351,32 @@
       <div class="field"><label for="lg-pass">Contraseña</label><input class="input" id="lg-pass" name="password" type="password" autocomplete="current-password" required></div>
       <p class="form-error" id="lg-err" role="alert" hidden></p>
       <button class="btn btn-primary btn-lg btn-block" type="submit">Ingresar <svg class="i"><use href="#i-arrow-right"/></svg></button>
+      <p class="tiny muted"><a href="#" data-open="recuperar" class="lnk solo-servidor" hidden>¿Olvidaste tu contraseña?</a></p>
       <p class="tiny muted">¿Todavía no tenés cuenta? <a href="#" data-open="reg" class="lnk">Probá gratis</a> o <a href="#" data-open="demo" class="lnk">mirá la demostración</a>.</p>
     </form>
   </dialog>
+
+  <dialog class="sdlg" id="dlg-recuperar" aria-labelledby="dlg-rec-t">
+    <div class="sdlg-head"><div><h2 id="dlg-rec-t">Recuperar contraseña</h2><p>Te enviamos un enlace para elegir una contraseña nueva.</p></div><button class="btn btn-icon btn-ghost" type="button" data-close aria-label="Cerrar"><svg class="i"><use href="#i-x"/></svg></button></div>
+    <form class="sdlg-form" id="form-recuperar" novalidate>
+      <div class="field"><label for="rc-mail">Email de tu cuenta</label><input class="input" id="rc-mail" name="email" type="email" autocomplete="email" required></div>
+      <p class="form-error" id="rc-err" role="alert" hidden></p>
+      <p class="form-ok" id="rc-ok" role="status" hidden>Si existe una cuenta con ese email, te enviamos un enlace. Revisá tu bandeja (y el correo no deseado). El enlace vale 1 hora.</p>
+      <button class="btn btn-primary btn-lg btn-block" type="submit">Enviar enlace</button>
+    </form>
+  </dialog>
+
+  <dialog class="sdlg" id="dlg-restablecer" aria-labelledby="dlg-rst-t">
+    <div class="sdlg-head"><div><h2 id="dlg-rst-t">Elegí una contraseña nueva</h2><p>Mínimo 8 caracteres.</p></div><button class="btn btn-icon btn-ghost" type="button" data-close aria-label="Cerrar"><svg class="i"><use href="#i-x"/></svg></button></div>
+    <form class="sdlg-form" id="form-restablecer" novalidate>
+      <div class="field"><label for="rs-pass">Contraseña nueva</label><input class="input" id="rs-pass" name="password" type="password" autocomplete="new-password" minlength="8" required></div>
+      <div class="field"><label for="rs-pass2">Repetila</label><input class="input" id="rs-pass2" name="password2" type="password" autocomplete="new-password" minlength="8" required></div>
+      <p class="form-error" id="rs-err" role="alert" hidden></p>
+      <button class="btn btn-primary btn-lg btn-block" type="submit">Guardar contraseña</button>
+    </form>
+  </dialog>
+
+  <div class="aviso-flotante" id="aviso" role="status" hidden></div>
 
   <script src="assets/js/saas/landing.js"></script>
 </body>

@@ -196,6 +196,21 @@
     box.innerHTML = `<span class="sub-ic">${icon(ic, 'i-sm')}</span><div class="sub-msg">${msg}</div><div class="sub-act">${selectorDemo(t, ef)}${cta}</div>`;
   }
 
+  /** Aviso (solo con servidor) cuando el email todavía no fue confirmado. */
+  function renderVerif() {
+    let b = $('#verif-banner');
+    const t = S.tenant();
+    const falta = srv() && t && t.emailVerificado === false;
+    if (!falta) { if (b) b.remove(); return; }
+    if (!b) {
+      b = doc.createElement('div');
+      b.id = 'verif-banner';
+      b.className = 'sub-banner is-warn';
+      $('#sub-banner').insertAdjacentElement('afterend', b);
+    }
+    b.innerHTML = `<span class="sub-ic">${icon('mail', 'i-sm')}</span><div class="sub-msg"><strong>Confirmá tu email.</strong> Te enviamos un enlace a ${esc(t.email)}. Hasta confirmarlo no podés activar el Plan Ejecutivo ni conectar la facturación AFIP.</div><div class="sub-act"><button type="button" class="btn btn-xs btn-primary" data-saas="reenviar">Reenviar correo</button></div>`;
+  }
+
   function renderLock() {
     const ef = E();
     const app = $('.app');
@@ -259,6 +274,7 @@
   function refrescar() {
     renderMarca();
     renderBanner();
+    renderVerif();
     renderLock();
     if (PLX.app) PLX.app.render();
   }
@@ -343,6 +359,11 @@
     else if (act === 'base') pasarBase();
     else if (act === 'salir') S.salir();
     else if (act === 'simular') simular(a.dataset.estado);
+    else if (act === 'reenviar') {
+      S.srv.reenviarVerificacion()
+        .then((r) => ui.toast(r.yaVerificado ? 'Tu email ya está confirmado.' : r.desarrollo ? 'Servidor en modo desarrollo: el correo se escribió en la consola del servidor.' : 'Te reenviamos el correo de confirmación.'))
+        .catch((e) => ui.toast(e.message, 'warn'));
+    }
   });
 
   /* ======================================================================
@@ -608,6 +629,39 @@
       </ol></div></section>`;
   }
 
+  /* ---------- Facturas que PARALLAX Suite le emite al suscriptor ---------- */
+  const ESTADO_FS = {
+    emitida: ['Emitida', 'cyan'], 'pendiente-datos': ['Faltan tus datos fiscales', 'magenta'],
+    'pendiente-emision': ['En preparación', 'outline'], error: ['Reintentando', 'magenta']
+  };
+  function facturacionServicioCard(t) {
+    if (!srv()) return '';
+    const f = t.facturacion || {};
+    const lista = t.facturasServicio || [];
+    const pend = lista.some((x) => x.estado !== 'emitida');
+    return `<section class="pcard" style="margin-top:16px">
+      <header class="pcard-head"><div><h2 class="pcard-title">${icon('file-check', 'i-sm')} Facturas de tu suscripción</h2><p class="pcard-sub">Por cada cobro te emitimos la factura electrónica con estos datos fiscales.</p></div>${pend ? `<button type="button" class="btn btn-xs" data-action="reintentar-facturas">${icon('refresh', 'i-sm')} Reintentar</button>` : ''}</header>
+      <div class="pcard-body">
+        <div class="form-grid arca-form">
+          <div class="field"><label for="fs-cuit">CUIT</label><input class="input" id="fs-cuit" inputmode="numeric" maxlength="13" value="${esc(f.cuit || '')}" placeholder="30-12345678-1"></div>
+          <div class="field"><label for="fs-rs">Razón social</label><input class="input" id="fs-rs" maxlength="100" value="${esc(f.razonSocial || '')}"></div>
+          <div class="field"><label for="fs-iva">Condición frente al IVA</label><select class="select" id="fs-iva">${['Responsable Inscripto', 'Monotributo', 'Exento', 'Consumidor Final'].map((c) => `<option${c === (f.condicionIva || 'Responsable Inscripto') ? ' selected' : ''}>${c}</option>`).join('')}</select></div>
+          <div class="field"><label for="fs-dom">Domicilio fiscal</label><input class="input" id="fs-dom" maxlength="150" value="${esc(f.domicilio || '')}"></div>
+        </div>
+        <button type="button" class="btn btn-sm btn-primary" data-action="guardar-facturacion">Guardar datos fiscales</button>
+      </div>
+      ${lista.length ? `<div class="pcard-body flush">${ui.table({
+        rows: lista,
+        cols: [
+          { label: 'Comprobante', primary: true, cell: (x) => `<span class="strong mono">${x.estado === 'emitida' ? `${esc(x.letra)} ${String(x.puntoVenta).padStart(4, '0')}-${String(x.comprobante).padStart(8, '0')}` : esc(x.numero)}</span><span class="sub">${esc(util.fmtDate(x.fecha))}</span>` },
+          { label: 'Importe', cls: 'num', cell: (x) => util.money(x.total) },
+          { label: 'Estado', cell: (x) => `${ui.badge((ESTADO_FS[x.estado] || ['—'])[0], (ESTADO_FS[x.estado] || [0, 'outline'])[1], true)}${x.error ? `<span class="sub" title="${esc(x.error)}">${esc(x.error.slice(0, 60))}</span>` : ''}` },
+          { label: '', cls: 'actions', cell: (x) => (x.estado === 'emitida' ? ui.iconBtn('ver-factura-servicio', 'eye', 'Ver comprobante', `data-id="${x.id}"`) : '') }
+        ]
+      })}</div>` : ''}
+    </section>`;
+  }
+
   function enlaceLocatarios(t) {
     if (!srv() || !t.slug) return '';
     const url = new URL(`ingresar.html?cuenta=${encodeURIComponent(t.slug)}`, root.location.href).href;
@@ -664,6 +718,7 @@
 
         ${arcaCard(t, ef)}
         ${enlaceLocatarios(t)}
+        ${facturacionServicioCard(t)}
 
         <div class="grid grid-3-2" style="margin-top:16px">
           <section class="pcard">
@@ -735,6 +790,34 @@
     },
 
     actions: {
+      async 'guardar-facturacion'() {
+        try {
+          await S.srv.guardarFacturacion({ cuit: $('#fs-cuit').value, razonSocial: $('#fs-rs').value, condicionIva: $('#fs-iva').value, domicilio: $('#fs-dom').value });
+          ui.toast('Datos fiscales guardados.');
+          PLX.app.render();
+        } catch (e) { ui.toast(e.message, 'warn'); }
+      },
+      async 'reintentar-facturas'() {
+        try { await S.srv.reintentarFacturas(); ui.toast('Se reintentó la emisión.'); PLX.app.render(); } catch (e) { ui.toast(e.message, 'warn'); }
+      },
+      async 'ver-factura-servicio'(el) {
+        try {
+          const r = await S.srv.factura(el.dataset.id);
+          const fa = r.factura.factura || {};
+          const nro = `${String(fa.puntoVenta).padStart(4, '0')}-${String(fa.numero).padStart(8, '0')}`;
+          ui.modal({
+            title: `Factura ${fa.letra} ${nro}`, sub: r.factura.concepto, size: 'narrow', cancelLabel: 'Cerrar',
+            body: `<dl class="dl">
+              <div><dt>Emisor</dt><dd>${esc(r.emisor.nombre)}${r.emisor.cuit ? ` · CUIT ${esc(r.emisor.cuit)}` : ''}<br>${esc(r.emisor.condicionIva)}</dd></div>
+              <div><dt>Receptor</dt><dd>${esc(r.receptor.razonSocial || '')} · CUIT ${esc(r.receptor.cuit || '')}<br>${esc(r.receptor.condicionIva || '')}</dd></div>
+              <div><dt>Fecha</dt><dd>${esc(util.fmtDate(fa.fecha || r.factura.fecha))}</dd></div>
+              <div><dt>Importe total</dt><dd><strong>${util.money(r.factura.total)}</strong>${fa.iva ? ` · IVA ${util.money(fa.iva)}` : ''}</dd></div>
+              <div><dt>CAE</dt><dd class="mono">${esc(fa.cae || '')} · vence ${esc(fa.caeVto || '')}</dd></div>
+              <div><dt>Entorno</dt><dd>${fa.entorno === 'produccion' ? 'Producción' : 'Homologación (sin validez fiscal)'}</dd></div>
+            </dl>${fa.qr ? `<p style="margin-top:14px"><a class="btn btn-sm" href="${esc(fa.qr)}" target="_blank" rel="noopener">${icon('external', 'i-sm')} Verificar en ARCA (QR)</a></p>` : ''}`
+          });
+        } catch (e) { ui.toast(e.message, 'warn'); }
+      },
       async 'arca-solicitar'() {
         const cuit = ($('#ar-cuit').value || '').replace(/\D/g, '');
         const pv = Number($('#ar-pv').value);
@@ -885,6 +968,6 @@
         if (arranqueBloqueado && !E().bloqueada) { root.location.reload(); return; }
       } catch (e) { /* sin conexión: se reintenta */ }
     }
-    if (doc.body.classList.contains('is-ready')) { renderMarca(); renderBanner(); renderLock(); } else if (arranqueBloqueado) renderLock();
+    if (doc.body.classList.contains('is-ready')) { renderMarca(); renderBanner(); renderVerif(); renderLock(); } else if (arranqueBloqueado) renderLock();
   }, 60000);
 })(window);

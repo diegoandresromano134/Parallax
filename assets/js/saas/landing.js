@@ -69,7 +69,17 @@
   }));
 
   /* ---------- Diálogos ---------- */
-  const dlgs = { demo: $('#dlg-demo'), reg: $('#dlg-reg'), login: $('#dlg-login') };
+  const dlgs = { demo: $('#dlg-demo'), reg: $('#dlg-reg'), login: $('#dlg-login'), recuperar: $('#dlg-recuperar'), restablecer: $('#dlg-restablecer') };
+
+  let avisoTimer = 0;
+  function aviso(texto, mal) {
+    const a = $('#aviso');
+    a.textContent = texto;
+    a.className = `aviso-flotante${mal ? ' is-mal' : ''}`;
+    a.hidden = false;
+    clearTimeout(avisoTimer);
+    avisoTimer = setTimeout(() => { a.hidden = true; }, 9000);
+  }
   function abrir(nombre) {
     Object.values(dlgs).forEach((d) => { if (d.open) d.close(); });
     const d = dlgs[nombre];
@@ -121,7 +131,8 @@
     const btn = $('button[type=submit]', formReg);
     btn.disabled = true;
     try {
-      const datos = { coworking: f.get('coworking'), duenio: f.get('duenio'), email: f.get('email'), password: f.get('password') };
+      if (!$('#rg-acepto').checked) throw new Error('Para crear la cuenta tenés que aceptar los Términos y la Política de Privacidad.');
+      const datos = { coworking: f.get('coworking'), duenio: f.get('duenio'), email: f.get('email'), password: f.get('password'), acepto: true };
       if (S.srv.activo) await S.srv.registrar(datos);
       else await S.registrar(datos);
       root.location.href = PANEL;
@@ -166,10 +177,55 @@
   S.srv.detectar().then(() => {
     if (S.srv.activo) {
       $$('.solo-demo').forEach((el) => { el.hidden = true; });
+      $$('.solo-servidor').forEach((el) => { el.hidden = false; });
+      procesarEnlacesDeCorreo();
       $('#legal-demo').textContent = 'El ingreso y la suscripción son reales. Los datos de cada cuenta están aislados de los de las demás.';
     }
     botonSesion();
   });
+  /* Recuperación de contraseña y confirmación de email (enlaces que llegan por correo) */
+  const formRec = $('#form-recuperar');
+  formRec.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const err = $('#rc-err');
+    err.hidden = true;
+    $('#rc-ok').hidden = true;
+    const email = new FormData(formRec).get('email');
+    if (!email) { err.textContent = 'Ingresá el email de tu cuenta.'; err.hidden = false; return; }
+    try { await S.srv.recuperar(email); $('#rc-ok').hidden = false; } catch (ex) { err.textContent = ex.message; err.hidden = false; }
+  });
+
+  const formRst = $('#form-restablecer');
+  let tokenReset = '';
+  formRst.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const err = $('#rs-err');
+    err.hidden = true;
+    const f = new FormData(formRst);
+    if (String(f.get('password')).length < 8) { err.textContent = 'La contraseña debe tener al menos 8 caracteres.'; err.hidden = false; return; }
+    if (f.get('password') !== f.get('password2')) { err.textContent = 'Las contraseñas no coinciden.'; err.hidden = false; return; }
+    try {
+      await S.srv.restablecer(tokenReset, f.get('password'));
+      dlgs.restablecer.close();
+      aviso('Listo: tu contraseña cambió. Ya podés ingresar.');
+      abrir('login');
+    } catch (ex) { err.textContent = ex.message; err.hidden = false; }
+  });
+
+  async function procesarEnlacesDeCorreo() {
+    const q = new URLSearchParams(root.location.search);
+    const limpiar = () => root.history.replaceState(null, '', root.location.pathname + root.location.hash);
+    if (q.get('verificar')) {
+      try { await S.srv.verificarEmail(q.get('verificar')); aviso('¡Email confirmado! Ya podés activar el Plan Ejecutivo y conectar la facturación AFIP.'); } catch (ex) { aviso(ex.message, true); }
+      limpiar();
+    }
+    if (q.get('restablecer')) {
+      tokenReset = q.get('restablecer');
+      limpiar();
+      abrir('restablecer');
+    }
+  }
+
   if (root.location.hash === '#acceso') abrir('login');
   S.ensureDemo();
 })(window);

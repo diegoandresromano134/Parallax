@@ -86,6 +86,10 @@ function parseCookies(req) {
   });
   return out;
 }
+/** Cierra todas las sesiones de un usuario (por ejemplo, al restablecer su contraseña). */
+function revocarSesiones(cuentaId, userId) {
+  sessions.forEach((s, k) => { if (s.cuentaId === cuentaId && s.userId === userId) sessions.delete(k); });
+}
 /** Sesión vigente: { T, user } o null. La cuenta sale de la sesión, nunca del pedido. */
 function currentSession(req) {
   const token = parseCookies(req)[COOKIE];
@@ -157,7 +161,7 @@ async function readJsonBody(req, limit = 1024 * 1024) {
 }
 
 /* ---------- Archivos estáticos ---------- */
-const PAGES = new Set(['/index.html', '/gestoria.html', '/miembros.html', '/ingresar.html', '/suite.html', '/suite-panel.html']);
+const PAGES = new Set(['/index.html', '/gestoria.html', '/miembros.html', '/ingresar.html', '/suite.html', '/suite-panel.html', '/terminos.html', '/privacidad.html']);
 function serveStatic(req, res, pathname) {
   if (pathname === '/') pathname = SUITE ? '/suite.html' : '/index.html';
   if (!PAGES.has(pathname) && !pathname.startsWith('/assets/')) return send(res, 404, 'No encontrado', { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -226,7 +230,7 @@ async function handleApi(req, res, url) {
 
   /* ----- PARALLAX Suite: registro, cobro (webhook) y cuenta del suscriptor ----- */
   if (SUITE && p.startsWith('suite/')) {
-    return suite.handle({ req, res, url, p, ses, ip, json, fail, readJsonBody, readBody, limited, createSession, cookieHeader, publicUser, SESSION_TTL });
+    return suite.handle({ req, res, url, p, ses, ip, json, fail, readJsonBody, readBody, limited, createSession, cookieHeader, publicUser, SESSION_TTL, revocarSesiones });
   }
 
   // Estado y sesión
@@ -550,6 +554,9 @@ const server = http.createServer(async (req, res) => {
     if (!e.status) console.error(e);
   }
 });
+
+// Copias de seguridad programadas (ver server/respaldo.js)
+if (process.env.NODE_ENV !== 'test') require('./respaldo.js').programar({ dataDir: DATA_DIR });
 
 server.listen(PORT, () => {
   console.log(`PARALLAX${SUITE ? ' Suite (multi-tenant)' : ''} en http://localhost:${PORT}  ·  datos en ${DATA_DIR}`);

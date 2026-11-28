@@ -131,3 +131,9 @@ body.plan-base .doc::after {
   .sub-lock-card { animation: lockIn 0.5s var(--ease) both; }
   @keyframes lockIn { from { opacity: 0; transform: translateY(14px) scale(0.98); } }
 }
+
+/* ---------- Detalle de comprobante ---------- */
+.dl { display: grid; gap: 12px; margin: 0; }
+.dl > div { display: grid; grid-template-columns: 110px 1fr; gap: 12px; font-size: 14px; }
+.dl dt { color: var(--muted); }
+.dl dd { margin: 0; color: var(--text-2); }

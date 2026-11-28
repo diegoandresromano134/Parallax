@@ -127,6 +127,7 @@ Requiere Node.js 18+ y `openssl` instalado (firma de los pedidos a ARCA y genera
 | `MP_ACCESS_TOKEN` | Access token de tu aplicación de Mercado Pago |
 | `MP_WEBHOOK_SECRET` | Clave secreta de los webhooks de Mercado Pago |
 | `PARALLAX_COOKIE_SECURE=1` | Obligatorio con HTTPS |
+| `MAIL_URL` · `MAIL_FROM` | Correo saliente (ver «Correo» más abajo) |
 
 ### Aislamiento entre cuentas
 
@@ -157,18 +158,64 @@ Desde ahí, *Cierre Mensual → Cerrar* factura con el CUIT, el certificado y el
 ### Pruebas
 
 ```bash
-npm test      # 14 pruebas: aislamiento, suscripción, webhook firmado, bloqueo, plan Base y ARCA por cuenta
+npm test      # 23 pruebas: aislamiento, suscripción, webhook firmado, bloqueo, plan Base, ARCA por cuenta, correo, recuperación de contraseña, factura propia y copias de seguridad
 ```
 
-Las pruebas levantan el servidor real y **simulan** Mercado Pago y ARCA con servidores locales (también verifican que el pedido a ARCA esté firmado con el certificado de la cuenta). **No prueban contra los servicios reales**: antes de salir a producción hay que hacer una prueba de punta a punta con la cuenta de prueba de Mercado Pago y con homologación de ARCA.
+Las pruebas levantan el servidor real y **simulan** Mercado Pago, ARCA y el servidor de correo (SMTP) con servidores locales (también verifican que el pedido a ARCA esté firmado con el certificado de la cuenta). **No prueban contra los servicios reales**: antes de salir a producción hay que hacer una prueba de punta a punta con la cuenta de prueba de Mercado Pago y con homologación de ARCA.
+
+### Correo: confirmación de email y recuperación de contraseña
+
+- Al registrarse, el dueño recibe un enlace para **confirmar su email** (vale 7 días). Sin confirmarlo puede usar la prueba gratuita, pero **no puede activar el Plan Ejecutivo ni conectar ARCA**.
+- «¿Olvidaste tu contraseña?» envía un enlace de **1 hora y de un solo uso**. La respuesta es la misma exista o no la cuenta (no permite averiguar quién está registrado), y al cambiar la contraseña **se cierran todas las sesiones abiertas**.
+- Los enlaces se guardan solo como hash; con límites de pedidos por IP y por email.
+
+Se configuran con `MAIL_URL` (`smtps://usuario:clave@smtp.proveedor.com:465` o `smtp://…:587` con STARTTLS) y `MAIL_FROM`. Sirve cualquier proveedor SMTP (Amazon SES, Brevo, Mailgun, SendGrid, Google Workspace, el correo del hosting). **Sin `MAIL_URL` los correos no se envían**: se escriben en la consola y en `DATA_DIR/suite/correos.log`, para probar sin configurar nada.
+
+### Facturación propia del servicio
+
+Cada cobro acreditado de Mercado Pago genera un comprobante en la cuenta del suscriptor (`FS-0001`…). El suscriptor carga sus **datos fiscales** (CUIT, razón social, condición frente al IVA) en *Suscripción y marca → Facturas de tu suscripción*; entonces el servidor emite la **factura electrónica con el CUIT, el certificado y el punto de venta del operador** (A si el suscriptor es Responsable Inscripto, B en otro caso), la guarda con su CAE y se la envía por email. Si falta algo, queda pendiente y se reintenta sola cada hora.
+
+| Variable | Para qué sirve |
+|---|---|
+| `SUITE_ARCA_CUIT` · `SUITE_ARCA_CERT` · `SUITE_ARCA_KEY` · `SUITE_ARCA_PUNTO_VENTA` | CUIT, certificado, clave y punto de venta **del operador** (quien vende PARALLAX Suite) |
+| `SUITE_ARCA_PRODUCCION=1` | Facturar en producción (por defecto, homologación) |
+| `SUITE_EMISOR_IVA` | Condición del operador (por defecto «Responsable Inscripto»; con «Monotributo» emite Factura C sin IVA) |
+| `SUITE_IVA` | Alícuota incluida en el precio (21) |
+
+El precio del plan se toma **con IVA incluido**. Es el mismo mecanismo de ARCA que usan los suscriptores, con las credenciales del operador: para obtenerlas se siguen los mismos pasos de «Facturación AFIP/ARCA por cuenta», con el CUIT del operador.
+
+### Copias de seguridad
+
+El servidor hace una copia **cada 24 horas** de toda la carpeta de datos (`.tar.gz`, cifrada con AES-256-GCM si definís `BACKUP_PASSPHRASE`) y conserva las últimas 14.
+
+| Variable | Para qué sirve |
+|---|---|
+| `BACKUP_PASSPHRASE` | Contraseña de cifrado de las copias (muy recomendado; sin ella se guardan sin cifrar y el servidor lo avisa) |
+| `BACKUP_DIR` | Destino (por defecto `DATA_DIR/respaldos`) |
+| `BACKUP_EVERY_HOURS` | Frecuencia (24; `0` desactiva) |
+| `BACKUP_KEEP` | Cuántas conservar (14) |
+| `BACKUP_HOOK` | Comando que recibe la ruta de cada copia: sirve para **llevarla fuera del servidor** (rclone, `aws s3 cp`, scp) |
+
+```bash
+npm run respaldo                                   # crea una copia ahora
+BACKUP_PASSPHRASE='…' npm run restaurar -- ./data/respaldos/parallax-20261128-030000.tar.gz.enc ./data-restaurada
+```
+
+Una copia en el mismo disco no protege de perder el disco: usá `BACKUP_HOOK`. Guardá también `SUITE_SECRET` y `BACKUP_PASSPHRASE` **en un lugar aparte**: sin ellas no se pueden descifrar las claves de ARCA ni las copias.
+
+### Términos y privacidad
+
+`terminos.html` y `privacidad.html` (enlazados en el pie del sitio). Al crear la cuenta hay que **aceptarlos**: el servidor lo exige y guarda la versión aceptada, la fecha y la IP (`LEGAL_VERSION` en `server/suite.js`). El texto incluye el rol de PARALLAX Suite como **encargado del tratamiento** de los datos de los locatarios (Ley 25.326, art. 25), los 3 días de gracia y la suspensión por falta de pago, la responsabilidad del suscriptor sobre su certificado de ARCA y la limitación de responsabilidad.
+
+> **Son modelos.** Completá los datos entre corchetes (razón social, CUIT, domicilio, email de contacto, proveedores) y hacelos revisar por un abogado. Evaluá además la inscripción de la base ante la AAIP.
 
 ### Lo que todavía falta para operar un servicio comercial
 
-- **Verificación de email y recuperación de contraseña** (hoy el alta es inmediata y no hay «olvidé mi contraseña» para el dueño).
-- **Copias de seguridad** programadas de `PARALLAX_DATA_DIR` y de `SUITE_SECRET`.
-- **Facturación propia del servicio:** la factura que PARALLAX Suite le emite a cada suscriptor por los USD 15 no está automatizada.
-- **Términos y condiciones**, política de privacidad y tratamiento de datos personales (Ley 25.326) de los suscriptores y de sus locatarios.
-- **Despliegue**: HTTPS, disco persistente y un proxy inverso. Una sola instancia de Node (los datos son archivos); para escalar horizontalmente hay que pasar a una base de datos.
+- **Conexiones reales** (se hacen con tus cuentas): Mercado Pago, certificado de ARCA del operador y de prueba, proveedor de correo, y una prueba de punta a punta con cada uno. Las pruebas automáticas usan servicios simulados.
+- **Despliegue:** HTTPS, disco persistente, proxy inverso y, en el mismo servidor, `openssl` y `tar`.
+- **Escala:** los datos son archivos y el servidor es **una sola instancia de Node**. Para varias instancias o muchos suscriptores hay que pasar a una base de datos.
+- **Soporte:** las consultas de Asesoría técnica quedan registradas en la cuenta pero no hay una bandeja del operador para responderlas.
+- **Datos del operador:** completar los textos legales y revisarlos con un abogado.
 
 ## Panel de Gestoría
 
@@ -344,8 +391,11 @@ server/server.js             Servidor (Node.js, sin dependencias): modo clásico
 server/cuenta.js             Espacio de datos de una cuenta (base, usuarios, archivos)
 server/suite.js              Modo Suite: cuentas, suscripción, webhook y ARCA por cuenta
 server/mercadopago.js        Cobro mensual con Mercado Pago (suscripciones)
+server/correo.js             Correo saliente (cliente SMTP sin dependencias)
+server/respaldo.js           Copias de seguridad cifradas y restauración
+terminos.html · privacidad.html   Textos legales (modelos)
 server/arca.js               Factura electrónica ARCA (WSAA + WSFEv1), una instancia por CUIT
-test/suite.test.js           Pruebas del servidor multi-tenant
+test/                        Pruebas del servidor multi-tenant y de las copias de seguridad
 assets/css/                  base, landing, panel, miembros, suite, suite-panel
 assets/js/core/
   util.js                    Formatos es-AR, fechas, edad, CSV, validación de CUIT

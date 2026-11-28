@@ -6,7 +6,9 @@
   "scripts": {
     "start": "node server/server.js",
     "start:suite": "PARALLAX_MODE=suite node server/server.js",
-    "test": "node --test test/suite.test.js",
+    "respaldo": "node scripts/respaldo.js",
+    "restaurar": "node scripts/restaurar.js",
+    "test": "node --test test/suite.test.js test/respaldo.test.js",
     "verificar": "bash scripts/verificar-terminologia.sh"
   },
   "engines": {

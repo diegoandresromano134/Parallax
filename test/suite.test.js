@@ -72,8 +72,64 @@ async function mockARCA(dirTmp) {
   });
 }
 
+/* ---------- Servidor SMTP simulado: captura los correos ---------- */
+const net = require('net');
+const correos = [];
+async function mockSMTP() {
+  const s = net.createServer((sock) => {
+    let modo = 'cmd', buf = '', actual = { auth: null, from: '', to: '', data: '' };
+    sock.write('220 mock ESMTP\r\n');
+    sock.on('data', (d) => {
+      buf += d.toString('utf8');
+      for (;;) {
+        if (modo === 'data') {
+          const i = buf.indexOf('\r\n.\r\n');
+          if (i < 0) return;
+          actual.data = buf.slice(0, i); buf = buf.slice(i + 5); modo = 'cmd';
+          correos.push(actual); actual = { auth: null, from: '', to: '', data: '' };
+          sock.write('250 OK queued\r\n');
+          continue;
+        }
+        const j = buf.indexOf('\r\n');
+        if (j < 0) return;
+        const l = buf.slice(0, j); buf = buf.slice(j + 2);
+        if (/^EHLO/i.test(l)) sock.write('250-mock\r\n250 AUTH PLAIN\r\n');
+        else if (/^AUTH PLAIN/i.test(l)) { actual.auth = Buffer.from(l.split(' ')[2], 'base64').toString('utf8'); sock.write('235 ok\r\n'); }
+        else if (/^MAIL FROM/i.test(l)) { actual.from = l.slice(10); sock.write('250 OK\r\n'); }
+        else if (/^RCPT TO/i.test(l)) { actual.to = l.slice(8).replace(/[<>]/g, ''); sock.write('250 OK\r\n'); }
+        else if (/^DATA/i.test(l)) { modo = 'data'; sock.write('354 go\r\n'); }
+        else if (/^QUIT/i.test(l)) { sock.end('221 bye\r\n'); return; }
+        else sock.write('500 ?\r\n');
+      }
+    });
+    sock.on('error', () => {});
+  });
+  await new Promise((r) => s.listen(0, '127.0.0.1', r));
+  return { s, port: s.address().port };
+}
+/** Texto plano de un correo capturado (decodifica la parte text/plain en base64). */
+function textoDe(c) {
+  const m = c.data.match(/Content-Type: text\/plain[^]*?\r\n\r\n([^]*?)\r\n--/);
+  return m ? Buffer.from(m[1].replace(/\r\n/g, ''), 'base64').toString('utf8') : '';
+}
+function asuntoDe(c) {
+  const m = c.data.match(/^Subject: (.*)$/m);
+  if (!m) return '';
+  const e = m[1].match(/^=\?UTF-8\?B\?(.*)\?=$/);
+  return e ? Buffer.from(e[1], 'base64').toString('utf8') : m[1];
+}
+async function esperarCorreo(para, filtro) {
+  for (let i = 0; i < 60; i++) {
+    const c = correos.filter((x) => x.to === para && (!filtro || filtro.test(asuntoDe(x)))).pop();
+    if (c) return c;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error(`no llegó el correo para ${para}`);
+}
+const tokenDe = (c, param) => (textoDe(c).match(new RegExp(`${param}=([\\w-]+)`)) || [])[1];
+
 /* ---------- Servidor de PARALLAX Suite ---------- */
-let proc, base, mp, afip, dataDir, tmp;
+let proc, base, mp, afip, dataDir, tmp, smtp;
 const jar = () => {
   let cookie = '';
   return async (ruta, { metodo = 'GET', cuerpo, headers = {}, raw } = {}) => {
@@ -95,13 +151,18 @@ test.before(async () => {
   dataDir = path.join(tmp, 'data');
   mp = await mockMP();
   afip = await mockARCA(tmp);
+  smtp = await mockSMTP();
+  // Certificado y clave del OPERADOR (para las facturas que PARALLAX Suite emite a sus suscriptores)
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', path.join(tmp, 'op.key'), '-out', path.join(tmp, 'op.crt'), '-subj', '/CN=operador', '-days', '30'], { stdio: 'ignore' });
   const port = 20000 + Math.floor(Math.random() * 20000);
   base = `http://127.0.0.1:${port}`;
   proc = spawn(process.execPath, [path.join(ROOT, 'server/server.js')], {
     env: Object.assign({}, process.env, {
       PARALLAX_MODE: 'suite', PORT: String(port), PARALLAX_DATA_DIR: dataDir, SUITE_SECRET: 'clave-de-prueba', SUITE_BASE_URL: 'https://suite.test',
       MP_ACCESS_TOKEN: 'TOKEN-MP', MP_WEBHOOK_SECRET: WEBHOOK_SECRET, MP_API_URL: mp.url,
-      ARCA_WSAA_URL: `${afip.url}/wsaa`, ARCA_WSFE_URL: `${afip.url}/wsfe`
+      ARCA_WSAA_URL: `${afip.url}/wsaa`, ARCA_WSFE_URL: `${afip.url}/wsfe`, NODE_ENV: 'test',
+      MAIL_URL: `smtp://usuario:cl%40ve@127.0.0.1:${smtp.port}`, MAIL_FROM: 'PARALLAX Suite <no-responder@suite.test>',
+      SUITE_ARCA_CUIT: '30-99999999-0', SUITE_ARCA_CERT: path.join(tmp, 'op.crt'), SUITE_ARCA_KEY: path.join(tmp, 'op.key'), SUITE_ARCA_PUNTO_VENTA: '2'
     }), stdio: ['ignore', 'pipe', 'pipe']
   });
   await new Promise((resolve, reject) => {
@@ -111,7 +172,7 @@ test.before(async () => {
     setTimeout(() => reject(new Error('el servidor no arrancó')), 8000);
   });
 });
-test.after(() => { if (proc) proc.kill(); if (mp) mp.s.close(); if (afip) afip.s.close(); fs.rmSync(tmp, { recursive: true, force: true }); });
+test.after(() => { if (proc) proc.kill(); if (mp) mp.s.close(); if (afip) afip.s.close(); if (smtp) smtp.s.close(); fs.rmSync(tmp, { recursive: true, force: true }); });
 
 const firmaWebhook = (dataId, { secret = WEBHOOK_SECRET, ts = Date.now() } = {}) => {
   const reqId = crypto.randomUUID();
@@ -119,8 +180,8 @@ const firmaWebhook = (dataId, { secret = WEBHOOK_SECRET, ts = Date.now() } = {})
   return { 'x-signature': `ts=${ts},v1=${v1}`, 'x-request-id': reqId };
 };
 
-const A = { coworking: 'Cowork Alfa', duenio: 'Ana', email: 'ana@alfa.example', password: 'clave-alfa-123' };
-const B = { coworking: 'Cowork Beta', duenio: 'Beto', email: 'beto@beta.example', password: 'clave-beta-123' };
+const A = { coworking: 'Cowork Alfa', duenio: 'Ana', email: 'ana@alfa.example', password: 'clave-alfa-123', acepto: true };
+const B = { coworking: 'Cowork Beta', duenio: 'Beto', email: 'beto@beta.example', password: 'clave-beta-123', acepto: true };
 let a, b;
 
 test('registro crea una cuenta en prueba gratuita y abre sesión', async () => {
@@ -137,6 +198,10 @@ test('registro crea una cuenta en prueba gratuita y abre sesión', async () => {
   assert.equal((await b('/api/suite/registro', { metodo: 'POST', cuerpo: B })).status, 201);
   // email repetido, contraseña corta
   assert.equal((await jar()('/api/suite/registro', { metodo: 'POST', cuerpo: A })).status, 409);
+  // sin aceptar los términos no se crea la cuenta
+  const sinAceptar = await jar()('/api/suite/registro', { metodo: 'POST', cuerpo: { ...B, email: 'sin@aceptar.example', acepto: false } });
+  assert.equal(sinAceptar.status, 400);
+  assert.match(sinAceptar.data.error, /Términos/);
   assert.equal((await jar()('/api/suite/registro', { metodo: 'POST', cuerpo: { ...B, email: 'otro@x.example', password: 'corta' } })).status, 400);
 });
 
@@ -178,6 +243,59 @@ test('el miembro ingresa con la cuenta (slug) de su coworking y solo ve lo suyo'
   const d = (await m('/api/datos')).data;
   assert.deepEqual(d.locatarios.map((l) => l.id), ['loc_a']);
   assert.equal((await m('/api/ops', { metodo: 'POST', cuerpo: { ops: [] } })).status, 403);
+});
+
+test('correo: el alta envía el enlace de confirmación por SMTP con autenticación', async () => {
+  const c = await esperarCorreo(A.email, /Confirmá tu email/);
+  assert.equal(c.auth, '\0usuario\0cl@ve'); // credenciales de MAIL_URL decodificadas
+  assert.match(c.from, /no-responder@suite\.test/);
+  assert.match(textoDe(c), /https:\/\/suite\.test\/suite\.html\?verificar=[\w-]+/);
+  assert.ok(tokenDe(c, 'verificar').length >= 40);
+});
+
+test('sin confirmar el email no se puede activar el plan ni conectar ARCA', async () => {
+  assert.equal((await a('/api/suite/cuenta')).data.cuenta.emailVerificado, false);
+  const pago = await a('/api/suite/suscripcion/iniciar', { metodo: 'POST', cuerpo: {} });
+  assert.equal(pago.status, 403);
+  assert.match(pago.data.error, /email/);
+  assert.equal((await b('/api/suite/arca/solicitud', { metodo: 'POST', cuerpo: { cuit: '30712345671', puntoVenta: 7 } })).status, 403);
+});
+
+test('confirmar el email: enlace inválido se rechaza, el válido funciona una sola vez', async () => {
+  assert.equal((await jar()('/api/suite/verificar', { metodo: 'POST', cuerpo: { token: 'inventado' } })).status, 400);
+  for (const U of [A, B]) {
+    const token = tokenDe(await esperarCorreo(U.email, /Confirmá tu email/), 'verificar');
+    assert.equal((await jar()('/api/suite/verificar', { metodo: 'POST', cuerpo: { token } })).status, 200);
+    assert.equal((await jar()('/api/suite/verificar', { metodo: 'POST', cuerpo: { token } })).status, 400); // ya usado
+  }
+  assert.equal((await a('/api/suite/cuenta')).data.cuenta.emailVerificado, true);
+  assert.equal((await a('/api/suite/verificacion/reenviar', { metodo: 'POST', cuerpo: {} })).data.yaVerificado, true);
+});
+
+test('recuperar contraseña: no revela si existe la cuenta, el enlace sirve una vez y cierra las sesiones abiertas', async () => {
+  const anon = jar();
+  const existe = await anon('/api/suite/recuperar', { metodo: 'POST', cuerpo: { email: A.email } });
+  const noExiste = await anon('/api/suite/recuperar', { metodo: 'POST', cuerpo: { email: 'nadie@nada.example' } });
+  assert.equal(existe.status, 200);
+  assert.deepEqual(noExiste.data, existe.data); // misma respuesta
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(correos.filter((x) => x.to === 'nadie@nada.example').length, 0);
+
+  const mail = await esperarCorreo(A.email, /Restablecer/);
+  const token = tokenDe(mail, 'restablecer');
+  assert.equal((await anon('/api/suite/restablecer', { metodo: 'POST', cuerpo: { token, password: 'corta' } })).status, 400);
+  assert.equal((await anon('/api/suite/restablecer', { metodo: 'POST', cuerpo: { token: 'falso', password: 'nueva-clave-123' } })).status, 400);
+
+  assert.equal((await a('/api/suite/cuenta')).status, 200); // sesión abierta antes del cambio
+  assert.equal((await anon('/api/suite/restablecer', { metodo: 'POST', cuerpo: { token, password: 'nueva-clave-123' } })).status, 200);
+  assert.equal((await anon('/api/suite/restablecer', { metodo: 'POST', cuerpo: { token, password: 'otra-clave-123' } })).status, 400); // un solo uso
+
+  assert.equal((await a('/api/suite/cuenta')).status, 401); // la sesión anterior se cerró
+  const c = jar();
+  assert.equal((await c('/api/ingresar', { metodo: 'POST', cuerpo: { usuario: A.email, password: A.password } })).status, 401);
+  assert.equal((await c('/api/ingresar', { metodo: 'POST', cuerpo: { usuario: A.email, password: 'nueva-clave-123' } })).status, 200);
+  a = c; // se sigue con la sesión nueva
+  A.password = 'nueva-clave-123';
 });
 
 test('cobro: iniciar suscripción crea el débito en Mercado Pago con la cuenta como referencia', async () => {
@@ -232,6 +350,38 @@ test('webhook de cobro mensual: registra el pago una sola vez (idempotente)', as
   const pagos = (await a('/api/suite/cuenta')).data.cuenta.pagos;
   assert.equal(pagos.length, 1);
   assert.equal(pagos[0].ars, 20000);
+});
+
+test('facturación propia: el cobro genera una factura pendiente y se emite con el CUIT del operador al cargar los datos fiscales', async () => {
+  let c = (await a('/api/suite/cuenta')).data.cuenta;
+  assert.equal(c.facturasServicio.length, 1);
+  assert.equal(c.facturasServicio[0].estado, 'pendiente-datos');
+  assert.equal(c.facturasServicio[0].total, 20000);
+
+  const mal = await a('/api/suite/facturacion/datos', { metodo: 'POST', cuerpo: { cuit: '123', razonSocial: 'X' } });
+  assert.equal(mal.status, 400);
+  const antes = arcaLog.acciones.filter((x) => x.accion === 'FECAESolicitar').length;
+  const ok = await a('/api/suite/facturacion/datos', { metodo: 'POST', cuerpo: { cuit: '30-71111111-5', razonSocial: 'Cowork Alfa S.A.', condicionIva: 'Responsable Inscripto', domicilio: 'Calle 1' } });
+  assert.equal(ok.status, 200);
+  const f = ok.data.cuenta.facturasServicio[0];
+  assert.equal(f.estado, 'emitida', JSON.stringify(f));
+  assert.equal(f.letra, 'A');
+  assert.equal(f.puntoVenta, 2); // punto de venta del operador, no el del suscriptor
+  assert.equal(f.cae, '74123456789012');
+  const ultima = arcaLog.acciones.filter((x) => x.accion === 'FECAESolicitar');
+  assert.equal(ultima.length, antes + 1);
+  assert.equal(ultima.pop().cuit, '30999999990'); // factura el operador
+  const det = await a(`/api/suite/facturas/${f.id}`);
+  assert.equal(det.data.receptor.cuit, '30711111115');
+  assert.equal(det.data.emisor.nombre, 'PARALLAX Suite');
+  // otra cuenta no puede ver el comprobante
+  assert.equal((await b(`/api/suite/facturas/${f.id}`)).status, 404);
+  const mail = await esperarCorreo(A.email, /Factura A/);
+  assert.match(textoDe(mail), /CAE 74123456789012/);
+  // reintentar no duplica
+  const r = await a('/api/suite/facturas/reintentar', { metodo: 'POST', cuerpo: {} });
+  assert.equal(r.data.cuenta.facturasServicio.length, 1);
+  assert.equal(arcaLog.acciones.filter((x) => x.accion === 'FECAESolicitar').length, antes + 1);
 });
 
 test('webhook no puede activar una cuenta con una suscripción ajena', async () => {

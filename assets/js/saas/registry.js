@@ -154,7 +154,8 @@
   const deServidor = (c) => ({
     id: c.id, nombre: c.nombre, duenio: c.duenio, email: c.email, demo: false, lite: false, slug: c.slug,
     plan: c.plan, estado: c.estado, trialHasta: c.trialHasta, proximoCobro: c.proximoCobro, pagos: c.pagos || [], tickets: c.tickets || [],
-    cobro: c.cobro, arca: c.arca, servidor: true
+    cobro: c.cobro, arca: c.arca, servidor: true, emailVerificado: c.emailVerificado !== false,
+    facturacion: c.facturacion || {}, facturasServicio: c.facturasServicio || []
   });
 
   const tenantActual = () => {
@@ -180,6 +181,13 @@
       return conCuenta(r);
     },
     async refrescar() { return conCuenta(await llamar('api/suite/cuenta')); },
+    verificarEmail: (token) => llamar('api/suite/verificar', { metodo: 'POST', cuerpo: { token } }),
+    reenviarVerificacion: () => llamar('api/suite/verificacion/reenviar', { metodo: 'POST', cuerpo: {} }),
+    recuperar: (email) => llamar('api/suite/recuperar', { metodo: 'POST', cuerpo: { email } }),
+    restablecer: (token, password) => llamar('api/suite/restablecer', { metodo: 'POST', cuerpo: { token, password } }),
+    async guardarFacturacion(datos) { return conCuenta(await llamar('api/suite/facturacion/datos', { metodo: 'POST', cuerpo: datos })); },
+    async reintentarFacturas() { return conCuenta(await llamar('api/suite/facturas/reintentar', { metodo: 'POST', cuerpo: {} })); },
+    factura: (id) => llamar(`api/suite/facturas/${encodeURIComponent(id)}`),
     async sincronizar() { return conCuenta(await llamar('api/suite/suscripcion/sincronizar', { metodo: 'POST', cuerpo: {} })); },
     async iniciarPago(emailMercadoPago) { return llamar('api/suite/suscripcion/iniciar', { metodo: 'POST', cuerpo: { emailMercadoPago } }); },
     async pasarABase() { return conCuenta(await llamar('api/suite/suscripcion/base', { metodo: 'POST', cuerpo: {} })); },
