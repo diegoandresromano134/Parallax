@@ -213,6 +213,7 @@
     })
     .catch((e) => {
       console.error(e);
+      if (PLX.onBootError && PLX.onBootError(e)) return;
       viewEl.innerHTML = `<div class="empty" style="padding:80px 0">No se pudieron cargar los datos: ${util.esc(e.message)}</div>`;
     });
 })(window);

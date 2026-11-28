@@ -36,76 +36,46 @@ const arca = require('./arca.js');
 const ROOT = path.resolve(__dirname, '..');
 const PORT = Number(process.env.PORT) || 3000;
 const DATA_DIR = path.resolve(process.env.PARALLAX_DATA_DIR || path.join(ROOT, 'data'));
-const FILES_DIR = path.join(DATA_DIR, 'archivos');
-const DB_FILE = path.join(DATA_DIR, 'db.json');
-const USERS_FILE = path.join(DATA_DIR, 'usuarios.json');
 const COOKIE = 'plx_sesion';
 const SESSION_TTL = 12 * 3600 * 1000;
 const COOKIE_SECURE = process.env.PARALLAX_COOKIE_SECURE === '1';
 const MAX_JSON = 25 * 1024 * 1024;
 const MAX_FILE = 15 * 1024 * 1024;
 
-const COLLECTIONS = ['locatarios', 'planes', 'contratos', 'personas', 'accesos', 'insumos', 'consumos', 'consultas', 'resumenes', 'documentos', 'salas', 'reservas', 'pagos', 'facturas'];
+const { COLLECTIONS, readJson, writeJsonAtomic, emptyDb, hashPassword, verifyPassword, publicUser, uid, safeId, abrirCuenta } = require('./cuenta.js');
 
-/* ---------- Persistencia ---------- */
-fs.mkdirSync(FILES_DIR, { recursive: true });
+/* ---------- Modo de funcionamiento ----------
+   · Clásico: un solo prestador (PARALLAX) en DATA_DIR.
+   · Suite (PARALLAX_MODE=suite): una cuenta aislada por suscriptor, con su
+     suscripción, su cobro en Mercado Pago y su certificado de ARCA propios. */
+const SUITE = process.env.PARALLAX_MODE === 'suite';
+fs.mkdirSync(DATA_DIR, { recursive: true });
+const suite = SUITE ? require('./suite.js').crear({ dataDir: DATA_DIR, cookieSecure: COOKIE_SECURE }) : null;
+const arcaDe = (T) => (SUITE ? suite.arcaDe(T) : arca);
 
-function readJson(file, fallback) {
-  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return fallback; }
-}
-function writeJsonAtomic(file, data) {
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data));
-  fs.renameSync(tmp, file);
-}
-
-function emptyDb() {
-  const db = { version: 2, meta: { rev: 0, inicializado: false, creado: new Date().toISOString() }, config: null };
-  COLLECTIONS.forEach((c) => (db[c] = []));
-  return db;
-}
-
-let db = readJson(DB_FILE, null) || emptyDb();
-COLLECTIONS.forEach((c) => { if (!Array.isArray(db[c])) db[c] = []; });
-db.meta = Object.assign({ rev: 0 }, db.meta || {});
-let users = readJson(USERS_FILE, []);
-
-const saveDb = () => { db.meta.actualizado = new Date().toISOString(); writeJsonAtomic(DB_FILE, db); };
-const saveUsers = () => writeJsonAtomic(USERS_FILE, users);
-
-/* ---------- Contraseñas ---------- */
-function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
-  const hash = crypto.scryptSync(String(password), salt, 64).toString('hex');
-  return { salt, hash };
-}
-function verifyPassword(password, user) {
-  if (!user || !user.salt || !user.hash) return false;
-  const a = Buffer.from(hashPassword(password, user.salt).hash, 'hex');
-  const b = Buffer.from(user.hash, 'hex');
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
-}
-const publicUser = (u) => u && { id: u.id, usuario: u.usuario, rol: u.rol, locatarioId: u.locatarioId || null, nombre: u.nombre || '', activo: u.activo !== false, ultimoIngreso: u.ultimoIngreso || null };
-const uid = (p) => `${p}_${Date.now().toString(36)}${crypto.randomBytes(4).toString('hex')}`;
-
-// Administrador inicial
-if (!users.some((u) => u.rol === 'admin')) {
-  const usuario = process.env.PARALLAX_ADMIN_USER || 'admin';
-  const password = process.env.PARALLAX_ADMIN_PASSWORD || crypto.randomBytes(9).toString('base64url');
-  users.push(Object.assign({ id: uid('usr'), usuario, rol: 'admin', nombre: 'Administración', activo: true, creadoEn: new Date().toISOString() }, hashPassword(password)));
-  saveUsers();
-  if (!process.env.PARALLAX_ADMIN_PASSWORD) {
-    console.log('\n  Usuario administrador creado');
-    console.log(`  Usuario:    ${usuario}`);
-    console.log(`  Contraseña: ${password}`);
-    console.log('  Guardala ahora y cambiala desde Configuración en el panel.\n');
+let UNICA = null;
+if (!SUITE) {
+  UNICA = abrirCuenta(DATA_DIR);
+  // Administrador inicial
+  if (!UNICA.users.some((u) => u.rol === 'admin')) {
+    const usuario = process.env.PARALLAX_ADMIN_USER || 'admin';
+    const password = process.env.PARALLAX_ADMIN_PASSWORD || crypto.randomBytes(9).toString('base64url');
+    UNICA.users.push(Object.assign({ id: uid('usr'), usuario, rol: 'admin', nombre: 'Administración', activo: true, creadoEn: new Date().toISOString() }, hashPassword(password)));
+    UNICA.saveUsers();
+    if (!process.env.PARALLAX_ADMIN_PASSWORD) {
+      console.log('\n  Usuario administrador creado');
+      console.log(`  Usuario:    ${usuario}`);
+      console.log(`  Contraseña: ${password}`);
+      console.log('  Guardala ahora y cambiala desde Configuración en el panel.\n');
+    }
   }
 }
 
 /* ---------- Sesiones ---------- */
-const sessions = new Map(); // token → { userId, exp }
-function createSession(userId) {
+const sessions = new Map(); // token → { cuentaId, userId, exp }
+function createSession(T, userId) {
   const token = crypto.randomBytes(32).toString('hex');
-  sessions.set(token, { userId, exp: Date.now() + SESSION_TTL });
+  sessions.set(token, { cuentaId: T.id, userId, exp: Date.now() + SESSION_TTL });
   return token;
 }
 function parseCookies(req) {
@@ -116,14 +86,16 @@ function parseCookies(req) {
   });
   return out;
 }
-function currentUser(req) {
+/** Sesión vigente: { T, user } o null. La cuenta sale de la sesión, nunca del pedido. */
+function currentSession(req) {
   const token = parseCookies(req)[COOKIE];
   const s = token && sessions.get(token);
   if (!s || s.exp < Date.now()) { if (token) sessions.delete(token); return null; }
-  const u = users.find((x) => x.id === s.userId && x.activo !== false);
+  const T = SUITE ? suite.cuenta(s.cuentaId) : UNICA;
+  const u = T && T.users.find((x) => x.id === s.userId && x.activo !== false);
   if (!u) return null;
   s.exp = Date.now() + SESSION_TTL; // renovación deslizante
-  return u;
+  return { T, user: u };
 }
 function cookieHeader(token, maxAge) {
   return `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${COOKIE_SECURE ? '; Secure' : ''}`;
@@ -187,7 +159,7 @@ async function readJsonBody(req, limit = 1024 * 1024) {
 /* ---------- Archivos estáticos ---------- */
 const PAGES = new Set(['/index.html', '/gestoria.html', '/miembros.html', '/ingresar.html', '/suite.html', '/suite-panel.html']);
 function serveStatic(req, res, pathname) {
-  if (pathname === '/') pathname = '/index.html';
+  if (pathname === '/') pathname = SUITE ? '/suite.html' : '/index.html';
   if (!PAGES.has(pathname) && !pathname.startsWith('/assets/')) return send(res, 404, 'No encontrado', { 'Content-Type': 'text/plain; charset=utf-8' });
   const file = path.normalize(path.join(ROOT, pathname));
   if (!file.startsWith(path.join(ROOT, path.sep)) || file.includes(`${path.sep}.`)) return send(res, 403, 'Prohibido');
@@ -206,24 +178,24 @@ function serveStatic(req, res, pathname) {
 }
 
 /* ---------- Operaciones de datos (solo administración) ---------- */
-function applyOp(op) {
+function applyOp(T, op) {
   if (!op || typeof op !== 'object') throw new Error('Operación inválida.');
   if (op.op === 'config') {
     if (!op.config || typeof op.config !== 'object') throw new Error('Configuración inválida.');
-    db.config = op.config;
+    T.db.config = op.config;
     return;
   }
   if (op.op === 'replace') {
     const nuevo = op.db;
     if (!nuevo || typeof nuevo !== 'object') throw new Error('Datos inválidos.');
-    const rev = db.meta.rev;
-    db = Object.assign(emptyDb(), nuevo);
-    COLLECTIONS.forEach((c) => { if (!Array.isArray(db[c])) db[c] = []; });
-    db.meta = Object.assign({}, nuevo.meta || {}, { rev, inicializado: true });
+    const rev = T.db.meta.rev;
+    T.db = Object.assign(emptyDb(), nuevo);
+    COLLECTIONS.forEach((c) => { if (!Array.isArray(T.db[c])) T.db[c] = []; });
+    T.db.meta = Object.assign({}, nuevo.meta || {}, { rev, inicializado: true });
     return;
   }
   if (!COLLECTIONS.includes(op.col)) throw new Error('Colección inválida.');
-  const list = db[op.col];
+  const list = T.db[op.col];
   if (op.op === 'insert') {
     if (!op.rec || typeof op.rec.id !== 'string') throw new Error('Registro inválido.');
     const i = list.findIndex((x) => x.id === op.rec.id);
@@ -235,23 +207,34 @@ function applyOp(op) {
     const i = list.findIndex((x) => x.id === op.id);
     if (i >= 0) {
       list.splice(i, 1);
-      if (op.col === 'documentos') fs.rm(path.join(FILES_DIR, safeId(op.id)), { force: true }, () => {});
+      if (op.col === 'documentos') fs.rm(path.join(T.filesDir, safeId(op.id)), { force: true }, () => {});
     }
   } else {
     throw new Error('Operación desconocida.');
   }
 }
-const safeId = (id) => String(id).replace(/[^a-zA-Z0-9_-]/g, '');
 
 /* ---------- Rutas de la API ---------- */
 async function handleApi(req, res, url) {
   const p = url.pathname.replace(/^\/api\//, '');
-  const user = currentUser(req);
+  const ses = currentSession(req);
+  const user = ses ? ses.user : null;
   const ip = req.socket.remoteAddress || '';
   const admin = user && user.rol === 'admin';
+  // Cuenta (espacio de datos) del pedido. En modo Suite solo existe con sesión.
+  let T = ses ? ses.T : UNICA;
+
+  /* ----- PARALLAX Suite: registro, cobro (webhook) y cuenta del suscriptor ----- */
+  if (SUITE && p.startsWith('suite/')) {
+    return suite.handle({ req, res, url, p, ses, ip, json, fail, readJsonBody, readBody, limited, createSession, cookieHeader, publicUser, SESSION_TTL });
+  }
 
   // Estado y sesión
-  if (p === 'estado' && req.method === 'GET') return json(res, 200, { servidor: true, usuario: publicUser(user) });
+  if (p === 'estado' && req.method === 'GET') {
+    const out = { servidor: true, usuario: publicUser(user) };
+    if (SUITE) { out.suite = true; out.cuenta = ses ? suite.cuentaPublica(ses.T) : null; }
+    return json(res, 200, out);
+  }
 
   if (p === 'ingresar' && req.method === 'POST') {
     const body = await readJsonBody(req);
@@ -259,12 +242,14 @@ async function handleApi(req, res, url) {
     if (limited(`login:${ip}`, 20, 15 * 60000) || limited(`login:${usuario}`, 8, 15 * 60000)) {
       return fail(res, 429, 'Demasiados intentos. Esperá unos minutos y volvé a intentar.');
     }
-    const u = users.find((x) => x.usuario.toLowerCase() === usuario);
+    // Suite: el dueño ingresa con su email; los miembros indican la cuenta (slug) de su coworking
+    if (SUITE) T = suite.cuentaParaIngreso(usuario, body.cuenta);
+    const u = T && T.users.find((x) => x.usuario.toLowerCase() === usuario);
     if (!u || u.activo === false || !verifyPassword(body.password, u)) return fail(res, 401, 'Usuario o contraseña incorrectos.');
     attempts.delete(`login:${usuario}`);
     u.ultimoIngreso = new Date().toISOString();
-    saveUsers();
-    return json(res, 200, { usuario: publicUser(u) }, { 'Set-Cookie': cookieHeader(createSession(u.id), SESSION_TTL / 1000) });
+    T.saveUsers();
+    return json(res, 200, { usuario: publicUser(u) }, { 'Set-Cookie': cookieHeader(createSession(T, u.id), SESSION_TTL / 1000) });
   }
 
   if (p === 'salir' && req.method === 'POST') {
@@ -273,8 +258,8 @@ async function handleApi(req, res, url) {
     return json(res, 200, { ok: true }, { 'Set-Cookie': cookieHeader('', 0) });
   }
 
-  // Consulta pública desde el sitio
-  if (p === 'consultas' && req.method === 'POST') {
+  // Consulta pública desde el sitio (solo en modo clásico)
+  if (p === 'consultas' && req.method === 'POST' && !SUITE) {
     if (limited(`consulta:${ip}`, 10, 60 * 60000)) return fail(res, 429, 'Recibimos muchas consultas desde tu conexión. Probá más tarde.');
     const b = await readJsonBody(req, 64 * 1024);
     const s = (v, n) => String(v || '').trim().slice(0, n);
@@ -286,48 +271,54 @@ async function handleApi(req, res, url) {
     if (consulta.nombre.length < 3 || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(consulta.email) || consulta.mensaje.length < 10) {
       return fail(res, 400, 'Revisá los datos de la consulta.');
     }
-    db.consultas.push(consulta);
-    db.meta.rev += 1;
-    saveDb();
+    T.db.consultas.push(consulta);
+    T.db.meta.rev += 1;
+    T.saveDb();
     return json(res, 201, { consulta: { id: consulta.id } });
   }
 
   if (!user) return fail(res, 401, 'Iniciá sesión para continuar.');
+
+  // Suite: suscripción impaga y límites del plan se aplican en el servidor, no solo en la pantalla
+  if (SUITE) {
+    const bloqueo = suite.guardia(T, p, req.method);
+    if (bloqueo) return fail(res, bloqueo.status, bloqueo.error);
+  }
 
   if (p === 'password' && req.method === 'POST') {
     const b = await readJsonBody(req);
     if (!verifyPassword(b.actual, user)) return fail(res, 400, 'La contraseña actual no es correcta.');
     if (String(b.nueva || '').length < 8) return fail(res, 400, 'La nueva contraseña debe tener al menos 8 caracteres.');
     Object.assign(user, hashPassword(b.nueva));
-    saveUsers();
+    T.saveUsers();
     return json(res, 200, { ok: true });
   }
 
-  if (p === 'rev' && req.method === 'GET') return json(res, 200, { rev: db.meta.rev });
+  if (p === 'rev' && req.method === 'GET') return json(res, 200, { rev: T.db.meta.rev });
 
   if (p === 'datos' && req.method === 'GET') {
-    if (admin) return json(res, 200, db);
-    return json(res, 200, scopeMiembro(db, user.locatarioId));
+    if (admin) return json(res, 200, T.db);
+    return json(res, 200, scopeMiembro(T.db, user.locatarioId));
   }
 
   // Área de Miembros
   if (p === 'miembro/perfil' && req.method === 'POST' && user.rol === 'miembro') {
     const b = await readJsonBody(req);
-    const loc = db.locatarios.find((l) => l.id === user.locatarioId);
+    const loc = T.db.locatarios.find((l) => l.id === user.locatarioId);
     if (!loc) return fail(res, 404, 'Legajo no encontrado.');
     const email = String(b.email || '').trim().slice(0, 160);
     if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return fail(res, 400, 'Ingresá un email válido.');
     loc.email = email;
     loc.telefono = String(b.telefono || '').trim().slice(0, 40);
     loc.actualizadoEn = new Date().toISOString();
-    db.meta.rev += 1;
-    saveDb();
+    T.db.meta.rev += 1;
+    T.saveDb();
     return json(res, 200, { ok: true });
   }
   if (p === 'miembro/solicitud' && req.method === 'POST' && user.rol === 'miembro') {
     if (limited(`solicitud:${user.id}`, 30, 60 * 60000)) return fail(res, 429, 'Enviaste muchas solicitudes. Probá más tarde.');
     const b = await readJsonBody(req, 64 * 1024);
-    const loc = db.locatarios.find((l) => l.id === user.locatarioId) || {};
+    const loc = T.db.locatarios.find((l) => l.id === user.locatarioId) || {};
     const consulta = {
       id: uid('cta'), origen: 'miembro', locatarioId: user.locatarioId, nombre: loc.nombreComercial || user.nombre,
       empresa: loc.nombreComercial || '', email: loc.email || '', telefono: loc.telefono || '',
@@ -336,9 +327,9 @@ async function handleApi(req, res, url) {
       fecha: new Date().toISOString(), estado: 'nueva', creadoEn: new Date().toISOString()
     };
     if (consulta.mensaje.length < 5) return fail(res, 400, 'Contanos brevemente qué necesitás.');
-    db.consultas.push(consulta);
-    db.meta.rev += 1;
-    saveDb();
+    T.db.consultas.push(consulta);
+    T.db.meta.rev += 1;
+    T.saveDb();
     return json(res, 201, { consulta });
   }
 
@@ -346,14 +337,14 @@ async function handleApi(req, res, url) {
   const clientIp = String(req.headers['x-forwarded-for'] || ip).split(',')[0].trim();
   const ua = String(req.headers['user-agent'] || '').slice(0, 240);
   const ahoraIso = () => new Date().toISOString();
-  const propioContrato = (id) => db.contratos.find((c) => c.id === id && c.locatarioId === user.locatarioId);
+  const propioContrato = (id) => T.db.contratos.find((c) => c.id === id && c.locatarioId === user.locatarioId);
 
   if (p === 'miembro/contrato/visto' && req.method === 'POST' && user.rol === 'miembro') {
     const b = await readJsonBody(req);
     const c = propioContrato(b.contratoId);
     if (!c || !c.firma) return fail(res, 404, 'Contrato no encontrado.');
     c.firma = reglas.firma.registrarVista(c, { fecha: ahoraIso(), actor: user.usuario, ip: clientIp, ua });
-    db.meta.rev += 1; saveDb();
+    T.db.meta.rev += 1; T.saveDb();
     return json(res, 200, { firma: c.firma });
   }
   if (p === 'miembro/contrato/firmar' && req.method === 'POST' && user.rol === 'miembro') {
@@ -365,7 +356,7 @@ async function handleApi(req, res, url) {
     try {
       c.firma = reglas.firma.firmarCliente(c, { nombre: b.nombre, dni: b.dni, imagen: typeof b.imagen === 'string' && b.imagen.length < 600000 ? b.imagen : null }, { fecha: ahoraIso(), actor: user.usuario, ip: clientIp, ua });
     } catch (e) { return fail(res, 400, e.message); }
-    db.meta.rev += 1; saveDb();
+    T.db.meta.rev += 1; T.saveDb();
     return json(res, 200, { firma: c.firma });
   }
 
@@ -374,25 +365,25 @@ async function handleApi(req, res, url) {
     if (limited(`reserva:${user.id}`, 40, 60 * 60000)) return fail(res, 429, 'Hiciste muchas reservas seguidas. Probá más tarde.');
     const b = await readJsonBody(req);
     const d = { salaId: String(b.salaId || ''), fecha: String(b.fecha || ''), desde: String(b.desde || ''), hasta: String(b.hasta || ''), titulo: b.titulo, personas: b.personas, locatarioId: user.locatarioId };
-    const err = reglas.reservas.validar(db, d, new Date());
+    const err = reglas.reservas.validar(T.db, d, new Date());
     if (err) return fail(res, 400, err);
-    const { reserva, consumo } = reglas.reservas.armar(db, d, { id: uid('rsv'), consumoId: uid('cns'), fecha: ahoraIso(), origen: 'miembro' });
-    db.reservas.push(reserva);
-    if (consumo) db.consumos.push(consumo);
-    db.meta.rev += 1; saveDb();
+    const { reserva, consumo } = reglas.reservas.armar(T.db, d, { id: uid('rsv'), consumoId: uid('cns'), fecha: ahoraIso(), origen: 'miembro' });
+    T.db.reservas.push(reserva);
+    if (consumo) T.db.consumos.push(consumo);
+    T.db.meta.rev += 1; T.saveDb();
     return json(res, 201, { reserva, consumo });
   }
   const mCancel = p.match(/^miembro\/reservas\/([a-zA-Z0-9_-]+)\/cancelar$/);
   if (mCancel && req.method === 'POST' && user.rol === 'miembro') {
-    const r = db.reservas.find((x) => x.id === mCancel[1] && x.locatarioId === user.locatarioId);
+    const r = T.db.reservas.find((x) => x.id === mCancel[1] && x.locatarioId === user.locatarioId);
     if (!r || r.estado === 'cancelada') return fail(res, 404, 'Reserva no encontrada.');
-    const pol = reglas.reservas.cancelacion(db, r, new Date());
+    const pol = reglas.reservas.cancelacion(T.db, r, new Date());
     if (pol.yaPaso) return fail(res, 400, 'La reserva ya comenzó; no se puede cancelar.');
     r.estado = 'cancelada';
     r.canceladaEn = ahoraIso();
-    if (!pol.tarde) db.consumos = db.consumos.filter((c) => c.id !== r.consumoId);
-    else { const cns = db.consumos.find((c) => c.id === r.consumoId); if (cns) cns.nota += ' · cancelada con menos de ' + pol.horas + ' h'; }
-    db.meta.rev += 1; saveDb();
+    if (!pol.tarde) T.db.consumos = T.db.consumos.filter((c) => c.id !== r.consumoId);
+    else { const cns = T.db.consumos.find((c) => c.id === r.consumoId); if (cns) cns.nota += ' · cancelada con menos de ' + pol.horas + ' h'; }
+    T.db.meta.rev += 1; T.saveDb();
     return json(res, 200, { reserva: r, cargoMantenido: pol.tarde });
   }
 
@@ -402,15 +393,15 @@ async function handleApi(req, res, url) {
     const b = await readJsonBody(req);
     const importe = Number(b.importe);
     if (!(importe > 0)) return fail(res, 400, 'Indicá el importe pagado.');
-    const resumen = db.resumenes.find((r) => r.id === b.resumenId && r.locatarioId === user.locatarioId);
+    const resumen = T.db.resumenes.find((r) => r.id === b.resumenId && r.locatarioId === user.locatarioId);
     const pago = {
       id: uid('pag'), locatarioId: user.locatarioId, resumenId: resumen ? resumen.id : null, fecha: /^\d{4}-\d{2}-\d{2}$/.test(b.fecha) ? b.fecha : reglas.util.hoyStr(),
       importe: Math.round(importe * 100) / 100, medio: String(b.medio || '').slice(0, 60), referencia: String(b.referencia || '').slice(0, 120),
-      comprobanteId: db.documentos.some((d) => d.id === b.comprobanteId && d.locatarioId === user.locatarioId) ? b.comprobanteId : null,
+      comprobanteId: T.db.documentos.some((d) => d.id === b.comprobanteId && d.locatarioId === user.locatarioId) ? b.comprobanteId : null,
       estado: 'informado', origen: 'miembro', creadoEn: ahoraIso()
     };
-    db.pagos.push(pago);
-    db.meta.rev += 1; saveDb();
+    T.db.pagos.push(pago);
+    T.db.meta.rev += 1; T.saveDb();
     return json(res, 201, { pago });
   }
   if (p === 'miembro/archivos' && req.method === 'POST' && user.rol === 'miembro') {
@@ -422,18 +413,18 @@ async function handleApi(req, res, url) {
       tipo: String(req.headers['content-type'] || 'application/octet-stream').slice(0, 100), tamano: buf.length,
       categoria: 'Comprobante de pago', visibleMiembro: true, subidoPor: 'miembro', subidoEn: ahoraIso(), creadoEn: ahoraIso()
     };
-    fs.writeFileSync(path.join(FILES_DIR, doc.id), buf);
-    db.documentos.push(doc);
-    db.meta.rev += 1; saveDb();
+    fs.writeFileSync(path.join(T.filesDir, doc.id), buf);
+    T.db.documentos.push(doc);
+    T.db.meta.rev += 1; T.saveDb();
     return json(res, 201, { documento: doc });
   }
 
   // Archivos: lectura (administración o el miembro dueño)
   const mFile = p.match(/^archivos\/([a-zA-Z0-9_-]+)$/);
   if (mFile && req.method === 'GET') {
-    const doc = db.documentos.find((d) => d.id === mFile[1]);
+    const doc = T.db.documentos.find((d) => d.id === mFile[1]);
     if (!doc || (!admin && (doc.locatarioId !== user.locatarioId || doc.visibleMiembro === false))) return fail(res, 404, 'Archivo no encontrado.');
-    const file = path.join(FILES_DIR, safeId(doc.id));
+    const file = path.join(T.filesDir, safeId(doc.id));
     if (!fs.existsSync(file)) return fail(res, 404, 'Archivo no encontrado.');
     res.writeHead(200, Object.assign({}, SECURITY_HEADERS, {
       'Content-Type': doc.tipo || 'application/octet-stream',
@@ -449,26 +440,31 @@ async function handleApi(req, res, url) {
   if (p === 'ops' && req.method === 'POST') {
     const b = await readJsonBody(req, MAX_JSON);
     if (!Array.isArray(b.ops)) return fail(res, 400, 'Operaciones inválidas.');
-    const respaldo = JSON.stringify(db);
-    try { b.ops.forEach(applyOp); } catch (e) { db = JSON.parse(respaldo); return fail(res, 400, e.message); }
-    db.meta.rev += 1;
-    saveDb();
-    return json(res, 200, { rev: db.meta.rev });
+    const respaldo = JSON.stringify(T.db);
+    const abonosAntes = SUITE ? suite.contarAbonos(T.db) : 0;
+    try { b.ops.forEach((o) => applyOp(T, o)); } catch (e) { T.db = JSON.parse(respaldo); return fail(res, 400, e.message); }
+    if (SUITE) {
+      const limite = suite.validarOps(T, abonosAntes);
+      if (limite) { T.db = JSON.parse(respaldo); return fail(res, 403, limite); }
+    }
+    T.db.meta.rev += 1;
+    T.saveDb();
+    return json(res, 200, { rev: T.db.meta.rev });
   }
 
-  if (p === 'usuarios' && req.method === 'GET') return json(res, 200, { usuarios: users.map(publicUser) });
+  if (p === 'usuarios' && req.method === 'GET') return json(res, 200, { usuarios: T.users.map(publicUser) });
 
   // Factura electrónica ARCA
-  if (p === 'arca/estado' && req.method === 'GET') return json(res, 200, arca.estado());
+  if (p === 'arca/estado' && req.method === 'GET') return json(res, 200, arcaDe(T).estado());
   if (p === 'arca/facturar' && req.method === 'POST') {
     const b = await readJsonBody(req);
-    const r = db.resumenes.find((x) => x.id === b.resumenId && x.estado === 'emitido');
+    const r = T.db.resumenes.find((x) => x.id === b.resumenId && x.estado === 'emitido');
     if (!r) return fail(res, 404, 'Resumen no encontrado.');
-    if (db.facturas.some((f) => f.resumenId === r.id && f.estado === 'autorizada')) return fail(res, 400, 'Ese resumen ya tiene factura autorizada.');
+    if (T.db.facturas.some((f) => f.resumenId === r.id && f.estado === 'autorizada')) return fail(res, 400, 'Ese resumen ya tiene factura autorizada.');
     try {
-      const factura = await arca.facturar(db, r, { id: uid('fac') });
-      db.facturas.push(factura);
-      db.meta.rev += 1; saveDb();
+      const factura = await arcaDe(T).facturar(T.db, r, { id: uid('fac') });
+      T.db.facturas.push(factura);
+      T.db.meta.rev += 1; T.saveDb();
       return json(res, 201, { factura });
     } catch (e) {
       return fail(res, 502, `ARCA: ${e.message}`);
@@ -479,36 +475,36 @@ async function handleApi(req, res, url) {
     const b = await readJsonBody(req);
     const usuario = String(b.usuario || '').trim();
     if (usuario.length < 3) return fail(res, 400, 'El usuario debe tener al menos 3 caracteres.');
-    if (users.some((x) => x.usuario.toLowerCase() === usuario.toLowerCase() && x.id !== b.id)) return fail(res, 400, `El usuario «${usuario}» ya existe.`);
+    if (T.users.some((x) => x.usuario.toLowerCase() === usuario.toLowerCase() && x.id !== b.id)) return fail(res, 400, `El usuario «${usuario}» ya existe.`);
     if (b.password && String(b.password).length < 8) return fail(res, 400, 'La contraseña debe tener al menos 8 caracteres.');
-    let u = b.id ? users.find((x) => x.id === b.id) : null;
+    let u = b.id ? T.users.find((x) => x.id === b.id) : null;
     if (!u) {
       if (!b.password) return fail(res, 400, 'Definí una contraseña inicial.');
       u = { id: uid('usr'), creadoEn: new Date().toISOString() };
-      users.push(u);
+      T.users.push(u);
     }
     const rol = b.rol === 'admin' ? 'admin' : 'miembro';
     if (u.id === user.id && (rol !== 'admin' || b.activo === false)) return fail(res, 400, 'No podés quitarte el acceso de administración.');
     Object.assign(u, { usuario, rol, locatarioId: rol === 'miembro' ? String(b.locatarioId || '') : null, nombre: String(b.nombre || '').slice(0, 120), activo: b.activo !== false });
     if (b.password) Object.assign(u, hashPassword(b.password));
     if (u.activo === false) sessions.forEach((s, k) => { if (s.userId === u.id) sessions.delete(k); });
-    saveUsers();
+    T.saveUsers();
     return json(res, 200, { usuario: publicUser(u) });
   }
 
   const mUser = p.match(/^usuarios\/([a-zA-Z0-9_-]+)$/);
   if (mUser && req.method === 'DELETE') {
     if (mUser[1] === user.id) return fail(res, 400, 'No podés eliminar tu propio usuario.');
-    users = users.filter((u) => u.id !== mUser[1]);
+    T.users = T.users.filter((u) => u.id !== mUser[1]);
     sessions.forEach((s, k) => { if (s.userId === mUser[1]) sessions.delete(k); });
-    saveUsers();
+    T.saveUsers();
     return json(res, 200, { ok: true });
   }
 
   if (p === 'archivos' && req.method === 'POST') {
     const q = url.searchParams;
     const locatarioId = q.get('locatarioId');
-    if (!db.locatarios.some((l) => l.id === locatarioId)) return fail(res, 400, 'Legajo inválido.');
+    if (!T.db.locatarios.some((l) => l.id === locatarioId)) return fail(res, 400, 'Legajo inválido.');
     const buf = await readBody(req, MAX_FILE);
     const doc = {
       id: uid('doc'), locatarioId, contratoId: q.get('contratoId') || null,
@@ -517,19 +513,19 @@ async function handleApi(req, res, url) {
       tamano: buf.length, categoria: String(q.get('categoria') || 'Otro').slice(0, 60),
       visibleMiembro: q.get('visibleMiembro') !== '0', subidoEn: new Date().toISOString(), creadoEn: new Date().toISOString()
     };
-    fs.writeFileSync(path.join(FILES_DIR, doc.id), buf);
-    db.documentos.push(doc);
-    db.meta.rev += 1;
-    saveDb();
+    fs.writeFileSync(path.join(T.filesDir, doc.id), buf);
+    T.db.documentos.push(doc);
+    T.db.meta.rev += 1;
+    T.saveDb();
     return json(res, 201, { documento: doc });
   }
   if (mFile && req.method === 'DELETE') {
-    const i = db.documentos.findIndex((d) => d.id === mFile[1]);
+    const i = T.db.documentos.findIndex((d) => d.id === mFile[1]);
     if (i < 0) return fail(res, 404, 'Archivo no encontrado.');
-    db.documentos.splice(i, 1);
-    fs.rm(path.join(FILES_DIR, safeId(mFile[1])), { force: true }, () => {});
-    db.meta.rev += 1;
-    saveDb();
+    T.db.documentos.splice(i, 1);
+    fs.rm(path.join(T.filesDir, safeId(mFile[1])), { force: true }, () => {});
+    T.db.meta.rev += 1;
+    T.saveDb();
     return json(res, 200, { ok: true });
   }
 
@@ -556,5 +552,5 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, () => {
-  console.log(`PARALLAX en http://localhost:${PORT}  ·  datos en ${DATA_DIR}`);
+  console.log(`PARALLAX${SUITE ? ' Suite (multi-tenant)' : ''} en http://localhost:${PORT}  ·  datos en ${DATA_DIR}`);
 });

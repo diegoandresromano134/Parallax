@@ -115,9 +115,85 @@
     const s = ls.get(SES_KEY);
     return s && s.exp > Date.now() ? s : null;
   };
+  /* ---------- Modo servidor (PARALLAX_MODE=suite) ----------
+     Con el servidor Suite en marcha, el registro, el ingreso, la suscripción
+     y el certificado de ARCA son reales: viven en el servidor. Sin servidor,
+     todo es la demostración local de más abajo. */
+  const srv = { detectado: false, activo: false, estado: null, cuenta: null };
+
+  async function llamar(ruta, { metodo = 'GET', cuerpo } = {}) {
+    const r = await fetch(ruta, {
+      method: metodo, credentials: 'same-origin', cache: 'no-store',
+      headers: cuerpo !== undefined ? { 'Content-Type': 'application/json' } : {},
+      body: cuerpo !== undefined ? JSON.stringify(cuerpo) : undefined
+    });
+    let j = null;
+    try { j = await r.json(); } catch (e) { /* sin cuerpo */ }
+    if (!r.ok) throw Object.assign(new Error((j && j.error) || `Error ${r.status}`), { status: r.status });
+    return j;
+  }
+
+  let detectando = null;
+  function detectar() {
+    // Una sola consulta: si dos partes preguntan a la vez, ambas esperan el mismo resultado
+    if (!detectando) detectando = detectarAhora();
+    return detectando;
+  }
+  async function detectarAhora() {
+    srv.detectado = true;
+    try {
+      const r = await fetch('api/estado', { credentials: 'same-origin', cache: 'no-store' });
+      if (r.ok && r.headers.get('X-Parallax') === 'servidor') {
+        const j = await r.json();
+        if (j.suite) { srv.activo = true; srv.estado = j; srv.cuenta = j.cuenta || null; }
+      }
+    } catch (e) { /* sin servidor: demostración local */ }
+    return srv.estado;
+  }
+
+  const deServidor = (c) => ({
+    id: c.id, nombre: c.nombre, duenio: c.duenio, email: c.email, demo: false, lite: false, slug: c.slug,
+    plan: c.plan, estado: c.estado, trialHasta: c.trialHasta, proximoCobro: c.proximoCobro, pagos: c.pagos || [], tickets: c.tickets || [],
+    cobro: c.cobro, arca: c.arca, servidor: true
+  });
+
   const tenantActual = () => {
+    if (srv.activo && srv.cuenta) return deServidor(srv.cuenta);
     const s = sesion();
     return s ? lista().find((t) => t.id === s.tenantId) || null : null;
+  };
+
+  const conCuenta = (r) => { if (r && r.cuenta) srv.cuenta = r.cuenta; return r; };
+  const servidorApi = {
+    get activo() { return srv.activo; },
+    get sesion() { return srv.activo && !!srv.cuenta; },
+    detectar,
+    async ingresar(email, password) {
+      const r = await llamar('api/ingresar', { metodo: 'POST', cuerpo: { usuario: email, password } });
+      ls.del(SES_KEY);
+      srv.estado = null; srv.detectado = false; detectando = null; await detectar();
+      return r;
+    },
+    async registrar(datos) {
+      const r = await llamar('api/suite/registro', { metodo: 'POST', cuerpo: datos });
+      ls.del(SES_KEY);
+      return conCuenta(r);
+    },
+    async refrescar() { return conCuenta(await llamar('api/suite/cuenta')); },
+    async sincronizar() { return conCuenta(await llamar('api/suite/suscripcion/sincronizar', { metodo: 'POST', cuerpo: {} })); },
+    async iniciarPago(emailMercadoPago) { return llamar('api/suite/suscripcion/iniciar', { metodo: 'POST', cuerpo: { emailMercadoPago } }); },
+    async pasarABase() { return conCuenta(await llamar('api/suite/suscripcion/base', { metodo: 'POST', cuerpo: {} })); },
+    async guardarNombre(nombre) { return conCuenta(await llamar('api/suite/cuenta', { metodo: 'POST', cuerpo: { nombre } })); },
+    async asesoria(asunto, detalle) { return conCuenta(await llamar('api/suite/asesoria', { metodo: 'POST', cuerpo: { asunto, detalle } })); },
+    arca: {
+      async estado() { const r = await llamar('api/suite/arca/estado'); if (srv.cuenta) srv.cuenta.arca = r.arca; return r; },
+      async solicitud(datos) { const r = await llamar('api/suite/arca/solicitud', { metodo: 'POST', cuerpo: datos }); if (srv.cuenta) srv.cuenta.arca = r.arca; return r; },
+      async csr() { return llamar('api/suite/arca/solicitud'); },
+      async certificado(pem) { const r = await llamar('api/suite/arca/certificado', { metodo: 'POST', cuerpo: { certificado: pem } }); if (srv.cuenta) srv.cuenta.arca = r.arca; return r; },
+      async configuracion(datos) { const r = await llamar('api/suite/arca/configuracion', { metodo: 'POST', cuerpo: datos }); if (srv.cuenta) srv.cuenta.arca = r.arca; return r; },
+      async probar() { const r = await llamar('api/suite/arca/probar', { metodo: 'POST', cuerpo: {} }); if (srv.cuenta) srv.cuenta.arca = r.arca; return r; },
+      async desconectar() { const r = await llamar('api/suite/arca', { metodo: 'DELETE' }); if (srv.cuenta) srv.cuenta.arca = r.arca; return r; }
+    }
   };
   const pub = (t) => t && { id: t.id, nombre: t.nombre, duenio: t.duenio, email: t.email, plan: t.plan, estado: t.estado, demo: !!t.demo, nota: t.nota || '' };
 
@@ -192,6 +268,10 @@
 
   function salir() {
     ls.del(SES_KEY);
+    if (srv.activo && srv.cuenta) {
+      llamar('api/salir', { metodo: 'POST', cuerpo: {} }).catch(() => {}).then(() => { root.location.href = 'suite.html'; });
+      return;
+    }
     root.location.href = 'suite.html';
   }
 
@@ -206,6 +286,7 @@
   root.PLX_SAAS = {
     PLANES, TRIAL_DIAS, DEMO_PASS, DEMOS, slug,
     lista, ensureDemo, efectivo, ingresar, registrar, actualizar, pagar, pasarABase, entrar, salir, usuario, restablecerDatos,
-    sesion, tenant: tenantActual, publico: pub
+    sesion, tenant: tenantActual, publico: pub,
+    srv: servidorApi
   };
 })(window);

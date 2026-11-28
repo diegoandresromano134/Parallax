@@ -94,13 +94,81 @@ Cuentas de demostración (contraseña `demo1234`, o con un clic desde «Ver el p
 
 Dentro del panel, el selector **Simular** del banner cambia el estado de una cuenta de demostración para ver cada caso.
 
-### Qué es real y qué es demostración
+### Dos modos: demostración y servidor Suite
 
-Todo corre en el navegador, sin servidor: el **registro, el ingreso y el cobro de la suscripción son simulados** y los datos quedan solo en ese navegador. La **factura AFIP** también se simula (arma el comprobante sin CAE). Para vender el servicio hace falta, como mínimo:
+| | Demostración (abrir `suite.html`) | Servidor Suite (`PARALLAX_MODE=suite`) |
+|---|---|---|
+| Registro e ingreso | Simulados, en el navegador | Reales: cuenta por coworking, contraseña cifrada (scrypt), cookie `HttpOnly` |
+| Datos | En el navegador | En el servidor, **una carpeta aislada por cuenta** |
+| Cobro de la suscripción | Simulado | **Mercado Pago** (débito mensual) con webhook firmado |
+| Facturación AFIP | Simulada (sin CAE) | **CUIT, certificado y punto de venta propios de cada cuenta** |
+| Suspensión por impago y límites del Plan Base | En la pantalla | **También en el servidor** (HTTP 402 / 403) |
 
-1. Un servidor con **una base de datos por tenant** (o un campo `tenantId` en cada colección) y autenticación real por cuenta. `server/server.js` hoy es de un solo prestador.
-2. Una **pasarela de pago** (por ejemplo Mercado Pago) que cobre los USD 15 / ARS 20.000 y actualice el estado de la suscripción por webhook; hoy lo simula `PLX_SAAS.pagar()` en `assets/js/saas/registry.js`.
-3. Un **certificado de ARCA/AFIP por tenant**: `server/arca.js` ya solicita el CAE, pero con las credenciales de un único CUIT.
+## Servidor Suite (multi-tenant)
+
+```bash
+PARALLAX_MODE=suite \
+SUITE_SECRET='una-clave-larga-y-secreta' \
+SUITE_BASE_URL='https://suite.tudominio.com' \
+MP_ACCESS_TOKEN='APP_USR-…' \
+MP_WEBHOOK_SECRET='…' \
+npm run start:suite
+```
+
+Requiere Node.js 18+ y `openssl` instalado (firma de los pedidos a ARCA y generación de claves). Sin dependencias npm.
+
+| Variable | Para qué sirve |
+|---|---|
+| `PARALLAX_MODE=suite` | Activa el modo multi-tenant |
+| `PARALLAX_DATA_DIR` | Carpeta de datos (disco persistente). Cada cuenta vive en `suite/cuentas/<id>/` |
+| `SUITE_SECRET` | Clave con la que se **cifran las claves privadas de ARCA** (AES-256-GCM). Si falta, se genera en `suite/secreto.key`. **Guardala aparte de los respaldos**: sin ella no se pueden descifrar las claves |
+| `SUITE_BASE_URL` | URL pública con HTTPS; se usa como retorno del pago |
+| `SUITE_PRECIO_ARS` | Precio mensual del Plan Ejecutivo (por defecto 20000) |
+| `MP_ACCESS_TOKEN` | Access token de tu aplicación de Mercado Pago |
+| `MP_WEBHOOK_SECRET` | Clave secreta de los webhooks de Mercado Pago |
+| `PARALLAX_COOKIE_SECURE=1` | Obligatorio con HTTPS |
+
+### Aislamiento entre cuentas
+
+- Cada suscriptor tiene su carpeta (`db.json`, `usuarios.json`, `archivos/`). La cuenta sale **de la sesión del servidor**, nunca de un dato que mande el navegador.
+- El dueño ingresa con su email. Los locatarios ingresan por `ingresar.html?cuenta=<slug>` (el enlace aparece en *Suscripción y marca*) con el usuario de su legajo.
+- Las claves privadas de ARCA se guardan cifradas y no se envían nunca al navegador.
+
+### Cobro con Mercado Pago
+
+1. Creá una aplicación en [Mercado Pago Developers](https://www.mercadopago.com.ar/developers) y copiá el **Access token** (`MP_ACCESS_TOKEN`).
+2. En *Tu aplicación → Webhooks* configurá la URL `https://TU-DOMINIO/api/suite/webhook/mercadopago`, con el evento **Planes y suscripciones** (y el de pagos de suscripción). Copiá la **clave secreta** (`MP_WEBHOOK_SECRET`).
+3. Probá primero con credenciales y usuarios de **prueba** de Mercado Pago, y recién después pasá a producción.
+
+Cómo funciona: «Activar Plan Ejecutivo» crea una *suscripción* (`/preapproval`) de $20.000 ARS por mes y lleva al dueño a Mercado Pago para autorizarla. Mercado Pago avisa por webhook; el servidor **valida la firma `x-signature` y vuelve a consultar el estado a la API** antes de cambiar nada (un aviso falso no activa cuentas). Si el cobro falla o la suscripción se cancela o pausa, la cuenta pasa a *Impaga* y el panel se bloquea. Hay 3 días de gracia sobre el próximo cobro.
+
+> Mercado Pago cobra en la moneda de la cuenta vendedora (ARS en Argentina). Los **USD 15** son una referencia comercial; el débito real es el valor en pesos de `SUITE_PRECIO_ARS`.
+
+### Facturación AFIP/ARCA por cuenta
+
+Cada dueño conecta **su** CUIT desde *Suscripción y marca → Facturación AFIP / ARCA* (Plan Ejecutivo):
+
+1. **Datos fiscales:** CUIT, razón social, punto de venta y entorno. El servidor genera la clave privada y el pedido de certificado (CSR); el dueño lo descarga.
+2. **Certificado:** en ARCA, *Administración de Certificados Digitales* → subir el CSR y descargar el `.crt`; en el *Administrador de Relaciones de Clave Fiscal* asociarlo al servicio **wsfe**; dar de alta un punto de venta *Factura electrónica · Web Services*. Pegar el certificado en el panel (el servidor verifica que corresponda a la clave y que no esté vencido).
+3. **Probar la conexión:** autentica contra ARCA y comprueba que el punto de venta exista y esté habilitado.
+
+Desde ahí, *Cierre Mensual → Cerrar* factura con el CUIT, el certificado y el punto de venta de esa cuenta. Empezá siempre en **homologación** (certificado de testing) antes de pasar a producción.
+
+### Pruebas
+
+```bash
+npm test      # 14 pruebas: aislamiento, suscripción, webhook firmado, bloqueo, plan Base y ARCA por cuenta
+```
+
+Las pruebas levantan el servidor real y **simulan** Mercado Pago y ARCA con servidores locales (también verifican que el pedido a ARCA esté firmado con el certificado de la cuenta). **No prueban contra los servicios reales**: antes de salir a producción hay que hacer una prueba de punta a punta con la cuenta de prueba de Mercado Pago y con homologación de ARCA.
+
+### Lo que todavía falta para operar un servicio comercial
+
+- **Verificación de email y recuperación de contraseña** (hoy el alta es inmediata y no hay «olvidé mi contraseña» para el dueño).
+- **Copias de seguridad** programadas de `PARALLAX_DATA_DIR` y de `SUITE_SECRET`.
+- **Facturación propia del servicio:** la factura que PARALLAX Suite le emite a cada suscriptor por los USD 15 no está automatizada.
+- **Términos y condiciones**, política de privacidad y tratamiento de datos personales (Ley 25.326) de los suscriptores y de sus locatarios.
+- **Despliegue**: HTTPS, disco persistente y un proxy inverso. Una sola instancia de Node (los datos son archivos); para escalar horizontalmente hay que pasar a una base de datos.
 
 ## Panel de Gestoría
 
@@ -272,8 +340,12 @@ Todo el sistema refleja una relación **estrictamente comercial** de locación d
 ```
 index.html · ingresar.html · miembros.html · gestoria.html
 suite.html · suite-panel.html   PARALLAX Suite: landing de ventas y panel SaaS
-server/server.js             Servidor (Node.js, sin dependencias)
-server/arca.js               Factura electrónica ARCA (WSAA + WSFEv1)
+server/server.js             Servidor (Node.js, sin dependencias): modo clásico o Suite
+server/cuenta.js             Espacio de datos de una cuenta (base, usuarios, archivos)
+server/suite.js              Modo Suite: cuentas, suscripción, webhook y ARCA por cuenta
+server/mercadopago.js        Cobro mensual con Mercado Pago (suscripciones)
+server/arca.js               Factura electrónica ARCA (WSAA + WSFEv1), una instancia por CUIT
+test/suite.test.js           Pruebas del servidor multi-tenant
 assets/css/                  base, landing, panel, miembros, suite, suite-panel
 assets/js/core/
   util.js                    Formatos es-AR, fechas, edad, CSV, validación de CUIT

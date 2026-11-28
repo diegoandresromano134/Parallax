@@ -20,10 +20,9 @@
   const $ = (s) => doc.querySelector(s);
 
   PLX.saas = true;
-  if (!S || !S.tenant()) {
-    root.location.replace('suite.html#acceso');
-    return;
-  }
+  if (!S) return;
+  // Sin sesión, backend.boot() redirige al ingreso. Con el servidor Suite la cuenta se carga al arrancar.
+  const srv = () => S.srv.sesion;
 
   const { util, store, ui, backend, h, billing, icon } = PLX;
   const esc = util.esc;
@@ -267,12 +266,13 @@
   /* Acciones del banner, del bloqueo y de la vista de suscripción */
   function modalPago() {
     const t = S.tenant();
+    if (srv()) return modalPagoServidor(t);
     ui.modal({
       title: 'Suscripción al Plan Ejecutivo',
       sub: 'USD 15 / ARS 20.000 por mes',
       size: 'narrow',
       body: `
-        <div class="note is-magenta" style="margin-bottom:14px">${icon('info', 'i-sm')}<div><strong>Simulación.</strong> En esta demostración no se realiza ningún cobro ni se piden datos de tarjeta. En producción el pago lo procesa una pasarela (Mercado Pago o tarjeta).</div></div>
+        <div class="note is-magenta" style="margin-bottom:14px">${icon('info', 'i-sm')}<div><strong>Simulación.</strong> En esta demostración no se realiza ningún cobro ni se piden datos de tarjeta. Con el servidor Suite, el pago lo procesa Mercado Pago.</div></div>
         ${ui.form([
           { name: 'medio', label: 'Medio de pago', type: 'select', options: ['Tarjeta (simulado)', 'Mercado Pago (simulado)', 'Transferencia bancaria (simulado)'] },
           { type: 'html', span: 2, html: `<p class="small text-2">Se activará el Plan Ejecutivo para <strong>${esc(t.nombre)}</strong> y el próximo cobro quedará a 30 días.</p>` }
@@ -286,6 +286,28 @@
     });
   }
 
+  /** Pago real: Mercado Pago autoriza un débito mensual y avisa al servidor por webhook. */
+  function modalPagoServidor(t) {
+    const cobro = t.cobro || {};
+    if (!cobro.disponible) {
+      ui.modal({ title: 'Cobro no disponible', size: 'narrow', cancelLabel: 'Cerrar', body: `<div class="note is-magenta">${icon('alert', 'i-sm')}<div>El cobro con Mercado Pago todavía no está configurado en este servidor. Quien administra PARALLAX Suite debe definir <span class="mono">MP_ACCESS_TOKEN</span>.</div></div>` });
+      return;
+    }
+    ui.modal({
+      title: 'Suscripción al Plan Ejecutivo',
+      sub: `${util.money0(cobro.precioArs)} por mes · débito automático`,
+      size: 'narrow',
+      body: `
+        <p class="small text-2" style="margin-bottom:12px">Te llevamos a <strong>Mercado Pago</strong> para autorizar el débito mensual. PARALLAX Suite nunca ve los datos de tu tarjeta. Podés cancelar cuando quieras desde Mercado Pago o pasando al Plan Base.</p>
+        ${ui.form([{ name: 'emailMp', label: 'Email de tu cuenta de Mercado Pago', type: 'email', required: true, value: t.email, span: 2 }])}`,
+      submitLabel: 'Continuar a Mercado Pago',
+      onSubmit: (v) => {
+        S.srv.iniciarPago(v.emailMp).then((r) => { root.location.href = r.url; }).catch((e) => ui.toast(e.message, 'warn'));
+        return false;
+      }
+    });
+  }
+
   async function pasarBase() {
     const n = abonosVigentes();
     const ok = await ui.confirm({
@@ -294,7 +316,10 @@
       confirmLabel: 'Pasar al Plan Base'
     });
     if (!ok) return;
-    S.pasarABase(tid());
+    try {
+      if (srv()) { await S.srv.pasarABase(); root.location.reload(); return; }
+      S.pasarABase(tid());
+    } catch (e) { return ui.toast(e.message, 'warn'); }
     refrescar();
     ui.toast('Ahora estás en el Plan Base.');
   }
@@ -530,6 +555,65 @@
     });
   }
 
+  function mostrarCsr(csr) {
+    ui.modal({
+      title: 'Pedido de certificado (CSR)', size: 'wide', cancelLabel: 'Cerrar',
+      sub: 'Subilo en ARCA → Administración de Certificados Digitales.',
+      body: `<textarea class="textarea mono" rows="12" readonly id="csr-texto">${esc(csr)}</textarea>`,
+      footLeft: `<button type="button" class="btn btn-sm" data-maction="bajar">${icon('download', 'i-sm')} Descargar .csr</button><button type="button" class="btn btn-sm" data-maction="copiar">${icon('copy', 'i-sm')} Copiar</button>`,
+      onAction: {
+        bajar: () => util.download(`pedido-certificado-${PLX.slug()}.csr`, csr, 'text/plain;charset=utf-8'),
+        copiar: () => { try { root.navigator.clipboard.writeText(csr); ui.toast('Pedido copiado.'); } catch (e) { /* nada */ } }
+      }
+    });
+  }
+
+  /* ---------- Conexión con ARCA/AFIP de esta cuenta ---------- */
+  function arcaCard(t, ef) {
+    const cabecera = (sub) => `<header class="pcard-head"><div><h2 class="pcard-title">${icon('receipt', 'i-sm')} Facturación AFIP / ARCA de tu coworking</h2><p class="pcard-sub">${sub}</p></div></header>`;
+    if (!srv()) {
+      return `<section class="pcard" style="margin-top:16px">${cabecera('Tu propio CUIT, certificado y punto de venta.')}<div class="pcard-body"><div class="note">${icon('info', 'i-sm')}<div>En esta demostración la factura se <strong>simula</strong> (sin CAE ni validez fiscal). Con el servidor PARALLAX Suite conectás el CUIT y el certificado de ARCA de <em>tu</em> coworking desde acá, en tres pasos.</div></div></div></section>`;
+    }
+    if (ef.plan !== 'ejecutivo') {
+      return `<section class="pcard" style="margin-top:16px">${cabecera('Tu propio CUIT, certificado y punto de venta.')}<div class="pcard-body"><div class="locked-box">${icon('shield')}<div><strong>Facturación AFIP · Plan Ejecutivo</strong><p class="small text-2">Conectá tu CUIT y emití facturas electrónicas desde el panel.</p><button type="button" class="btn btn-sm btn-outline-cyan" data-saas="pagar">Activar Plan Ejecutivo</button></div></div></div></section>`;
+    }
+    const a = t.arca || {};
+    const paso = (n, hecho, titulo, cuerpo) => `<li class="arca-paso${hecho ? ' is-done' : ''}"><span class="n">${hecho ? icon('check', 'i-sm') : n}</span><div><strong>${titulo}</strong>${cuerpo ? `<div class="arca-cuerpo">${cuerpo}</div>` : ''}</div></li>`;
+
+    const p1 = a.tieneClave
+      ? `CUIT <span class="mono">${esc(a.cuit)}</span> · punto de venta <span class="mono">${esc(a.puntoVenta)}</span> · ${a.entorno === 'produccion' ? 'producción' : 'homologación (pruebas)'}${a.solicitudPendiente ? ` <button type="button" class="btn btn-xs btn-ghost" data-action="arca-ver-csr">Ver pedido de certificado</button>` : ''}`
+      : `<div class="form-grid arca-form">
+           <div class="field"><label for="ar-cuit">CUIT del contribuyente</label><input class="input" id="ar-cuit" inputmode="numeric" placeholder="30-12345678-1" maxlength="13"></div>
+           <div class="field"><label for="ar-rs">Razón social</label><input class="input" id="ar-rs" placeholder="Mi Coworking S.A." maxlength="100"></div>
+           <div class="field"><label for="ar-pv">N.º de punto de venta</label><input class="input num" id="ar-pv" type="number" min="1" max="99999" placeholder="1"></div>
+           <div class="field"><label for="ar-ent">Entorno</label><select class="select" id="ar-ent"><option value="homologacion">Homologación (pruebas)</option><option value="produccion">Producción</option></select></div>
+         </div>
+         <button type="button" class="btn btn-sm btn-primary" data-action="arca-solicitar">Generar pedido de certificado</button>`;
+    const p2 = !a.tieneClave ? '' : a.tieneCertificado
+      ? `Certificado cargado · vence el ${esc(util.fmtDate(util.localDateOfIso(a.certificadoVence)))}`
+      : `<ol class="arca-sub"><li>En ARCA entrá con tu clave fiscal a <strong>Administración de Certificados Digitales</strong>, subí el pedido (CSR) y descargá el certificado (.crt).</li><li>En el <strong>Administrador de Relaciones de Clave Fiscal</strong>, asociá ese certificado al servicio <strong>wsfe</strong> y dá de alta un punto de venta <em>Factura electrónica · Web Services</em>.</li><li>Pegá acá el certificado:</li></ol>
+         <textarea class="textarea mono" id="ar-crt" rows="5" placeholder="-----BEGIN CERTIFICATE-----"></textarea>
+         <div style="margin-top:8px"><button type="button" class="btn btn-sm btn-primary" data-action="arca-cert">Guardar certificado</button></div>`;
+    const p3 = a.tieneCertificado
+      ? `${a.conexionProbada ? (a.conexionOk ? `${ui.badge('Conexión verificada', 'cyan', true)} <span class="small text-2">${esc(util.fmtDateTime(a.conexionProbada))}</span>` : `${ui.badge('Falló la última prueba', 'magenta', true)}`) : '<span class="small text-2">Todavía no probaste la conexión.</span>'}
+         <div class="arca-acciones"><button type="button" class="btn btn-sm btn-primary" data-action="arca-probar">Probar conexión</button><button type="button" class="btn btn-sm" data-action="arca-config">Punto de venta o entorno</button><button type="button" class="btn btn-sm btn-ghost" data-action="arca-reemplazar">Generar clave nueva</button><button type="button" class="btn btn-sm btn-ghost" data-action="arca-desconectar">Desconectar</button></div>`
+      : '';
+    const vence = a.certificadoVence && (new Date(a.certificadoVence).getTime() - Date.now()) < 60 * 86400000
+      ? `<div class="note is-magenta" style="margin-bottom:14px">${icon('alert', 'i-sm')}<div>Tu certificado de ARCA vence pronto. Generá una clave nueva y pedí otro certificado antes de esa fecha.</div></div>` : '';
+    return `<section class="pcard" style="margin-top:16px">${cabecera('Cada cuenta factura con su propio CUIT y certificado. La clave privada se guarda cifrada y nunca sale del servidor.')}
+      <div class="pcard-body">${vence}<ol class="arca-pasos">
+        ${paso(1, a.tieneClave, 'Datos fiscales y pedido de certificado', p1)}
+        ${paso(2, a.tieneCertificado, 'Certificado de ARCA', p2)}
+        ${paso(3, a.tieneCertificado && a.conexionOk, 'Probar la conexión', p3)}
+      </ol></div></section>`;
+  }
+
+  function enlaceLocatarios(t) {
+    if (!srv() || !t.slug) return '';
+    const url = new URL(`ingresar.html?cuenta=${encodeURIComponent(t.slug)}`, root.location.href).href;
+    return `<section class="pcard" style="margin-top:16px"><header class="pcard-head"><div><h2 class="pcard-title">${icon('users', 'i-sm')} Enlace de ingreso para tus locatarios</h2><p class="pcard-sub">Compartilo con tus clientes: ingresan al Área de Miembros de tu coworking con el usuario que les crees en su legajo.</p></div></header><div class="pcard-body"><div class="inline-form"><input class="input mono" id="enlace-miembros" readonly value="${esc(url)}"><button type="button" class="btn btn-sm" data-action="copiar-enlace">${icon('copy', 'i-sm')} Copiar</button></div></div></section>`;
+  }
+
   PLX.views.suscripcion = {
     title: 'Suscripción y marca',
 
@@ -541,7 +625,7 @@
       const base = ef.plan === 'base';
       const pct = base ? Math.min(100, Math.round((n / MAX_BASE) * 100)) : 0;
       const pagos = (t.pagos || []).slice().sort((a, b) => b.fecha.localeCompare(a.fecha));
-      const tks = tickets().slice().reverse();
+      const tks = (srv() ? (t.tickets || []) : tickets()).slice().reverse();
 
       const estadoTexto = ef.estado === 'trial'
         ? `Prueba gratuita · ${ef.diasTrial} ${ef.diasTrial === 1 ? 'día restante' : 'días restantes'}`
@@ -577,6 +661,9 @@
             </table></div>
           </div>
         </section>
+
+        ${arcaCard(t, ef)}
+        ${enlaceLocatarios(t)}
 
         <div class="grid grid-3-2" style="margin-top:16px">
           <section class="pcard">
@@ -648,11 +735,70 @@
     },
 
     actions: {
+      async 'arca-solicitar'() {
+        const cuit = ($('#ar-cuit').value || '').replace(/\D/g, '');
+        const pv = Number($('#ar-pv').value);
+        if (cuit.length !== 11) return ui.toast('El CUIT debe tener 11 dígitos.', 'warn');
+        if (!(pv >= 1)) return ui.toast('Indicá el número de punto de venta.', 'warn');
+        try {
+          const r = await S.srv.arca.solicitud({ cuit, razonSocial: $('#ar-rs').value, puntoVenta: pv, entorno: $('#ar-ent').value });
+          ui.toast('Pedido de certificado generado. Seguí con el paso 2.');
+          mostrarCsr(r.csr);
+          PLX.app.render();
+        } catch (e) { ui.toast(e.message, 'warn'); }
+      },
+      async 'arca-ver-csr'() {
+        try { mostrarCsr((await S.srv.arca.csr()).csr); } catch (e) { ui.toast(e.message, 'warn'); }
+      },
+      async 'arca-cert'() {
+        const pem = ($('#ar-crt').value || '').trim();
+        if (!pem) return ui.toast('Pegá el certificado que descargaste de ARCA.', 'warn');
+        try { await S.srv.arca.certificado(pem); ui.toast('Certificado guardado. Probá la conexión.'); PLX.app.render(); } catch (e) { ui.toast(e.message, 'warn'); }
+      },
+      async 'arca-probar'(el) {
+        el.disabled = true;
+        try { await S.srv.arca.probar(); ui.toast('Conexión con ARCA verificada.'); } catch (e) { ui.toast(e.message, 'warn'); }
+        PLX.app.render();
+      },
+      'arca-config'() {
+        const a = (S.tenant().arca) || {};
+        ui.modal({
+          title: 'Punto de venta y entorno', size: 'narrow',
+          body: ui.form([
+            { name: 'puntoVenta', label: 'N.º de punto de venta', type: 'number', required: true, min: 1, value: a.puntoVenta },
+            { name: 'entorno', label: 'Entorno', type: 'select', options: [{ value: 'homologacion', label: 'Homologación (pruebas)' }, { value: 'produccion', label: 'Producción' }], value: a.entorno },
+            { type: 'html', span: 2, html: '<p class="tiny muted">El certificado de homologación no sirve en producción: para facturar en producción pedí el certificado en el entorno de producción de ARCA.</p>' }
+          ]),
+          submitLabel: 'Guardar',
+          onSubmit: (v) => { S.srv.arca.configuracion({ puntoVenta: v.puntoVenta, entorno: v.entorno }).then(() => { ui.toast('Datos actualizados. Probá la conexión.'); PLX.app.render(); }).catch((e) => ui.toast(e.message, 'warn')); }
+        });
+      },
+      async 'arca-reemplazar'() {
+        const a = (S.tenant().arca) || {};
+        const ok = await ui.confirm({ title: 'Generar una clave nueva', message: 'Se crea una clave privada y un pedido de certificado nuevos. Hasta que cargues el nuevo certificado no vas a poder facturar.', confirmLabel: 'Generar clave nueva', danger: true });
+        if (!ok) return;
+        try {
+          const r = await S.srv.arca.solicitud({ cuit: a.cuit, razonSocial: a.razonSocial, puntoVenta: a.puntoVenta, entorno: a.entorno, reemplazar: true });
+          mostrarCsr(r.csr);
+          PLX.app.render();
+        } catch (e) { ui.toast(e.message, 'warn'); }
+      },
+      async 'arca-desconectar'() {
+        const ok = await ui.confirm({ title: 'Desconectar ARCA', message: 'Se borran el CUIT, la clave y el certificado de esta cuenta. Las facturas ya emitidas se conservan.', confirmLabel: 'Desconectar', danger: true });
+        if (!ok) return;
+        try { await S.srv.arca.desconectar(); ui.toast('ARCA desconectado.'); PLX.app.render(); } catch (e) { ui.toast(e.message, 'warn'); }
+      },
+      'copiar-enlace'() {
+        const i = $('#enlace-miembros');
+        i.select();
+        try { root.navigator.clipboard.writeText(i.value); ui.toast('Enlace copiado.'); } catch (e) { doc.execCommand && doc.execCommand('copy'); }
+      },
       'guardar-nombre'() {
         const v = ($('#mk-nombre').value || '').trim();
         if (v.length < 2) return ui.toast('Ingresá un nombre de al menos 2 letras.', 'warn');
         store.setConfig({ prestador: { nombre: v } });
-        S.actualizar(tid(), { nombre: v });
+        if (srv()) S.srv.guardarNombre(v).catch((e) => ui.toast(e.message, 'warn'));
+        else S.actualizar(tid(), { nombre: v });
         refrescar();
         ui.toast('Nombre comercial actualizado.');
       },
@@ -672,6 +818,10 @@
           ]),
           submitLabel: 'Enviar consulta',
           onSubmit: (v) => {
+            if (srv()) {
+              S.srv.asesoria(v.asunto, v.detalle).then(() => { ui.toast('Consulta enviada a Asesoría técnica.'); PLX.app.render(); }).catch((e) => ui.toast(e.message, 'warn'));
+              return;
+            }
             const l = tickets();
             l.push({ id: `AT-${String(l.length + 1).padStart(4, '0')}`, fecha: new Date().toISOString(), asunto: v.asunto, detalle: v.detalle });
             guardarTickets(l);
@@ -686,6 +836,40 @@
   /* ======================================================================
      6 · Arranque
      ====================================================================== */
+  /* Con el servidor, si la suscripción está impaga el servidor no entrega los datos (402):
+     se muestra el bloqueo en vez del error de carga. */
+  let arranqueBloqueado = false;
+  PLX.onBootError = (e) => {
+    if (e && e.status === 402 && srv() && E().bloqueada) {
+      arranqueBloqueado = true;
+      renderLock();
+      return true;
+    }
+    return false;
+  };
+
+  /* Regreso desde Mercado Pago: el aviso (webhook) puede tardar unos segundos. */
+  async function verificarPago() {
+    const q = new URLSearchParams(root.location.search);
+    if (q.get('pago') !== 'ok') return;
+    await S.srv.detectar();
+    if (!S.srv.sesion) return;
+    ui.toast('Verificando tu pago con Mercado Pago…');
+    for (let i = 0; i < 12; i++) {
+      try { await S.srv.sincronizar(); } catch (e) { /* se reintenta */ }
+      if (S.tenant().estado === 'activa' && S.tenant().plan === 'ejecutivo') {
+        root.history.replaceState(null, '', `suite-panel.html${root.location.hash}`);
+        if (arranqueBloqueado) { root.location.reload(); return; }
+        refrescar();
+        ui.toast('Suscripción activa. ¡Gracias! Gestoría habilitada.');
+        return;
+      }
+      await new Promise((r) => setTimeout(r, 3000));
+    }
+    ui.toast('Mercado Pago todavía no confirmó el pago. Se actualizará solo apenas llegue el aviso.', 'warn');
+  }
+  verificarPago();
+
   store.on(() => { renderMarca(); renderBanner(); });
   // Se espera a que el panel termine de cargar los datos
   const t0 = setInterval(() => {
@@ -693,6 +877,14 @@
     clearInterval(t0);
     refrescar();
   }, 60);
-  // El estado puede cambiar por fecha: se revisa periódicamente
-  setInterval(() => { if (doc.body.classList.contains('is-ready')) { renderBanner(); renderLock(); } }, 60000);
+  // El estado puede cambiar por fecha o por un pago/cancelación: se revisa periódicamente
+  setInterval(async () => {
+    if (srv()) {
+      try {
+        await S.srv.refrescar();
+        if (arranqueBloqueado && !E().bloqueada) { root.location.reload(); return; }
+      } catch (e) { /* sin conexión: se reintenta */ }
+    }
+    if (doc.body.classList.contains('is-ready')) { renderMarca(); renderBanner(); renderLock(); } else if (arranqueBloqueado) renderLock();
+  }, 60000);
 })(window);

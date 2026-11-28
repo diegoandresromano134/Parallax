@@ -7,6 +7,9 @@
   const { backend, util } = root.PLX;
   const $ = (s) => document.querySelector(s);
   const params = new URLSearchParams(root.location.search);
+  // PARALLAX Suite: el enlace de ingreso de cada coworking trae su cuenta (?cuenta=mi-coworking)
+  const cuentaSuite = params.get('cuenta') || (() => { try { return root.localStorage.getItem('parallax.cuenta') || ''; } catch (e) { return ''; } })();
+  if (params.get('cuenta')) { try { root.localStorage.setItem('parallax.cuenta', params.get('cuenta')); } catch (e) { /* nada */ } }
   const form = $('#login-form');
   const err = $('#lg-error');
   const msg = $('#auth-msg');
@@ -63,7 +66,7 @@
     submit.disabled = true;
     submit.textContent = 'Ingresando…';
     try {
-      const user = await backend.login(usuario, password);
+      const user = await backend.login(usuario, password, cuentaSuite);
       root.location.href = destino(user);
     } catch (ex) {
       err.textContent = ex.message || 'No pudimos iniciar sesión.';

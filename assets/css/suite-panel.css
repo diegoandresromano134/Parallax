@@ -97,6 +97,17 @@ body.is-locked { overflow: hidden; }
 .locked-box > .i { flex: none; color: #f3a6fb; width: 22px; height: 22px; margin-top: 2px; }
 .locked-box p { margin: 4px 0 12px; }
 
+/* ---------- Conexión con ARCA/AFIP ---------- */
+.arca-pasos { display: grid; gap: 16px; list-style: none; padding: 0; margin: 0; }
+.arca-paso { display: flex; gap: 14px; align-items: flex-start; }
+.arca-paso > .n { display: grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: 50%; font-family: var(--font-mono); font-size: 13px; border: 1px solid var(--border-2); color: var(--text-2); }
+.arca-paso.is-done > .n { color: #06121a; background: var(--cyan); border-color: var(--cyan); }
+.arca-paso > div { min-width: 0; flex: 1; }
+.arca-cuerpo { margin-top: 8px; font-size: 14px; color: var(--text-2); }
+.arca-form { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); margin-bottom: 12px; }
+.arca-acciones { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.arca-sub { margin: 0 0 10px; padding-left: 18px; display: grid; gap: 6px; list-style: decimal; }
+
 /* ---------- Ventana «disponible en el Plan Ejecutivo» ---------- */
 .saas-upsell { text-align: center; }
 .saas-upsell-ic { display: grid; place-items: center; width: 52px; height: 52px; margin: 0 auto 14px; border-radius: 50%; color: var(--cyan); background: var(--cyan-a10); border: 1px solid rgba(63, 230, 245, 0.35); }

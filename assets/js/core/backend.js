@@ -184,7 +184,14 @@
     async detect() {
       if (backend.mode) return backend.mode;
       if (root.PLX_SAAS) {
-        // Panel SaaS: la sesión la define el registro de suscriptores (assets/js/saas/registry.js)
+        // Panel SaaS (assets/js/saas/registry.js). Con el servidor Suite, la sesión es real;
+        // sin servidor, la define el registro de suscriptores de la demostración.
+        const srv = await root.PLX_SAAS.srv.detectar();
+        if (srv && srv.suite && srv.usuario) {
+          backend.mode = 'servidor';
+          backend.user = srv.usuario;
+          return backend.mode;
+        }
         backend.mode = 'demo';
         backend.user = root.PLX_SAAS.usuario();
         return backend.mode;
@@ -236,14 +243,16 @@
     redirectLogin() {
       if (root.PLX_SAAS) { root.location.href = 'suite.html#acceso'; return null; }
       const next = encodeURIComponent(root.location.pathname.split('/').pop() || 'index.html');
-      root.location.href = `ingresar.html?siguiente=${next}`;
+      let cuenta = '';
+      try { cuenta = root.localStorage.getItem('parallax.cuenta') || ''; } catch (e) { /* nada */ }
+      root.location.href = `ingresar.html?siguiente=${next}${cuenta ? `&cuenta=${encodeURIComponent(cuenta)}` : ''}`;
       return null;
     },
 
-    async login(usuario, password) {
+    async login(usuario, password, cuenta) {
       await backend.detect();
       if (backend.mode === 'servidor') {
-        const r = await api('api/ingresar', { json: { usuario, password } });
+        const r = await api('api/ingresar', { json: { usuario, password, cuenta: cuenta || undefined } });
         backend.user = r.usuario;
         return r.usuario;
       }

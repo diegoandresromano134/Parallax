@@ -121,7 +121,9 @@
     const btn = $('button[type=submit]', formReg);
     btn.disabled = true;
     try {
-      await S.registrar({ coworking: f.get('coworking'), duenio: f.get('duenio'), email: f.get('email'), password: f.get('password') });
+      const datos = { coworking: f.get('coworking'), duenio: f.get('duenio'), email: f.get('email'), password: f.get('password') };
+      if (S.srv.activo) await S.srv.registrar(datos);
+      else await S.registrar(datos);
       root.location.href = PANEL;
     } catch (ex) {
       err.textContent = ex.message;
@@ -140,7 +142,8 @@
     const btn = $('button[type=submit]', formLogin);
     btn.disabled = true;
     try {
-      await S.ingresar(f.get('email'), f.get('password'));
+      if (S.srv.activo) await S.srv.ingresar(f.get('email'), f.get('password'));
+      else await S.ingresar(f.get('email'), f.get('password'));
       root.location.href = PANEL;
     } catch (ex) {
       err.textContent = ex.message;
@@ -150,14 +153,23 @@
   });
 
   /* Si ya hay una sesión, el botón de ingreso lleva directo al panel */
-  if (S.tenant()) {
+  function botonSesion() {
     const t = S.tenant();
+    if (!t) return;
     const b = $('#btn-ingresar');
     b.href = PANEL;
     b.removeAttribute('data-open');
     b.innerHTML = `<svg class="i i-sm" aria-hidden="true"><use href="#i-login"/></svg> Ir a ${esc(t.nombre)}`;
   }
 
+  /* Con el servidor PARALLAX Suite el registro, el ingreso y el cobro son reales */
+  S.srv.detectar().then(() => {
+    if (S.srv.activo) {
+      $$('.solo-demo').forEach((el) => { el.hidden = true; });
+      $('#legal-demo').textContent = 'El ingreso y la suscripción son reales. Los datos de cada cuenta están aislados de los de las demás.';
+    }
+    botonSesion();
+  });
   if (root.location.hash === '#acceso') abrir('login');
   S.ensureDemo();
 })(window);
