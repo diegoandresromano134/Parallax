@@ -16,9 +16,8 @@ nav.tabs { position: fixed; bottom: 0; left: 0; right: 0; display: flex; backgro
 nav.tabs button { flex: 1; background: none; padding: 10px 0 8px; color: var(--mute); font-size: .75rem; }
 nav.tabs button span { display: block; font-size: 1.4rem; }
 nav.tabs button.on { color: var(--accent); }
-.chips { display: flex; gap: 8px; overflow-x: auto; padding: 4px 0 12px; scrollbar-width: none; }
-.chips::-webkit-scrollbar { display: none; }
-.chip { flex: none; background: var(--card); border: 1px solid var(--line); border-radius: 99px; padding: 6px 14px; color: var(--mute); font-size: .9rem; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 0 12px; } /* los torneos se acomodan en varias filas: se ven todos sin deslizar */
+.chip {  background: var(--card); border: 1px solid var(--line); border-radius: 99px; padding: 6px 14px; color: var(--mute); font-size: .9rem; }
 .chip.on { background: var(--accent); color: #1a1500; border-color: var(--accent); font-weight: 700; }
 .seg { display: flex; background: var(--card); border-radius: 10px; padding: 3px; margin-bottom: 10px; }
 .seg button { flex: 1; background: none; padding: 8px; border-radius: 8px; color: var(--mute); }
