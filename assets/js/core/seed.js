@@ -286,7 +286,7 @@
 
     const db = {
       version: 2,
-      meta: { seeded: true, demo: true, seedVersion: 3, creado: now.toISOString(), actualizado: now.toISOString(), rev: 0 },
+      meta: { seeded: true, demo: true, seedVersion: 4, creado: now.toISOString(), actualizado: now.toISOString(), rev: 0 },
       config: undefined,
       locatarios, planes, contratos, personas, accesos, insumos, consumos, consultas, resumenes: [], documentos: []
     };
@@ -371,6 +371,92 @@
       pago('loc_myc', 0.5, 26, 'Transferencia bancaria', 'informado', 'Op. 771203');
     }
     db.facturas = [];
+
+    /* ---------- Contabilidad de demostración: tesorería, gastos, caja chica y reserva de impuestos ---------- */
+    if (PLX.contable) {
+      const K = PLX.contable;
+      const anio = now.getFullYear();
+      let nid = 0;
+      const sid = (p) => `${p}_s${++nid}`;
+      db.cuentasFin = K.cuentasIniciales(`${anio}-01-01`);
+      const cf = (id) => db.cuentasFin.find((c) => c.id === id);
+      Object.assign(cf('cf_banco'), { saldoInicial: 3000000, banco: 'Banco de ejemplo', cbu: '0170099220000067890123', alias: 'cowork.operativa' });
+      Object.assign(cf('cf_imp'), { saldoInicial: 0, banco: 'Banco de ejemplo', cbu: '0170099220000067890999', alias: 'cowork.impuestos' });
+      cf('cf_caja').saldoInicial = 50000;
+      db.movimientos = []; db.gastos = []; db.rendiciones = []; db.reservasImpuestos = [];
+
+      const gasto = (fecha, proveedor, cuit, tipo, total, rubro, cuentaId, numero, descripcion = '') => {
+        const d = K.desglosarGasto({ tipo, total, alicuota: 21, cuitProveedor: cuit });
+        db.gastos.push(Object.assign({ id: sid('gst'), fecha, proveedor, cuitProveedor: tipo === 'A' || tipo === 'B' ? cuit : '', tipoComprobante: tipo, puntoVenta: tipo === 'ticket' ? '' : '0002', numero, rubro, cuentaId, descripcion }, d));
+      };
+
+      // Ventas de dos períodos atrás (emitidas y cobradas el mes pasado), para tener historia contable
+      if (PLX.billing) {
+        const pOld = util.shiftPeriod(p0, -2);
+        const emOld = util.parseDate(firstOf(-1));
+        emOld.setHours(10, 0, 0, 0);
+        PLX.billing.computeAll(db, pOld).forEach((res, i) => {
+          db.config.secuenciaResumen += 1;
+          const r = { id: `rsm_${db.config.secuenciaResumen}`, numero: `RG-${pOld.replace('-', '')}-${String(db.config.secuenciaResumen).padStart(4, '0')}`, periodo: pOld, locatarioId: res.locatario.id, estado: 'emitido', version: 1, emitidoEn: emOld.toISOString(), total: res.totales.total, snapshot: res };
+          db.resumenes.push(r);
+          db.pagos.push({ id: `pag_o${i + 1}`, locatarioId: r.locatarioId, resumenId: r.id, fecha: util.addDays(firstOf(-1), 7 + i * 2), importe: r.total, medio: 'Transferencia bancaria', referencia: `Op. ${410000 + i * 37}`, estado: 'confirmado', origen: 'administracion', creadoEn: isoAgo(25 * 86400000) });
+        });
+      }
+
+      // Gastos fijos de los últimos dos meses (pagados desde el banco)
+      [-1, 0].forEach((delta) => {
+        const per = util.shiftPeriod(p0, delta);
+        const dia = (n) => { const f = `${per}-${util.pad(n)}`; return f > hoy ? null : f; };
+        const fijos = [
+          [dia(3), 'Inmobiliaria del Centro S.A.', '30-70000001-8', 'A', 3800000, 'alquiler', '00004512', 'Alquiler del inmueble'],
+          [dia(5), 'Edenor Distribuidora', '30-65511620-2', 'A', 540000, 'servicios', '00871233', 'Electricidad'],
+          [dia(6), 'Fibra Total S.R.L.', '30-71200003-4', 'A', 185000, 'servicios', '00013344', 'Internet corporativo'],
+          [dia(8), 'Limpieza Integral S.R.L.', '30-71500004-6', 'A', 620000, 'limpieza', '00002210', 'Limpieza mensual'],
+          [dia(10), 'Estudio Contable Salas', '30-71600005-9', 'A', 210000, 'honorarios', '00000871', 'Honorarios mensuales']
+        ];
+        fijos.forEach((f) => { if (f[0]) gasto(f[0], f[1], f[2], f[3], f[4], f[5], 'cf_banco', f[6], f[7]); });
+        const fm = dia(12);
+        if (fm) db.movimientos.push({ id: sid('mov'), fecha: fm, cuentaId: 'cf_banco', tipo: 'egreso', importe: 12400, concepto: 'Mantenimiento de cuenta y comisiones', origen: 'comision' });
+      });
+
+      // Caja chica: tickets semanales; se cierran las semanas anteriores a la actual
+      const sem0 = K.semanaDe(hoy, 1);
+      const tickets = [
+        ['Cafés del Plata', '', 'ticket', 6400, 'cafeteria', ''],
+        ['Librería Central', '30-70123456-7', 'A', 12100, 'insumos', '00001234'],
+        ['Correo y mensajería ejemplo', '', 'ticket', 4800, 'transporte', ''],
+        ['Supermercado barrial', '', 'ticket', 8500, 'limpieza', ''],
+        ['Ferretería Norte', '30-70234567-8', 'A', 9900, 'equipamiento', '00005678']
+      ];
+      const lunesDe = (k) => util.addDays(sem0.desde, -7 * k);
+      [3, 2, 1, 0].forEach((k) => {
+        const desde = lunesDe(k);
+        const hasta = util.addDays(desde, 6);
+        const n = k === 0 ? 2 : 4;
+        for (let i = 0; i < n; i++) {
+          const fecha = util.addDays(desde, i + (i > 1 ? 1 : 0));
+          if (fecha > hoy) continue;
+          const t = tickets[(i + k) % tickets.length];
+          gasto(fecha, t[0], t[1], t[2], t[3] + k * 100, t[4], 'cf_caja', t[5]);
+        }
+        if (k > 0) {
+          const sistema = K.cajaResumen(db, 'cf_caja', desde, hasta).saldoFinal;
+          const dif = k === 2 ? -300 : 0;
+          const plan = K.planCierreCaja(db, { cuentaId: 'cf_caja', desde, hasta, conteo: sistema + dif, fecha: hasta, uid: sid });
+          db.movimientos.push(...plan.movimientos);
+          db.rendiciones.push(plan.rendicion);
+        }
+      });
+
+      // Reserva de impuestos: se transfirió lo de los cobros anteriores; lo de los últimos queda para transferir
+      const conf = db.pagos.filter((x) => x.estado === 'confirmado' && /^pag_o/.test(x.id)).map((x) => x.id);
+      if (conf.length) {
+        const fechaT = util.addDays(firstOf(-1), 20);
+        const plan = K.planTransferenciaReservas(db, conf, { fecha: fechaT, uid: sid });
+        db.movimientos.push(...plan.movimientos);
+        db.reservasImpuestos.push(...plan.reservas);
+      }
+    }
 
     return db;
   }

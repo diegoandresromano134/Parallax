@@ -508,14 +508,16 @@ async function handleApi(req, res, url) {
   if (p === 'archivos' && req.method === 'POST') {
     const q = url.searchParams;
     const locatarioId = q.get('locatarioId');
-    if (!T.db.locatarios.some((l) => l.id === locatarioId)) return fail(res, 400, 'Legajo inválido.');
+    // Comprobantes de gastos: se adjuntan a un gasto, no a un legajo (solo los ve administración)
+    const gastoId = /^[a-zA-Z0-9_-]{4,60}$/.test(q.get('gastoId') || '') ? q.get('gastoId') : null;
+    if (!gastoId && !T.db.locatarios.some((l) => l.id === locatarioId)) return fail(res, 400, 'Legajo inválido.');
     const buf = await readBody(req, MAX_FILE);
     const doc = {
-      id: uid('doc'), locatarioId, contratoId: q.get('contratoId') || null,
+      id: uid('doc'), locatarioId: gastoId ? null : locatarioId, gastoId, contratoId: q.get('contratoId') || null,
       nombre: String(q.get('nombre') || 'archivo').replace(/[\\/\r\n]/g, '_').slice(0, 160),
       tipo: String(req.headers['content-type'] || 'application/octet-stream').slice(0, 100),
-      tamano: buf.length, categoria: String(q.get('categoria') || 'Otro').slice(0, 60),
-      visibleMiembro: q.get('visibleMiembro') !== '0', subidoEn: new Date().toISOString(), creadoEn: new Date().toISOString()
+      tamano: buf.length, categoria: gastoId ? 'Comprobante de gasto' : String(q.get('categoria') || 'Otro').slice(0, 60),
+      visibleMiembro: gastoId ? false : q.get('visibleMiembro') !== '0', subidoEn: new Date().toISOString(), creadoEn: new Date().toISOString()
     };
     fs.writeFileSync(path.join(T.filesDir, doc.id), buf);
     T.db.documentos.push(doc);

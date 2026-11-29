@@ -98,13 +98,23 @@
   // Exportación contable: solo Plan Ejecutivo (el respaldo completo de datos siempre está disponible)
   const downloadOrig = util.download;
   util.download = function (nombre, contenido, mime) {
-    const contable = /\.csv$/i.test(nombre) || /^resumen.*\.json$/i.test(nombre);
+    const contable = /\.(csv|zip)$/i.test(nombre) || /^resumen.*\.json$/i.test(nombre);
     if (contable && esBase()) {
       upsell('Exportación contable', 'La exportación a Excel/CSV y el archivo de resumen contable forman parte del <strong>Plan Ejecutivo</strong>. En el Plan Base los resúmenes se ven en pantalla y se imprimen con marca de agua.');
       return;
     }
     return downloadOrig.call(util, nombre, contenido, mime);
   };
+
+  // Libros y balance, y el paquete del contador: solo Plan Ejecutivo
+  if (PLX.views.libros) {
+    const render0 = PLX.views.libros.render;
+    PLX.views.libros.render = function (ctx) {
+      if (!esBase()) return render0.call(this, ctx);
+      return `<div class="page-head"><div><h1 class="page-title">Libros y balance</h1><p class="page-sub">Balance, libros de IVA, libro diario y el paquete para el contador.</p></div></div>
+        <section class="pcard"><div class="pcard-body"><div class="locked-box">${icon('shield')}<div><strong>Libros y balance · Plan Ejecutivo</strong><p class="small text-2">La caja chica, los gastos con IVA, la tesorería y la reserva de impuestos están disponibles en todos los planes. Los libros contables, el balance anual y el paquete para el contador forman parte del Plan Ejecutivo.</p><button type="button" class="btn btn-sm btn-outline-cyan" data-saas="pagar">Activar Plan Ejecutivo</button></div></div></div></section>`;
+    };
+  }
 
   // Facturación AFIP / ARCA: solo Plan Ejecutivo
   const facturarOrig = backend.arca.facturar;

@@ -21,8 +21,8 @@
   const NS = root.PLX_NS ? `${root.PLX_NS}.` : ''; // SaaS: cada tenant guarda sus datos en un espacio propio
   const KEY = `${NS}parallax.db.v2`;
   const SCHEMA = 2;
-  const SEED_VERSION = 3; // sube cuando cambian los datos de demostración
-  const COLLECTIONS = ['locatarios', 'planes', 'contratos', 'personas', 'accesos', 'insumos', 'consumos', 'consultas', 'resumenes', 'documentos', 'salas', 'reservas', 'pagos', 'facturas'];
+  const SEED_VERSION = 4; // sube cuando cambian los datos de demostración
+  const COLLECTIONS = ['locatarios', 'planes', 'contratos', 'personas', 'accesos', 'insumos', 'consumos', 'consultas', 'resumenes', 'documentos', 'salas', 'reservas', 'pagos', 'facturas', 'cuentasFin', 'movimientos', 'gastos', 'rendiciones', 'reservasImpuestos'];
 
   /* ---------- Constantes del dominio ---------- */
   const domain = {
@@ -134,7 +134,8 @@
         tasaMensual: 4, recargoFijo: 0, diasGracia: 3, diaVencimiento: 10, suspenderDias: 30
       },
       reservas: { apertura: '08:00', cierre: '20:00', paso: 30, maxHoras: 4, cancelacionHoras: 24, dias: [1, 2, 3, 4, 5, 6] },
-      facturacion: { puntoVenta: 1, entorno: 'homologacion' }
+      facturacion: { puntoVenta: 1, entorno: 'homologacion' },
+      contable: PLX.contable ? PLX.contable.defaultContable() : {}
     };
   }
 
@@ -160,6 +161,7 @@
     db.config.cobros = Object.assign(defaultConfig().cobros, db.config.cobros || {});
     db.config.reservas = Object.assign(defaultConfig().reservas, db.config.reservas || {});
     db.config.facturacion = Object.assign(defaultConfig().facturacion, db.config.facturacion || {});
+    db.config.contable = Object.assign(defaultConfig().contable, db.config.contable || {});
     db.meta = Object.assign({ rev: 0 }, db.meta || {});
     return db;
   }

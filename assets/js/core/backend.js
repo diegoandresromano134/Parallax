@@ -344,7 +344,7 @@
         if (file.size > backend.files.MAX) throw new Error('El archivo supera los 15 MB.');
         if (backend.mode === 'servidor') {
           const q = new URLSearchParams({
-            locatarioId: meta.locatarioId, nombre: file.name, categoria: meta.categoria || 'Otro',
+            locatarioId: meta.locatarioId || '', gastoId: meta.gastoId || '', nombre: file.name, categoria: meta.categoria || 'Otro',
             contratoId: meta.contratoId || '', visibleMiembro: meta.visibleMiembro === false ? '0' : '1'
           });
           const rec = (await api(`api/archivos?${q}`, { method: 'POST', body: file, headers: { 'Content-Type': file.type || 'application/octet-stream' } })).documento;
@@ -352,7 +352,7 @@
           return rec;
         }
         const rec = {
-          id: util.uid('doc'), locatarioId: meta.locatarioId, contratoId: meta.contratoId || null,
+          id: util.uid('doc'), locatarioId: meta.locatarioId || null, gastoId: meta.gastoId || null, contratoId: meta.contratoId || null,
           nombre: file.name, tipo: file.type || 'application/octet-stream', tamano: file.size,
           categoria: meta.categoria || 'Otro', visibleMiembro: meta.visibleMiembro !== false,
           subidoEn: new Date().toISOString()

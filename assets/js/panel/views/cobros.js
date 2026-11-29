@@ -43,6 +43,7 @@
         { name: 'fecha', label: 'Fecha de acreditación', type: 'date', required: true, value: util.todayStr() },
         { name: 'importe', label: 'Importe (ARS)', type: 'number', min: 0.01, step: 0.01, required: true },
         { name: 'medio', label: 'Medio de pago', type: 'select', options: medios().map((m) => m.nombre) },
+        ...(PLX.contabilidad ? [{ name: 'cuentaId', label: 'Cuenta donde ingresó', type: 'select', options: [{ value: '', label: 'Según el medio de pago' }].concat(PLX.contabilidad.cuentasOpts()), hint: 'Para la tesorería y la reserva de impuestos.' }] : []),
         { name: 'referencia', label: 'Referencia', placeholder: 'N° de operación, echeq, recibo', maxlength: 120 }
       ]),
       onMount(d, form) {
@@ -54,7 +55,7 @@
       },
       onSubmit(d) {
         if (!d.resumenId) { ui.toast('Elegí el resumen que se paga.', 'warn'); return false; }
-        store.insert('pagos', { locatarioId: d.locatarioId, resumenId: d.resumenId, fecha: d.fecha, importe: util.round2(d.importe), medio: d.medio, referencia: d.referencia, estado: 'confirmado', origen: 'administracion', registradoPor: backend.user.usuario }, 'pag');
+        store.insert('pagos', { locatarioId: d.locatarioId, resumenId: d.resumenId, fecha: d.fecha, importe: util.round2(d.importe), medio: d.medio, referencia: d.referencia, cuentaId: d.cuentaId || undefined, estado: 'confirmado', origen: 'administracion', registradoPor: backend.user.usuario }, 'pag');
         ui.toast(`Pago de ${util.money(d.importe)} registrado para ${h.locName(d.locatarioId)}.`);
       }
     });

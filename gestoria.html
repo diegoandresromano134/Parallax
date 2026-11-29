@@ -14,6 +14,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Exo+2:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Michroma&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="assets/css/base.css">
   <link rel="stylesheet" href="assets/css/panel.css">
+  <link rel="stylesheet" href="assets/css/contable.css">
 </head>
 <body class="panel metal">
   <script src="assets/js/core/icons.js"></script>
@@ -58,6 +59,25 @@
         <a class="side-link" href="#cobros" data-route="cobros">
           <svg class="i" aria-hidden="true"><use href="#i-pulse"/></svg> Cobros
           <span class="count" id="count-cobros" hidden></span>
+        </a>
+        <p class="side-label">Contabilidad</p>
+        <a class="side-link" href="#tesoreria" data-route="tesoreria">
+          <svg class="i" aria-hidden="true"><use href="#i-database"/></svg> Tesorería
+        </a>
+        <a class="side-link" href="#cajachica" data-route="cajachica">
+          <svg class="i" aria-hidden="true"><use href="#i-coffee"/></svg> Caja chica
+        </a>
+        <a class="side-link" href="#gastos" data-route="gastos">
+          <svg class="i" aria-hidden="true"><use href="#i-receipt"/></svg> Gastos y compras
+        </a>
+        <a class="side-link" href="#impuestos" data-route="impuestos">
+          <svg class="i" aria-hidden="true"><use href="#i-shield"/></svg> Impuestos y reserva
+        </a>
+        <a class="side-link" href="#libros" data-route="libros">
+          <svg class="i" aria-hidden="true"><use href="#i-contract"/></svg> Libros y balance
+        </a>
+        <a class="side-link" href="#estadisticas" data-route="estadisticas">
+          <svg class="i" aria-hidden="true"><use href="#i-chart"/></svg> Estadísticas
         </a>
         <p class="side-label">Comunicación</p>
         <a class="side-link" href="#consultas" data-route="consultas">
@@ -108,6 +128,8 @@
   <div class="toast-stack" id="toasts" aria-live="polite"></div>
 
   <script src="assets/js/core/reglas.js"></script>
+  <script src="assets/js/core/contable.js"></script>
+  <script src="assets/js/core/zip.js"></script>
   <script src="assets/js/core/util.js"></script>
   <script src="assets/js/core/store.js"></script>
   <script src="assets/js/core/billing.js"></script>
@@ -129,6 +151,13 @@
   <script src="assets/js/panel/views/cobros.js"></script>
   <script src="assets/js/panel/views/consultas.js"></script>
   <script src="assets/js/panel/views/configuracion.js"></script>
+  <script src="assets/js/panel/views/contable-forms.js"></script>
+  <script src="assets/js/panel/views/tesoreria.js"></script>
+  <script src="assets/js/panel/views/cajachica.js"></script>
+  <script src="assets/js/panel/views/gastos.js"></script>
+  <script src="assets/js/panel/views/impuestos.js"></script>
+  <script src="assets/js/panel/views/libros.js"></script>
+  <script src="assets/js/panel/views/estadisticas.js"></script>
   <script src="assets/js/panel/app.js"></script>
 </body>
 </html>

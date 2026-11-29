@@ -384,6 +384,25 @@ test('facturación propia: el cobro genera una factura pendiente y se emite con 
   assert.equal(arcaLog.acciones.filter((x) => x.accion === 'FECAESolicitar').length, antes + 1);
 });
 
+test('contabilidad: las colecciones nuevas se guardan por cuenta y el comprobante de un gasto queda solo para administración', async () => {
+  const ops = [
+    { op: 'insert', col: 'cuentasFin', rec: { id: 'cf_caja', nombre: 'Caja chica', tipo: 'caja', saldoInicial: 50000, fechaSaldo: '2026-01-01' } },
+    { op: 'insert', col: 'gastos', rec: { id: 'gst_a1', fecha: '2026-03-02', proveedor: 'Librería', tipoComprobante: 'A', neto: 100, iva: 21, total: 121, rubro: 'insumos', cuentaId: 'cf_caja', computaIva: true } },
+    { op: 'insert', col: 'movimientos', rec: { id: 'mov_1', fecha: '2026-03-03', cuentaId: 'cf_caja', tipo: 'ingreso', importe: 10, origen: 'manual' } }
+  ];
+  assert.equal((await b('/api/ops', { metodo: 'POST', cuerpo: { ops } })).status, 200);
+  const db = (await b('/api/datos')).data;
+  assert.equal(db.gastos.length, 1);
+  assert.equal(db.cuentasFin[0].id, 'cf_caja');
+  assert.equal((await a('/api/datos')).data.gastos.length, 0); // la otra cuenta no ve nada
+  const up = await b('/api/archivos?gastoId=gst_a1&nombre=ticket.jpg', { metodo: 'POST', raw: 'JPG-DATOS', headers: { 'Content-Type': 'image/jpeg' } });
+  assert.equal(up.status, 201);
+  assert.equal(up.data.documento.gastoId, 'gst_a1');
+  assert.equal(up.data.documento.locatarioId, null);
+  assert.equal(up.data.documento.visibleMiembro, false);
+  assert.equal((await a(`/api/archivos/${up.data.documento.id}`)).status, 404); // otra cuenta
+});
+
 test('webhook no puede activar una cuenta con una suscripción ajena', async () => {
   // Suscripción creada por otra cuenta, pero cuya referencia apunta a Beta sin haberla iniciado Beta
   mpEstado.suscripciones.pre_falsa = { id: 'pre_falsa', status: 'authorized', external_reference: (await b('/api/suite/cuenta')).data.cuenta.id };

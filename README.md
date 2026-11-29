@@ -158,7 +158,7 @@ Desde ahí, *Cierre Mensual → Cerrar* factura con el CUIT, el certificado y el
 ### Pruebas
 
 ```bash
-npm test      # 23 pruebas: aislamiento, suscripción, webhook firmado, bloqueo, plan Base, ARCA por cuenta, correo, recuperación de contraseña, factura propia y copias de seguridad
+npm test      # 38 pruebas (24 del servidor, 14 de contabilidad): aislamiento, suscripción, webhook firmado, bloqueo, plan Base, ARCA por cuenta, correo, recuperación de contraseña, factura propia y copias de seguridad
 ```
 
 Las pruebas levantan el servidor real y **simulan** Mercado Pago, ARCA y el servidor de correo (SMTP) con servidores locales (también verifican que el pedido a ARCA esté firmado con el certificado de la cuenta). **No prueban contra los servicios reales**: antes de salir a producción hay que hacer una prueba de punta a punta con la cuenta de prueba de Mercado Pago y con homologación de ARCA.
@@ -216,6 +216,25 @@ Una copia en el mismo disco no protege de perder el disco: usá `BACKUP_HOOK`. G
 - **Escala:** los datos son archivos y el servidor es **una sola instancia de Node**. Para varias instancias o muchos suscriptores hay que pasar a una base de datos.
 - **Soporte:** las consultas de Asesoría técnica quedan registradas en la cuenta pero no hay una bandeja del operador para responderlas.
 - **Datos del operador:** completar los textos legales y revisarlos con un abogado.
+
+### Contabilidad
+
+Del menú **Contabilidad** (disponible en el Panel de Gestoría y en el panel de PARALLAX Suite). Todo sale de los datos que ya carga el sistema: no hay que volver a escribir nada.
+
+| Pantalla | Qué hace |
+|---|---|
+| **Tesorería** | Cuentas (caja chica, banco operativo, cuenta de impuestos, las que agregues) con su saldo, y todos los movimientos. Transferencias entre cuentas propias, aportes y retiros de socios, pagos de impuestos y comisiones bancarias. |
+| **Caja chica** | Fondo fijo que se **renueva cada semana**: entradas y salidas con ticket, **arqueo semanal** (efectivo contado frente al sistema), diferencia registrada como sobrante o faltante y **reposición** desde el banco hasta el fondo fijo. Avisa de las semanas anteriores sin cierre. |
+| **Gastos y compras** | Cada ticket o factura con su **foto** (se reduce antes de guardarla), proveedor, CUIT, rubro y cuenta de pago. Separa **neto, IVA y percepciones**; solo la **Factura A con CUIT del proveedor** da **crédito fiscal**; detecta comprobantes duplicados. |
+| **Impuestos y reserva** | Al cobrar, calcula **cuánto separar** (IVA débito fiscal del propio cobro, Ingresos Brutos, Ganancias estimada y tasas, con porcentajes que configurás), **por contrato** y **por cuenta de destino**. Indica «transferí esto a esta cuenta» con su alias y CBU, y registra el traspaso. Se puede dividir en varias cuentas. Muestra la posición mensual de IVA. |
+| **Libros y balance** | **Balance general**, **estado de resultados** (con el año anterior), **libros de IVA ventas y compras**, **posición de IVA** con saldo a favor que se arrastra, **libro diario**, **mayor**, **sumas y saldos**, y **Para el contador**: lista de control previa al cierre y un **.zip** con 14 planillas, un instructivo y las fotos de los comprobantes. |
+| **Estadísticas** | Ingresos, gastos y resultado mes a mes, clientes que más facturan, mix de servicios, gasto por rubro, días promedio de cobro, saldo a cobrar e IVA del año. |
+
+**Cómo se calcula.** Los asientos no se guardan: se generan siempre desde los datos, así que si corregís un cobro o un gasto cambian solos todos los libros. Las ventas se registran por **lo devengado** (al emitir el resumen de gastos de cada cliente: Deudores contra Ingresos e IVA débito) y los cobros cancelan Deudores. Los gastos van a su rubro; el IVA computable va a crédito fiscal. El balance verifica que **Activo = Pasivo + Patrimonio neto**.
+
+**Qué no hace el sistema** (lo practica el contador): liquidación mensual de IVA, amortización de bienes de uso, ajuste por inflación, intereses por mora en los asientos, y el Libro IVA Digital en el formato de ARCA (el paquete trae los mismos datos en planilla). Los porcentajes de Ingresos Brutos, Ganancias y tasas son **valores de referencia**: confirmalos con tu contador según tu actividad y jurisdicción.
+
+En el Plan Base de PARALLAX Suite están la caja chica, los gastos, la tesorería y la reserva de impuestos; los libros, el balance y el paquete del contador son del Plan Ejecutivo.
 
 ## Panel de Gestoría
 
@@ -398,6 +417,8 @@ server/arca.js               Factura electrónica ARCA (WSAA + WSFEv1), una inst
 test/                        Pruebas del servidor multi-tenant y de las copias de seguridad
 assets/css/                  base, landing, panel, miembros, suite, suite-panel
 assets/js/core/
+  contable.js                Núcleo contable: reserva de impuestos, caja chica, IVA, asientos y balance
+  zip.js                     Creación de .zip para el paquete del contador
   util.js                    Formatos es-AR, fechas, edad, CSV, validación de CUIT
   store.js                   Capa de datos (operaciones locales o hacia el servidor)
   backend.js                 Modo servidor/demostración, sesión, usuarios, archivos

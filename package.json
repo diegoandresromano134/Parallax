@@ -8,7 +8,7 @@
     "start:suite": "PARALLAX_MODE=suite node server/server.js",
     "respaldo": "node scripts/respaldo.js",
     "restaurar": "node scripts/restaurar.js",
-    "test": "node --test test/suite.test.js test/respaldo.test.js",
+    "test": "node --test test/suite.test.js test/respaldo.test.js test/contable.test.js",
     "verificar": "bash scripts/verificar-terminologia.sh"
   },
   "engines": {
