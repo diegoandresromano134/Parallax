@@ -5,6 +5,7 @@
   "description": "PARALLAX: sitio público, Panel de Gestoría, Área de Miembros y PARALLAX Suite (SaaS)",
   "scripts": {
     "start": "node server/server.js",
+    "demo": "node scripts/demo.js",
     "start:suite": "PARALLAX_MODE=suite node server/server.js",
     "respaldo": "node scripts/respaldo.js",
     "restaurar": "node scripts/restaurar.js",

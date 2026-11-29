@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>PARALLAX Suite · Centro</title>
+  <meta name="description" content="Punto de entrada a todo el sistema: sitio de ventas, panel de administración del coworking, contabilidad, Área de Miembros y simulador.">
+  <meta name="theme-color" content="#050608">
+  <link rel="icon" href="assets/img/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Exo+2:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Michroma&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="assets/css/base.css">
+  <link rel="stylesheet" href="assets/css/centro.css">
+</head>
+<body class="metal">
+  <script src="assets/js/saas/registry.js"></script>
+
+  <main class="centro">
+    <header class="c-top">
+      <a class="brand" href="centro.html"><img class="brand-mark" src="assets/img/favicon.svg" alt="" width="34" height="34"><span class="brand-word">PARALLAX</span><span class="c-tag">Suite</span></a>
+    </header>
+
+    <section class="c-hero">
+      <p class="eyebrow">Centro del sistema</p>
+      <h1 class="display">Todo PARALLAX Suite, <span class="neon-text">en un solo lugar.</span></h1>
+      <p class="c-lead">Acá están las tres caras del producto: lo que ve quien compra el software, la administración completa del coworking (la que ya tenía Parallax, más la contabilidad) y lo que ven los clientes del coworking. Todo funciona con datos de ejemplo.</p>
+    </section>
+
+    <!-- ============ Tres entradas ============ -->
+    <section class="c-grid" aria-label="Por dónde entrar">
+      <article class="c-card c-main">
+        <p class="c-kicker">Para administrar un coworking</p>
+        <h2>Panel de administración</h2>
+        <p>La administración que tenía Parallax: legajos, inventario, check-in y check-out, reservas de salas, contratos con firma, consumos, resúmenes con factura ARCA, cobros y ahora la contabilidad completa.</p>
+        <div class="c-actions">
+          <a class="btn btn-primary btn-lg" href="#" data-tenant="t_parallax">Entrar al panel de Parallax Coworking <svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></a>
+        </div>
+        <p class="c-nota">Es la cuenta del Plan Ejecutivo, con 5 clientes, contratos, consumos, cobros, gastos y caja chica cargados.</p>
+      </article>
+
+      <article class="c-card">
+        <p class="c-kicker">Para vender el software</p>
+        <h2>Sitio de ventas</h2>
+        <p>La página pública para dueños de coworking: el problema, la solución, el caso Parallax, los dos planes y la prueba gratuita.</p>
+        <div class="c-actions"><a class="btn" href="suite.html">Ver el sitio de ventas</a></div>
+      </article>
+
+      <article class="c-card">
+        <p class="c-kicker">Para los clientes del coworking</p>
+        <h2>Área de Miembros</h2>
+        <p>Lo que ve cada cliente: su credencial, su contrato y la firma electrónica, consumos, resúmenes, reservas de salas y pagos.</p>
+        <div class="c-actions"><a class="btn" href="ingresar.html">Entrar como miembro</a></div>
+        <p class="c-nota">Usuario <span class="mono">CL-0005</span> · contraseña <span class="mono">demo1234</span>. Usa los datos del Parallax clásico.</p>
+      </article>
+    </section>
+
+    <!-- ============ Mapa de la administración ============ -->
+    <section class="c-seccion" id="mapa">
+      <h2 class="c-tit">Qué hay adentro del panel</h2>
+      <p class="c-sub">Cada módulo abre directo en el panel de Parallax Coworking.</p>
+      <div class="c-mapa">
+        <div class="c-grupo">
+          <h3>Operación diaria</h3>
+          <ul>
+            <li><a href="#" data-tenant="t_parallax" data-ir="legajos"><strong>Legajos</strong><span>Ficha de cada cliente, personas autorizadas, documentos y usuario del Área de Miembros.</span></a></li>
+            <li><a href="#" data-tenant="t_parallax" data-ir="inventario"><strong>Inventario</strong><span>Espacios, equipos numerados, mobiliario, papelería y horas, con precio y estado.</span></a></li>
+            <li><a href="#" data-tenant="t_parallax" data-ir="checkin"><strong>Check-in / Check-out</strong><span>Quién entra, qué retira y en qué estado lo devuelve.</span></a></li>
+            <li><a href="#" data-tenant="t_parallax" data-ir="reservas"><strong>Reservas de salas</strong><span>Calendario semanal con horas incluidas en el contrato.</span></a></li>
+          </ul>
+        </div>
+        <div class="c-grupo">
+          <h3>Gestoría</h3>
+          <ul>
+            <li><a href="#" data-tenant="t_parallax" data-ir="contratos"><strong>Gestoría de Contratos</strong><span>Locación de servicios, recursos incluidos y firma electrónica verificable.</span></a></li>
+            <li><a href="#" data-tenant="t_parallax" data-ir="consumos"><strong>Gestoría de Consumos</strong><span>Utilería, muebles, papelería y horas, con lo usado frente a lo incluido.</span></a></li>
+            <li><a href="#" data-tenant="t_parallax" data-ir="facturacion"><strong>Gastos y Facturación</strong><span>Resumen de gastos por cliente y factura electrónica ARCA/AFIP.</span></a></li>
+            <li><a href="#" data-tenant="t_parallax" data-ir="cierre"><strong>Cierre Mensual</strong><span>Resumen, factura y archivo contable de cada cliente, en un clic.</span></a></li>
+            <li><a href="#" data-tenant="t_parallax" data-ir="cobros"><strong>Cobros</strong><span>Cuenta corriente, mora, pagos informados y avisos de deuda.</span></a></li>
+          </ul>
+        </div>
+        <div class="c-grupo c-nuevo">
+          <h3>Contabilidad <em>nuevo</em></h3>
+          <ul>
+            <li><a href="#" data-tenant="t_parallax" data-ir="tesoreria"><strong>Tesorería</strong><span>Caja chica, banco y cuenta de impuestos, con saldos y movimientos.</span></a></li>
+            <li><a href="#" data-tenant="t_parallax" data-ir="cajachica"><strong>Caja chica</strong><span>Fondo semanal, tickets, arqueo y reposición.</span></a></li>
+            <li><a href="#" data-tenant="t_parallax" data-ir="gastos"><strong>Gastos y compras</strong><span>Comprobantes con foto y crédito fiscal de IVA.</span></a></li>
+            <li><a href="#" data-tenant="t_parallax" data-ir="impuestos"><strong>Impuestos y reserva</strong><span>Cuánto separar de cada cobro y a qué cuenta transferirlo.</span></a></li>
+            <li><a href="#" data-tenant="t_parallax" data-ir="libros-balance"><strong>Libros y balance</strong><span>Balance, resultados, libros de IVA, diario, mayor y paquete para el contador.</span></a></li>
+            <li><a href="#" data-tenant="t_parallax" data-ir="estadisticas"><strong>Estadísticas</strong><span>Ingresos, gastos, resultado, clientes y cobranza.</span></a></li>
+          </ul>
+        </div>
+        <div class="c-grupo">
+          <h3>Comunicación y sistema</h3>
+          <ul>
+            <li><a href="#" data-tenant="t_parallax" data-ir="consultas"><strong>Consultas y solicitudes</strong><span>Lo que llega del sitio y del Área de Miembros.</span></a></li>
+            <li><a href="#" data-tenant="t_parallax" data-ir="configuracion"><strong>Configuración</strong><span>Datos del prestador, IVA, cuentas, cobros, reservas y respaldo.</span></a></li>
+            <li><a href="#" data-tenant="t_parallax" data-ir="suscripcion"><strong>Suscripción y marca</strong><span>Plan, estado, logo propio y conexión con ARCA (versión Suite).</span></a></li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ Otras cuentas ============ -->
+    <section class="c-seccion">
+      <h2 class="c-tit">Probar los planes y los estados de la suscripción</h2>
+      <p class="c-sub">Son otros coworking de ejemplo, para ver cómo cambia el panel.</p>
+      <div class="c-cuentas">
+        <a class="c-cta" href="#" data-tenant="t_nodo"><strong>Nodo Norte Cowork</strong><span class="c-pill">Plan Base</span><small>Límite de 5 abonos, resúmenes con marca de agua, sin factura AFIP ni libros.</small></a>
+        <a class="c-cta" href="#" data-tenant="t_delta"><strong>Estudio Delta</strong><span class="c-pill c-trial">Prueba gratuita</span><small>Quedan 3 días: avisa que se suspenderá si no se abonan los USD 15.</small></a>
+        <a class="c-cta" href="#" data-tenant="t_faro"><strong>Faro Hub</strong><span class="c-pill c-mal">Impaga</span><small>La Gestoría del panel está suspendida hasta regularizar el pago.</small></a>
+        <a class="c-cta" href="ingresar.html"><strong>Panel clásico de Parallax</strong><span class="c-pill">Un solo coworking</span><small>El mismo panel sin la capa de suscripción. Usuario <span class="mono">admin</span>, contraseña <span class="mono">parallax</span>.</small></a>
+      </div>
+    </section>
+
+    <!-- ============ Estado ============ -->
+    <section class="c-seccion">
+      <h2 class="c-tit">Qué está listo y qué no</h2>
+      <div class="c-estado">
+        <div><h3 class="ok">Funciona con datos de ejemplo</h3><ul>
+          <li>Toda la administración del coworking, incluida la firma de contratos.</li>
+          <li>Contabilidad: caja chica, gastos con IVA, reserva de impuestos, balance y paquete del contador.</li>
+          <li>Sitio de ventas, planes, prueba gratuita, bloqueo por falta de pago.</li>
+          <li>Servidor multi-tenant con 38 pruebas automáticas.</li>
+        </ul></div>
+        <div><h3 class="sim">Simulado hasta conectar las cuentas reales</h3><ul>
+          <li>Cobro de la suscripción con Mercado Pago.</li>
+          <li>Factura electrónica ante ARCA (arma el comprobante, sin CAE).</li>
+          <li>Envío de correos y alta real de suscriptores (necesitan el servidor).</li>
+        </ul></div>
+        <div><h3 class="falta">Falta</h3><ul>
+          <li>Validar la contabilidad con el contador.</li>
+          <li>Retenciones, liquidación de IVA, conciliación bancaria, importar desde Excel.</li>
+          <li>Panel del operador y despliegue.</li>
+        </ul></div>
+      </div>
+    </section>
+
+    <!-- ============ Para el equipo técnico ============ -->
+    <section class="c-seccion">
+      <h2 class="c-tit">Para el equipo técnico</h2>
+      <div class="c-cuentas">
+        <a class="c-cta" href="simulador.html"><strong>Simulador</strong><span class="c-pill">Interactivo</span><small>El ciclo de un suscriptor y la contabilidad, con arquitectura y lista de pendientes.</small></a>
+        <div class="c-cta c-cod"><strong>Correr el sistema en una computadora</strong><small>Con Node.js 18 o superior:</small><code>npm run demo</code><small>Abre este centro en <span class="mono">http://localhost:8080</span>. Para el servidor multi-tenant: <span class="mono">npm run start:suite</span>. Pruebas: <span class="mono">npm test</span>.</small></div>
+      </div>
+    </section>
+
+    <footer class="c-pie">PARALLAX Suite · Los datos de esta demostración son ficticios y quedan solo en este navegador.</footer>
+  </main>
+
+  <script>
+  (function () {
+    var S = window.PLX_SAAS;
+    document.addEventListener('click', function (e) {
+      var a = e.target.closest('[data-tenant]');
+      if (!a) return;
+      e.preventDefault();
+      S.ensureDemo().then(function () {
+        S.entrar(a.dataset.tenant);
+        window.location.href = 'suite-panel.html' + (a.dataset.ir ? '#' + a.dataset.ir : '');
+      });
+    });
+  })();
+  </script>
+</body>
+</html>

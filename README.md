@@ -1,5 +1,7 @@
 # PARALLAX · Coworking corporativo
 
+> **¿Por dónde empiezo?** Abrí `centro.html` (o corré `npm run demo` y entrá a http://localhost:8080). Reúne el panel de administración del coworking, la contabilidad, el sitio de ventas, el Área de Miembros y el simulador, todo con datos de ejemplo.
+
 Aplicación web de PARALLAX, coworking de alto nivel dedicado a la provisión de infraestructura y servicios compartidos corporativos. Tiene tres interfaces:
 
 | Interfaz | Archivo | Para quién |
