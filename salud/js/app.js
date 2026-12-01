@@ -111,11 +111,19 @@
     $('#brand-nombre').textContent = emp.nombre || 'Gestión Salud';
     $('#brand-tag').textContent = 'Gestión integral';
     const u = datos.usuario;
-    $('#user-name').textContent = u.nombre || u.usuario;
-    $('#user-rol').textContent = datos.rolInfo.nombre || u.rol;
+    const chip = $('.user-chip');
+    if (datos.modo === 'demo') {
+      // En la demostración se puede ver el sistema como cualquier rol, sin salir
+      chip.classList.add('is-demo');
+      chip.innerHTML = `<svg class="i i-sm" aria-hidden="true"><use href="#i-user"/></svg><label for="rol-demo" class="hide-sm">Ver como</label><select id="rol-demo" class="rol-demo" aria-label="Ver el sistema como">${Object.entries(modelo.ROLES).map(([k, r]) => `<option value="${k}"${k === u.rol ? ' selected' : ''}>${util.esc(r.nombre)}</option>`).join('')}</select>`;
+    } else {
+      $('#user-name').textContent = u.nombre || u.usuario;
+      $('#user-rol').textContent = datos.rolInfo.nombre || u.rol;
+    }
+    doc.body.classList.toggle('modo-simulador', !!datos.simulador);
     const pill = $('#env-pill');
     if (datos.modo === 'servidor') pill.innerHTML = `<span class="dot"></span><span>Conectado al servidor${datos.soloLectura ? ' · solo lectura' : ''}</span>`;
-    else pill.innerHTML = '<span class="dot" style="background:var(--amber);box-shadow:none"></span><span>Demostración · datos en este navegador</span>';
+    else pill.innerHTML = `<span class="dot" style="background:var(--amber);box-shadow:none"></span><span>${datos.simulador ? 'Simulador · datos de ejemplo en este navegador' : 'Demostración · datos en este navegador'}</span>`;
   }
 
   function reloj() {
@@ -151,6 +159,13 @@
     if (!a || e.key !== 'Enter' || e.shiftKey) return;
     const fn = actual.acciones && actual.acciones[a.dataset.enter];
     if (fn) { e.preventDefault(); fn(a, e, ctx()); }
+  });
+
+  doc.addEventListener('change', (e) => {
+    if (e.target.id !== 'rol-demo') return;
+    datos.cambiarRolDemo(e.target.value);
+    ui.toast(`Ahora ves el sistema como ${datos.rolInfo.nombre}.`);
+    if (actual && actual.modulo && !datos.puede(actual.modulo)) root.location.hash = '#inicio';
   });
 
   doc.addEventListener('click', (e) => {

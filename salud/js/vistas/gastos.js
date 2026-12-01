@@ -22,7 +22,7 @@
     if (!ALICUOTAS.some((a) => a.value === String(v.alicuota))) v.alicuota = '0';
     let archivoIA = preset._archivo || null;
     const puede = datos.escribe('gastos');
-    const iaBtn = !g && puede ? `<div class="note mb">${icon('sparkles', 'i-sm')}<div class="grow"><strong>Cargá la factura con IA.</strong> Subí el PDF o una foto y el asistente completa proveedor, número, fechas, importes y categoría. Revisá los datos antes de guardar.</div><button type="button" class="btn btn-sm btn-ia" data-maction="leer-ia">${icon('file-up', 'i-sm')} Leer comprobante</button></div><div id="ia-estado"></div>` : '';
+    const iaBtn = !g && puede ? `<div class="note mb">${icon('sparkles', 'i-sm')}<div class="grow"><strong>Cargá la factura con IA.</strong> Subí ${datos.simulador ? 'una foto' : 'el PDF o una foto'} y el asistente completa proveedor, número, fechas, importes y categoría. Revisá los datos antes de guardar.</div><button type="button" class="btn btn-sm btn-ia" data-maction="leer-ia">${icon('file-up', 'i-sm')} Leer comprobante</button></div><div id="ia-estado"></div>` : '';
     const provOpts = [{ value: '', label: 'Sin proveedor / organismo' }].concat(h.op.proveedores());
     ui.modal({
       title: g ? `${puede ? 'Editar' : 'Ver'} comprobante de gasto` : 'Cargar factura de gasto',
@@ -93,16 +93,14 @@
       onAction: {
         'leer-ia': async (btn) => {
           if (!datos.ia.disponible) { ui.toast(datos.ia.motivo || 'El asistente de IA no está disponible.', 'warn'); return; }
-          const file = await h.elegirArchivo('application/pdf,image/jpeg,image/png,image/webp');
+          if (datos.simulador && !datos.ia.imagenes) { ui.toast('Este visor no permite enviarle imágenes a Claude. En tu servidor la lectura de facturas funciona con PDF e imágenes.', 'warn'); return; }
+          const file = await h.elegirArchivo(datos.simulador ? 'image/jpeg,image/png,image/webp' : 'application/pdf,image/jpeg,image/png,image/webp');
           if (!file) return;
           const est = document.getElementById('ia-estado');
           btn.disabled = true;
           est.innerHTML = `<div class="note mb"><span class="cursor"></span><div>Leyendo «${esc(file.name)}»…</div></div>`;
           try {
-            const r = await fetch('/api/ia/extraer', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': file.type || 'application/pdf' }, body: file });
-            const j = await r.json();
-            if (!r.ok) throw new Error(j.error || `Error ${r.status}`);
-            const x = j.datos;
+            const x = datos.simulador ? await leerConClaude(file) : await leerEnServidor(file);
             if (!x.es_comprobante) throw new Error('El archivo no parece un comprobante de gasto.');
             document.getElementById('modal')._aplicarIA(x);
             archivoIA = file;
@@ -132,6 +130,34 @@
       }
     });
   };
+
+  async function leerEnServidor(file) {
+    const r = await fetch('/api/ia/extraer', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': file.type || 'application/pdf' }, body: file });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || `Error ${r.status}`);
+    return j.datos;
+  }
+
+  /** Simulador: la foto de la factura va a Claude desde la página (cuenta de quien mira). */
+  async function leerConClaude(file) {
+    const H = SALUD.herramientas;
+    const props = H.ESQUEMA_COMPROBANTE.properties;
+    const forma = Object.keys(props).map((k) => `- ${k}: ${props[k].type}${props[k].enum ? ` (uno de: ${props[k].enum.join(' | ')})` : ''}${props[k].description ? ` · ${props[k].description}` : ''}`).join('\n');
+    let x;
+    try {
+      x = await datos.claude.sample.json(`${H.instruccionesComprobante(datos.db)}\n\nLa imagen adjunta es el comprobante. Respondé solo con un objeto JSON con exactamente estas claves:\n${forma}`, { images: [file] });
+    } catch (e) {
+      throw new Error({ not_granted: 'No se dio permiso para usar Claude en esta página.', image_rejected: 'La imagen no se pudo leer: probá con otra foto (JPG o PNG).', rate_limited: 'Se alcanzó el límite de consultas por ahora.', invalid_json: 'No se pudieron interpretar los datos de la factura. Probá con una foto más nítida.' }[e && e.code] || 'No se pudo leer el comprobante.');
+    }
+    if (!x || typeof x !== 'object') throw new Error('No se pudieron interpretar los datos de la factura.');
+    const cuit = String(x.proveedor_cuit || '').replace(/\D/g, '');
+    const prov = datos.all('proveedores').find((p) => (cuit && String(p.cuit || '').replace(/\D/g, '') === cuit) || util.normalize(p.nombre) === util.normalize(x.proveedor_nombre));
+    x.proveedor_id = prov ? prov.id : null;
+    ['neto', 'iva', 'percepciones', 'total'].forEach((k) => (x[k] = Number(x[k]) || 0));
+    if (!(datos.config().categorias || []).some((c) => c.id === x.categoria_id)) x.categoria_id = prov ? prov.categoriaId || '' : '';
+    if (x.es_comprobante === undefined) x.es_comprobante = true;
+    return x;
+  }
 
   function historialPagos(g) {
     const pagos = datos.where('movimientos', (m) => m.tipo === 'egreso' && m.gastoId === g.id).sort((a, b) => a.fecha.localeCompare(b.fecha));

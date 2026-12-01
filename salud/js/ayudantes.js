@@ -213,8 +213,9 @@
 
     /* ---------- Exportación ---------- */
     csv(nombre, filas) {
-      util.download(nombre, util.toCsv(filas), 'text/csv;charset=utf-8');
-      ui.toast('Archivo descargado.');
+      const r = util.download(nombre, util.toCsv(filas), 'text/csv;charset=utf-8');
+      if (r === false) ui.toast('Este visor no permite descargar archivos. En tu servidor la exportación funciona normalmente.', 'warn');
+      else if (r !== 'capacidad') ui.toast('Archivo descargado.');
     },
     csvNum: (n) => util.csvNum(n),
 
@@ -246,6 +247,7 @@
       return `<section class="pcard"><header class="pcard-head"><div><h2 class="pcard-title">${icon(ic, 'i-sm')} ${esc(titulo)}</h2>${sub ? `<p class="pcard-sub">${sub}</p>` : ''}</div>${acciones}</header><div class="pcard-body${flush ? ' flush' : ''}">${cuerpo}</div></section>`;
     },
     avisoDemo() {
+      if (datos.simulador) return `<div class="note mb">${icon('info', 'i-sm')}<div><strong>Simulador.</strong> Es el sistema real con datos de ejemplo de una empresa de salud ficticia (12 meses). Probá todo: cargá facturas, registrá pagos y cobros, abrí legajos, mové oportunidades del CRM y preguntale al asistente. Con <strong>«Ver como»</strong>, arriba a la derecha, ves lo que muestra el sistema a cada área. Los cambios quedan solo en tu navegador.</div></div>`;
       return datos.db.meta && datos.db.meta.demo
         ? `<div class="note mb">${icon('info', 'i-sm')}<div>Estás viendo <strong>datos de demostración</strong> de una empresa de salud ficticia (12 meses de operación). Cuando quieras empezar con tus datos reales, vaciá la base desde <a href="#configuracion" class="link">Configuración</a>.</div></div>`
         : '';

@@ -94,6 +94,7 @@
     texto = String(texto || '').trim();
     if (!texto || s.enviando) return;
     if (!datos.ia.disponible) { ui.toast(datos.ia.motivo || 'El asistente no está disponible.', 'warn'); return; }
+    if (datos.simulador) return enviarSimulador(texto);
     s.enviando = true;
     s.vista.push({ rol: 'usuario', texto, fecha: new Date().toISOString() });
     s.actual = { texto: '', herramientas: [], confirmado: '' };
@@ -152,6 +153,87 @@
       setTimeout(bajar, 30);
       cargarConvs();
     }
+  }
+
+  /* ---------- Simulador publicado: Claude con la cuenta de quien mira ---------- */
+  const ERRORES_SAMPLE = {
+    cancelled: 'Consulta detenida.',
+    not_granted: 'No se dio permiso para usar Claude en esta página. Podés habilitarlo desde los permisos del artefacto.',
+    sampling_disabled: 'Claude no está disponible para esta cuenta.',
+    rate_limited: 'Se alcanzó el límite de consultas por ahora. Probá de nuevo en unos minutos.',
+    refused: 'Claude no pudo responder esa consulta. Probá reformularla.',
+    empty_completion: 'No llegó respuesta. Probá con una pregunta más concreta.',
+    prompt_too_large: 'La consulta es demasiado larga. Acotala o empezá una conversación nueva.',
+    session_expired: 'Tu sesión de Claude expiró: volvé a ingresar a claude.ai.'
+  };
+
+  /** Datos de las herramientas principales, para cuando el visor no admite herramientas. */
+  function instantanea(ctx) {
+    const H = SALUD.herramientas;
+    const uc = h.ultimoCerrado();
+    const pedidos = [['alertas_y_pendientes', {}]];
+    if (datos.puede('finanzas')) pedidos.push(['resumen_financiero', {}], ['evolucion_mensual', { desde: SALUD.calculos.fechas.sumarMeses(uc, -11), hasta: uc }], ['gastos_por_categoria', { desde: SALUD.calculos.fechas.sumarMeses(uc, -5), hasta: uc }], ['presupuesto_vs_real', {}], ['cuentas_por_pagar_y_cobrar', {}], ['saldos_y_flujo_proyectado', { dias: 60 }]);
+    if (datos.puede('personal')) pedidos.push(['resumen_personal', {}], ['costo_haberes', { desde: SALUD.calculos.fechas.sumarMeses(uc, -2), hasta: uc }]);
+    if (datos.puede('comercial')) pedidos.push(['resumen_comercial', {}], ['oportunidades_crm', { etapa: 'abiertas', limite: 15 }]);
+    return pedidos.map(([n, i]) => { try { return `### ${n}\n${JSON.stringify(H.ejecutar(n, i, datos.db, ctx))}`; } catch (e) { return ''; } }).filter(Boolean).join('\n\n');
+  }
+
+  async function enviarSimulador(texto) {
+    const s = st();
+    const cl = datos.claude;
+    const H = SALUD.herramientas;
+    s.enviando = true;
+    s.vista.push({ rol: 'usuario', texto, fecha: new Date().toISOString() });
+    s.actual = { texto: '', herramientas: [] };
+    s.control = new AbortController();
+    SALUD.app.render();
+    setTimeout(bajar, 20);
+    const ctx = { hoy: h.hoy(), rol: datos.rol };
+    const marcar = (etiqueta) => {
+      const a = s.actual;
+      if (!a) return;
+      a.herramientas.forEach((t) => (t.corriendo = false));
+      const t = a.herramientas.find((x) => x.etiqueta === etiqueta);
+      if (t) t.corriendo = true; else a.herramientas.push({ etiqueta, corriendo: true });
+      pintarActual();
+    };
+    const disponibles = H.HERRAMIENTAS.filter((t) => !t.modulo || datos.puede(t.modulo));
+    const max = cl.limites && cl.limites.tools ? cl.limites.tools.maxCount : 0;
+    const tools = disponibles.slice(0, max).map((t) => ({
+      name: t.name,
+      description: t.description,
+      inputSchema: t.input_schema,
+      execute: (input) => { marcar(t.etiqueta); return H.ejecutar(t.name, input, datos.db, ctx); }
+    }));
+    const emp = (datos.config().empresa || {}).nombre || 'la empresa';
+    const contexto = `[Contexto del sistema · hoy: ${ctx.hoy} (${h.mes(h.periodoActual())} en curso) · empresa: ${emp} · usuario: ${datos.usuario.nombre} · rol: ${datos.rolInfo.nombre} · módulos habilitados: ${datos.rolInfo.modulos.join(', ')} · datos de demostración de una empresa ficticia]`;
+    const pedir = (conHerramientas) => {
+      const reglas = `${H.SISTEMA}\n\n${conHerramientas ? 'Consultá los datos con las herramientas disponibles antes de responder.' : `No tenés herramientas en esta sesión: usá estos datos del sistema, ya calculados (JSON por herramienta):\n\n${instantanea(ctx)}`}`;
+      const historia = s.vista.slice(0, -1).filter((m) => m.texto && !m.error).slice(-8).map((m) => ({ role: m.rol === 'usuario' ? 'user' : 'assistant', content: m.texto }));
+      const turnos = [{ role: 'user', content: reglas }].concat(historia, [{ role: 'user', content: `${contexto}\n\n${texto}` }]);
+      const opciones = { signal: s.control.signal, onText: ({ text }) => { if (s.actual) { s.actual.texto = text; pintarActual(); } } };
+      if (conHerramientas) opciones.tools = tools; else opciones.cache = false;
+      return cl.sample(turnos, opciones);
+    };
+    let r = null, error = null;
+    try {
+      try {
+        r = await pedir(tools.length > 0);
+      } catch (e) {
+        if (e && e.code === 'tools_unavailable') { cl.limites = Object.assign({}, cl.limites, { tools: null }); s.actual.texto = ''; r = await pedir(false); } else throw e;
+      }
+    } catch (e) {
+      error = e || {};
+    }
+    const a = s.actual || { texto: '', herramientas: [] };
+    a.herramientas.forEach((t) => (t.corriendo = false));
+    if (r) s.vista.push({ rol: 'asistente', texto: r.text + (r.truncated ? '\n\n_(La respuesta se cortó por su extensión: pedí que continúe o acotá la consulta.)_' : ''), herramientas: a.herramientas.map((t) => t.etiqueta) });
+    else s.vista.push({ rol: 'asistente', texto: error.code === 'refused' ? '' : (error.text || a.texto || ''), herramientas: a.herramientas.map((t) => t.etiqueta), error: ERRORES_SAMPLE[error.code] || 'La respuesta se interrumpió. Probá de nuevo.' });
+    s.enviando = false;
+    s.actual = null;
+    s.control = null;
+    SALUD.app.render();
+    setTimeout(bajar, 30);
   }
 
   function bienvenida() {

@@ -25,6 +25,9 @@
     consulta: { usuario: 'consulta', nombre: 'Solo lectura (demo)', rol: 'consulta' }
   };
 
+  /** Página publicada como simulador (claude.ai): demo directa, IA con la cuenta de quien la mira. */
+  const SIMULADOR = !!(root.document && root.document.querySelector('meta[name="salud-modo"][content="simulador"]'));
+
   const ls = {
     get(k) { try { return JSON.parse(root.localStorage.getItem(k)); } catch (e) { return null; } },
     set(k, v) { try { root.localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } },
@@ -142,6 +145,8 @@
     modo: null,
     usuario: null,
     ia: { disponible: false, motivo: '' },
+    claude: null, // { sample, limites } en el simulador
+    simulador: SIMULADOR,
     DEMO_USUARIOS,
 
     get db() { return vista; },
@@ -212,6 +217,15 @@
     /* ---------- Sesión ---------- */
     async detectar() {
       if (datos.modo) return datos.modo;
+      if (SIMULADOR) {
+        datos.modo = 'demo';
+        const s = ls.get(KEY_SESION);
+        const rol = s && DEMO_USUARIOS[s.rol] ? s.rol : 'admin';
+        datos.usuario = Object.assign({ id: `demo-${rol}` }, DEMO_USUARIOS[rol]);
+        datos.ia = { disponible: false, motivo: 'Conectando con Claude…' };
+        conectarClaude();
+        return datos.modo;
+      }
       try {
         const r = await fetch('/api/estado', { credentials: 'same-origin', cache: 'no-store' });
         if (r.ok && r.headers.get('X-Salud') === 'servidor') {
@@ -242,6 +256,13 @@
       if (!DEMO_USUARIOS[rol]) throw new Error('Rol inválido.');
       ls.set(KEY_SESION, { rol, exp: Date.now() + 12 * 3600 * 1000 });
       datos.usuario = Object.assign({ id: `demo-${rol}` }, DEMO_USUARIOS[rol]);
+    },
+    /** En la demostración: ver el sistema como otro rol, sin salir. */
+    cambiarRolDemo(rol) {
+      if (datos.modo !== 'demo') return;
+      datos.ingresarDemo(rol);
+      recalcularVista();
+      emit('externo');
     },
     async salir() {
       if (datos.modo === 'servidor') { try { await api('/api/salir', { method: 'POST' }); } catch (e) { /* nada */ } }
@@ -322,6 +343,16 @@
       }
       const blob = await idb.get(doc.id);
       if (!blob) throw new Error('El archivo no está en este navegador.');
+      if (SIMULADOR) {
+        // La página publicada no abre pestañas: las imágenes se ven en una ventana y el resto se guarda
+        if (!descargar && /^image\//.test(doc.tipo || blob.type) && SALUD.ui) {
+          const url = URL.createObjectURL(blob);
+          SALUD.ui.modal({ title: doc.nombre, size: 'wide', noFooter: true, body: `<img src="${url}" alt="${SALUD.util.esc(doc.nombre)}" style="max-width:100%;border-radius:12px">`, onClose: () => URL.revokeObjectURL(url) });
+          return;
+        }
+        if (SALUD.util.download(doc.nombre, blob) === false) throw new Error('Este visor no permite guardar archivos.');
+        return;
+      }
       const url = URL.createObjectURL(blob);
       if (descargar) {
         const a = document.createElement('a');
@@ -343,6 +374,31 @@
 
     api
   };
+
+  /** En el simulador: Claude (con la cuenta de quien mira) y descargas, si el visor los ofrece. */
+  function conectarClaude() {
+    const c = root.claude;
+    if (!c || typeof c.use !== 'function') {
+      datos.ia = { disponible: false, motivo: 'El asistente funciona cuando abrís el simulador desde claude.ai (usa tu cuenta de Claude). En tu servidor usa la clave de la API.' };
+      return;
+    }
+    c.use('downloads').then((d) => { if (d) SALUD.descargas = d; }).catch(() => {});
+    c.use('sample').then(async (sample) => {
+      if (!sample) {
+        datos.ia = { disponible: false, motivo: 'Este visor no permite usar Claude desde la página. Abrí el simulador desde claude.ai.' };
+        emit('externo');
+        return;
+      }
+      let limites = null;
+      try { limites = await sample.limits(); } catch (e) { /* sin límites conocidos */ }
+      datos.claude = { sample, limites };
+      datos.ia = { disponible: true, simulador: true, modelo: 'Claude (con tu cuenta)', herramientas: !!(limites && limites.tools), imagenes: !!(limites && limites.images) };
+      emit('externo');
+    }).catch(() => {
+      datos.ia = { disponible: false, motivo: 'No se pudo conectar con Claude desde esta página.' };
+      emit('externo');
+    });
+  }
 
   // Sincronización entre pestañas en la demostración
   root.addEventListener('storage', (e) => {

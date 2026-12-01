@@ -210,7 +210,20 @@
       };
       return '﻿' + rows.map((r) => r.map(cell).join(sep)).join('\r\n');
     },
+    /**
+     * Ofrece un archivo para guardar. En el simulador publicado usa la
+     * capacidad de descargas del visor (pide confirmación) y devuelve
+     * 'capacidad'; si no hay forma de guardar, devuelve false.
+     */
     download(filename, content, mime = 'text/plain;charset=utf-8') {
+      const S = root.SALUD || {};
+      if (S.descargas) {
+        S.descargas.save({ filename, data: content })
+          .then(() => S.ui && S.ui.toast(`«${filename}» guardado.`))
+          .catch((e) => { if (e && e.code !== 'declined' && S.ui) S.ui.toast('No se pudo guardar el archivo en este visor.', 'warn'); });
+        return 'capacidad';
+      }
+      if (S.datos && S.datos.simulador) return false;
       const blob = content instanceof Blob ? content : new Blob([content], { type: mime });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
