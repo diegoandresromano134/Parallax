@@ -1,0 +1,578 @@
+#!/usr/bin/env node
+/* ==========================================================================
+   Gestión Salud · Servidor
+   ---------------------------------------------------------------------------
+   · Sirve la aplicación (salud/) y los componentes visuales compartidos.
+   · Usuarios con contraseña cifrada (scrypt), sesión por cookie HttpOnly y
+     roles (dirección, contabilidad, RR. HH., comercial, solo lectura).
+   · Cada rol recibe y puede modificar solo los módulos que le corresponden
+     (ver js/core/modelo.js); el servidor lo verifica en cada operación.
+   · Base en archivos JSON con escritura atómica y copia de respaldo diaria.
+   · Archivos adjuntos (recibos de haberes, facturas, documentación).
+   · Registro de actividad: quién cambió qué y cuándo.
+   · Asistente de IA (Claude) y lectura de comprobantes (server/agente.js).
+
+   Uso:   node server/server.js      (desde la carpeta salud)
+   Variables de entorno: ver README.md
+   ========================================================================== */
+'use strict';
+
+process.env.TZ = process.env.TZ || 'America/Argentina/Buenos_Aires';
+
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const modelo = require('../js/core/modelo.js');
+const agente = require('./agente.js');
+
+const APP = path.resolve(__dirname, '..');           // carpeta salud/
+const REPO = path.resolve(APP, '..');                // raíz (componentes compartidos en /assets)
+const PORT = Number(process.env.PORT) || 3100;
+const DATA_DIR = path.resolve(process.env.SALUD_DATA_DIR || path.join(APP, 'data'));
+const FILES_DIR = path.join(DATA_DIR, 'archivos');
+const IA_DIR = path.join(DATA_DIR, 'ia');
+const BACKUP_DIR = path.join(DATA_DIR, 'respaldos');
+const DB_FILE = path.join(DATA_DIR, 'db.json');
+const USERS_FILE = path.join(DATA_DIR, 'usuarios.json');
+const LOG_FILE = path.join(DATA_DIR, 'actividad.jsonl');
+const COOKIE = 'salud_sesion';
+const SESSION_TTL = 10 * 3600 * 1000;
+const COOKIE_SECURE = process.env.SALUD_COOKIE_SECURE === '1';
+const MAX_JSON = 30 * 1024 * 1024;
+const MAX_FILE = 15 * 1024 * 1024;
+const RESPALDOS_A_CONSERVAR = 30;
+
+/* ---------- Persistencia ---------- */
+[FILES_DIR, IA_DIR, BACKUP_DIR].forEach((d) => fs.mkdirSync(d, { recursive: true }));
+
+const readJson = (file, fallback) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return fallback; } };
+function writeJsonAtomic(file, data) {
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(data));
+  fs.renameSync(tmp, file);
+}
+
+let db = readJson(DB_FILE, null) || modelo.baseVacia();
+modelo.COLECCIONES.forEach((c) => { if (!Array.isArray(db[c])) db[c] = []; });
+modelo.completar(db);
+let users = readJson(USERS_FILE, []);
+
+function respaldoDiario() {
+  const hoy = new Date().toISOString().slice(0, 10);
+  const f = path.join(BACKUP_DIR, `db-${hoy}.json`);
+  if (fs.existsSync(f) || !fs.existsSync(DB_FILE)) return;
+  try {
+    fs.copyFileSync(DB_FILE, f);
+    const viejos = fs.readdirSync(BACKUP_DIR).filter((x) => /^db-\d{4}-\d{2}-\d{2}\.json$/.test(x)).sort();
+    viejos.slice(0, Math.max(0, viejos.length - RESPALDOS_A_CONSERVAR)).forEach((x) => fs.rmSync(path.join(BACKUP_DIR, x), { force: true }));
+  } catch (e) { console.error('Respaldo diario:', e.message); }
+}
+function saveDb() {
+  respaldoDiario();
+  db.meta.actualizado = new Date().toISOString();
+  db.meta.rev = (db.meta.rev || 0) + 1;
+  writeJsonAtomic(DB_FILE, db);
+}
+const saveUsers = () => writeJsonAtomic(USERS_FILE, users);
+
+/* ---------- Registro de actividad ---------- */
+function registrar(user, accion, detalle = {}) {
+  const linea = JSON.stringify(Object.assign({ fecha: new Date().toISOString(), usuario: user ? user.usuario : 'sistema', rol: user ? user.rol : null, accion }, detalle));
+  fs.appendFile(LOG_FILE, `${linea}\n`, () => {});
+}
+function leerActividad(limite = 300, filtro = '') {
+  try {
+    const lineas = fs.readFileSync(LOG_FILE, 'utf8').trim().split('\n').filter(Boolean);
+    const out = [];
+    for (let i = lineas.length - 1; i >= 0 && out.length < limite; i--) {
+      if (filtro && !lineas[i].toLowerCase().includes(filtro.toLowerCase())) continue;
+      try { out.push(JSON.parse(lineas[i])); } catch (e) { /* línea dañada */ }
+    }
+    return out;
+  } catch (e) { return []; }
+}
+/** Texto legible para identificar un registro en la actividad. */
+function etiquetaRegistro(col, r) {
+  if (!r) return '';
+  return String(r.numero || r.legajo || [r.apellido, r.nombre].filter(Boolean).join(', ') || r.nombre || r.titulo || r.concepto || r.periodo || '').slice(0, 90);
+}
+
+/* ---------- Contraseñas y sesiones ---------- */
+function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
+  return { salt, hash: crypto.scryptSync(String(password), salt, 64).toString('hex') };
+}
+function verifyPassword(password, user) {
+  if (!user || !user.salt || !user.hash) return false;
+  const a = Buffer.from(hashPassword(password, user.salt).hash, 'hex');
+  const b = Buffer.from(user.hash, 'hex');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+const publicUser = (u) => u && { id: u.id, usuario: u.usuario, rol: u.rol, nombre: u.nombre || '', email: u.email || '', activo: u.activo !== false, ultimoIngreso: u.ultimoIngreso || null, creadoEn: u.creadoEn || null };
+const uid = (p) => `${p}_${Date.now().toString(36)}${crypto.randomBytes(4).toString('hex')}`;
+
+if (!users.some((u) => u.rol === 'admin')) {
+  const usuario = process.env.SALUD_ADMIN_USER || 'admin';
+  const password = process.env.SALUD_ADMIN_PASSWORD || crypto.randomBytes(9).toString('base64url');
+  users.push(Object.assign({ id: uid('usr'), usuario, rol: 'admin', nombre: 'Dirección', activo: true, creadoEn: new Date().toISOString() }, hashPassword(password)));
+  saveUsers();
+  if (!process.env.SALUD_ADMIN_PASSWORD) {
+    console.log('\n  Usuario de dirección creado');
+    console.log(`  Usuario:    ${usuario}`);
+    console.log(`  Contraseña: ${password}`);
+    console.log('  Guardala ahora y cambiala desde Configuración.\n');
+  }
+}
+
+const sessions = new Map();
+function createSession(userId) {
+  const token = crypto.randomBytes(32).toString('hex');
+  sessions.set(token, { userId, exp: Date.now() + SESSION_TTL });
+  return token;
+}
+function parseCookies(req) {
+  const out = {};
+  String(req.headers.cookie || '').split(';').forEach((p) => {
+    const i = p.indexOf('=');
+    if (i > 0) out[p.slice(0, i).trim()] = decodeURIComponent(p.slice(i + 1).trim());
+  });
+  return out;
+}
+function currentUser(req) {
+  const token = parseCookies(req)[COOKIE];
+  const s = token && sessions.get(token);
+  if (!s || s.exp < Date.now()) { if (token) sessions.delete(token); return null; }
+  const u = users.find((x) => x.id === s.userId && x.activo !== false);
+  if (!u) return null;
+  s.exp = Date.now() + SESSION_TTL;
+  return u;
+}
+const cookieHeader = (token, maxAge) => `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${COOKIE_SECURE ? '; Secure' : ''}`;
+setInterval(() => { const now = Date.now(); sessions.forEach((s, k) => { if (s.exp < now) sessions.delete(k); }); }, 600000).unref();
+
+const attempts = new Map();
+function limited(key, max, windowMs) {
+  const now = Date.now();
+  const a = attempts.get(key);
+  if (!a || a.until < now) { attempts.set(key, { n: 1, until: now + windowMs }); return false; }
+  a.n += 1;
+  return a.n > max;
+}
+setInterval(() => { const now = Date.now(); attempts.forEach((a, k) => { if (a.until < now) attempts.delete(k); }); }, 600000).unref();
+
+/* ---------- HTTP ---------- */
+const MIME = {
+  '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8'
+};
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'same-origin',
+  'X-Frame-Options': 'SAMEORIGIN',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self' blob:; object-src 'self' blob:; base-uri 'self'; form-action 'self'"
+};
+function send(res, status, body, headers = {}) {
+  res.writeHead(status, Object.assign({}, SECURITY_HEADERS, headers));
+  res.end(body);
+}
+const json = (res, status, data, headers = {}) => send(res, status, JSON.stringify(data), Object.assign({ 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Salud': 'servidor' }, headers));
+const fail = (res, status, error) => json(res, status, { error });
+
+function readBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > limit) { reject(Object.assign(new Error('El contenido es demasiado grande.'), { status: 413 })); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+async function readJsonBody(req, limit = 1024 * 1024) {
+  const buf = await readBody(req, limit);
+  try {
+    return JSON.parse(buf.toString('utf8') || '{}', (k, v) => (k === '__proto__' || k === 'constructor' || k === 'prototype' ? undefined : v));
+  } catch (e) {
+    throw Object.assign(new Error('JSON inválido.'), { status: 400 });
+  }
+}
+
+/* ---------- Archivos estáticos ---------- */
+// Solo se publican la app y los componentes compartidos que usa; nunca datos, servidor ni dependencias.
+const PUBLICOS = [
+  /^\/salud\/(index|panel)\.html$/,
+  /^\/salud\/(css|js|img)\/[\w./-]+$/,
+  /^\/assets\/css\/(base|panel)\.css$/,
+  /^\/assets\/js\/core\/(util|icons)\.js$/,
+  /^\/assets\/js\/panel\/ui\.js$/,
+  /^\/assets\/img\/[\w.-]+$/
+];
+function serveStatic(req, res, pathname) {
+  if (pathname === '/' || pathname === '/salud' || pathname === '/salud/') return send(res, 302, '', { Location: '/salud/index.html' });
+  if (!PUBLICOS.some((r) => r.test(pathname)) || pathname.includes('..')) return send(res, 404, 'No encontrado', { 'Content-Type': 'text/plain; charset=utf-8' });
+  const file = path.normalize(path.join(REPO, pathname));
+  if (!file.startsWith(REPO + path.sep)) return send(res, 403, 'Prohibido');
+  fs.stat(file, (err, st) => {
+    if (err || !st.isFile()) return send(res, 404, 'No encontrado', { 'Content-Type': 'text/plain; charset=utf-8' });
+    const ext = path.extname(file).toLowerCase();
+    res.writeHead(200, Object.assign({}, SECURITY_HEADERS, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Content-Length': st.size, 'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=600' }));
+    if (req.method === 'HEAD') return res.end();
+    fs.createReadStream(file).pipe(res);
+  });
+}
+
+/* ---------- Operaciones de datos ---------- */
+const safeId = (id) => String(id).replace(/[^a-zA-Z0-9_-]/g, '');
+
+/** Aplica una operación verificando el permiso del rol. Devuelve una descripción para la actividad. */
+function applyOp(op, user) {
+  if (!op || typeof op !== 'object') throw new Error('Operación inválida.');
+  const rol = modelo.rolDe(user.rol);
+  if (op.op === 'config') {
+    if (!rol.configuracion) throw new Error('Tu usuario no puede cambiar la configuración.');
+    if (!op.config || typeof op.config !== 'object') throw new Error('Configuración inválida.');
+    db.config = op.config;
+    modelo.completar(db);
+    return { accion: 'configuración' };
+  }
+  if (op.op === 'replace') {
+    if (user.rol !== 'admin') throw new Error('Solo Dirección puede restaurar o reemplazar la base.');
+    const nuevo = op.db;
+    if (!nuevo || typeof nuevo !== 'object' || nuevo.version !== modelo.SCHEMA) throw new Error('El archivo no es un respaldo válido de Gestión Salud.');
+    const rev = db.meta.rev;
+    db = Object.assign(modelo.baseVacia(), nuevo);
+    modelo.COLECCIONES.forEach((c) => { if (!Array.isArray(db[c])) db[c] = []; });
+    modelo.completar(db);
+    db.meta = Object.assign({}, nuevo.meta || {}, { rev, inicializado: true });
+    return { accion: nuevo.meta && nuevo.meta.demo ? 'carga de datos de demostración' : 'restauración de respaldo' };
+  }
+  if (!modelo.COLECCIONES.includes(op.col)) throw new Error('Colección inválida.');
+  if (!modelo.puedeEscribir(user.rol, op.col)) throw new Error('Tu usuario no tiene permiso para modificar estos datos.');
+  if (op.col === 'documentos' && op.op !== 'update') throw new Error('Los archivos se suben y se eliminan desde su propia sección.');
+  const list = db[op.col];
+  if (op.op === 'insert') {
+    if (!op.rec || typeof op.rec.id !== 'string' || !op.rec.id) throw new Error('Registro inválido.');
+    const i = list.findIndex((x) => x.id === op.rec.id);
+    if (i >= 0) list[i] = op.rec; else list.push(op.rec);
+    return { accion: 'alta', coleccion: op.col, id: op.rec.id, registro: etiquetaRegistro(op.col, op.rec) };
+  }
+  if (op.op === 'update') {
+    const rec = list.find((x) => x.id === op.id);
+    if (!rec) return null;
+    if (!op.patch || typeof op.patch !== 'object') throw new Error('Cambios inválidos.');
+    const patch = Object.assign({}, op.patch);
+    delete patch.id;
+    if (op.col === 'documentos') Object.keys(patch).forEach((k) => { if (!['nombre', 'categoria', 'notas'].includes(k)) delete patch[k]; });
+    Object.assign(rec, patch);
+    return { accion: 'modificación', coleccion: op.col, id: op.id, registro: etiquetaRegistro(op.col, rec), campos: Object.keys(patch).filter((k) => k !== 'actualizadoEn').slice(0, 12) };
+  }
+  if (op.op === 'remove') {
+    const i = list.findIndex((x) => x.id === op.id);
+    if (i < 0) return null;
+    const [rec] = list.splice(i, 1);
+    return { accion: 'baja', coleccion: op.col, id: op.id, registro: etiquetaRegistro(op.col, rec) };
+  }
+  throw new Error('Operación desconocida.');
+}
+
+/* ---------- Conversaciones del asistente ---------- */
+const convFile = (id) => path.join(IA_DIR, `${safeId(id)}.json`);
+function leerConversacion(id, user) {
+  const c = readJson(convFile(id), null);
+  return c && c.userId === user.id ? c : null;
+}
+function listarConversaciones(user) {
+  try {
+    return fs.readdirSync(IA_DIR).filter((f) => f.endsWith('.json')).map((f) => readJson(path.join(IA_DIR, f), null))
+      .filter((c) => c && c.userId === user.id)
+      .map((c) => ({ id: c.id, titulo: c.titulo, creada: c.creada, actualizada: c.actualizada, mensajes: (c.vista || []).length }))
+      .sort((a, b) => String(b.actualizada).localeCompare(String(a.actualizada)));
+  } catch (e) { return []; }
+}
+function usoIA() {
+  let entrada = 0, salida = 0, cacheLeido = 0, cacheEscrito = 0, llamadas = 0, conversaciones = 0;
+  try {
+    fs.readdirSync(IA_DIR).filter((f) => f.endsWith('.json')).forEach((f) => {
+      const c = readJson(path.join(IA_DIR, f), null);
+      if (!c || !c.uso) return;
+      conversaciones += 1;
+      entrada += c.uso.entrada || 0; salida += c.uso.salida || 0; cacheLeido += c.uso.cacheLeido || 0; cacheEscrito += c.uso.cacheEscrito || 0; llamadas += c.uso.llamadas || 0;
+    });
+  } catch (e) { /* sin datos */ }
+  return { conversaciones, llamadas, entrada, salida, cacheLeido, cacheEscrito };
+}
+const conversando = new Set(); // una consulta a la vez por usuario
+
+/* ---------- Rutas de la API ---------- */
+async function handleApi(req, res, url) {
+  const p = url.pathname.replace(/^\/api\//, '');
+  const user = currentUser(req);
+  const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+
+  if (p === 'estado' && req.method === 'GET') {
+    return json(res, 200, { servidor: true, usuario: publicUser(user), ia: agente.disponible(), empresa: (db.config.empresa || {}).nombre || '' });
+  }
+
+  if (p === 'ingresar' && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    const usuario = String(body.usuario || '').trim().toLowerCase();
+    if (limited(`login:${ip}`, 20, 15 * 60000) || limited(`login:${usuario}`, 8, 15 * 60000)) return fail(res, 429, 'Demasiados intentos. Esperá unos minutos y volvé a intentar.');
+    const u = users.find((x) => x.usuario.toLowerCase() === usuario);
+    if (!u || u.activo === false || !verifyPassword(body.password, u)) {
+      registrar(null, 'ingreso fallido', { detalle: usuario.slice(0, 60), ip });
+      return fail(res, 401, 'Usuario o contraseña incorrectos.');
+    }
+    attempts.delete(`login:${usuario}`);
+    u.ultimoIngreso = new Date().toISOString();
+    saveUsers();
+    registrar(u, 'ingreso', { ip });
+    return json(res, 200, { usuario: publicUser(u) }, { 'Set-Cookie': cookieHeader(createSession(u.id), SESSION_TTL / 1000) });
+  }
+
+  if (p === 'salir' && req.method === 'POST') {
+    const token = parseCookies(req)[COOKIE];
+    if (token) sessions.delete(token);
+    return json(res, 200, { ok: true }, { 'Set-Cookie': cookieHeader('', 0) });
+  }
+
+  if (!user) return fail(res, 401, 'Iniciá sesión para continuar.');
+  const rol = modelo.rolDe(user.rol);
+  if (!rol) return fail(res, 403, 'Rol desconocido.');
+
+  if (p === 'password' && req.method === 'POST') {
+    const b = await readJsonBody(req);
+    if (limited(`pass:${user.id}`, 10, 15 * 60000)) return fail(res, 429, 'Demasiados intentos.');
+    if (!verifyPassword(b.actual, user)) return fail(res, 400, 'La contraseña actual no es correcta.');
+    if (String(b.nueva || '').length < 10) return fail(res, 400, 'La nueva contraseña debe tener al menos 10 caracteres.');
+    Object.assign(user, hashPassword(b.nueva));
+    saveUsers();
+    registrar(user, 'cambio de contraseña');
+    return json(res, 200, { ok: true });
+  }
+
+  if (p === 'rev' && req.method === 'GET') return json(res, 200, { rev: db.meta.rev });
+  if (p === 'datos' && req.method === 'GET') return json(res, 200, modelo.filtrar(db, user.rol));
+
+  if (p === 'ops' && req.method === 'POST') {
+    if (!rol.escritura) return fail(res, 403, 'Tu usuario es de solo lectura.');
+    const b = await readJsonBody(req, MAX_JSON);
+    if (!Array.isArray(b.ops)) return fail(res, 400, 'Operaciones inválidas.');
+    const respaldo = JSON.stringify(db);
+    const hechos = [];
+    try { b.ops.forEach((op) => { const r = applyOp(op, user); if (r) hechos.push(r); }); } catch (e) { db = JSON.parse(respaldo); return fail(res, 400, e.message); }
+    saveDb();
+    hechos.slice(0, 50).forEach((h) => registrar(user, h.accion, h));
+    if (hechos.length > 50) registrar(user, 'operaciones agrupadas', { cantidad: hechos.length - 50 });
+    return json(res, 200, { rev: db.meta.rev });
+  }
+
+  /* ----- Archivos adjuntos ----- */
+  const mFile = p.match(/^archivos\/([a-zA-Z0-9_-]+)$/);
+  if (mFile && req.method === 'GET') {
+    const doc = db.documentos.find((d) => d.id === mFile[1]);
+    if (!doc || !modelo.puedeVerDocumento(user.rol, doc)) return fail(res, 404, 'Archivo no encontrado.');
+    const file = path.join(FILES_DIR, safeId(doc.id));
+    if (!fs.existsSync(file)) return fail(res, 404, 'Archivo no encontrado.');
+    registrar(user, 'descarga de archivo', { coleccion: 'documentos', id: doc.id, registro: doc.nombre });
+    res.writeHead(200, Object.assign({}, SECURITY_HEADERS, {
+      'Content-Type': doc.tipo || 'application/octet-stream',
+      'Content-Disposition': `${url.searchParams.get('descargar') ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(doc.nombre)}`,
+      'Cache-Control': 'private, no-store'
+    }));
+    return fs.createReadStream(file).pipe(res);
+  }
+  if (p === 'archivos' && req.method === 'POST') {
+    const q = url.searchParams;
+    const entidad = q.get('entidad');
+    const doc = { entidad, entidadId: q.get('entidadId') || null };
+    if (!(entidad in modelo.ENTIDADES_DOC)) return fail(res, 400, 'Entidad inválida.');
+    const mod = modelo.ENTIDADES_DOC[entidad];
+    if (!rol.escritura || (mod && !modelo.puede(user.rol, mod)) || (entidad === 'empresa' && user.rol !== 'admin')) return fail(res, 403, 'No tenés permiso para adjuntar este archivo.');
+    if (limited(`subida:${user.id}`, 120, 60 * 60000)) return fail(res, 429, 'Subiste muchos archivos seguidos. Probá más tarde.');
+    const buf = await readBody(req, MAX_FILE);
+    if (!buf.length) return fail(res, 400, 'El archivo está vacío.');
+    Object.assign(doc, {
+      id: uid('doc'),
+      nombre: String(q.get('nombre') || 'archivo').replace(/[\\/\r\n"]/g, '_').slice(0, 160),
+      tipo: String(req.headers['content-type'] || 'application/octet-stream').slice(0, 100),
+      tamano: buf.length,
+      categoria: String(q.get('categoria') || 'Otro').slice(0, 60),
+      sha256: crypto.createHash('sha256').update(buf).digest('hex'),
+      subidoPor: user.usuario,
+      subidoEn: new Date().toISOString(),
+      creadoEn: new Date().toISOString()
+    });
+    fs.writeFileSync(path.join(FILES_DIR, doc.id), buf);
+    db.documentos.push(doc);
+    saveDb();
+    registrar(user, 'archivo adjunto', { coleccion: 'documentos', id: doc.id, registro: `${doc.nombre} · ${entidad}` });
+    return json(res, 201, { documento: doc });
+  }
+  if (mFile && req.method === 'DELETE') {
+    const i = db.documentos.findIndex((d) => d.id === mFile[1]);
+    if (i < 0) return fail(res, 404, 'Archivo no encontrado.');
+    const doc = db.documentos[i];
+    const mod = modelo.ENTIDADES_DOC[doc.entidad];
+    if (!rol.escritura || !modelo.puedeVerDocumento(user.rol, doc) || (doc.entidad === 'empresa' && user.rol !== 'admin') || (mod && !modelo.puede(user.rol, mod))) return fail(res, 403, 'No tenés permiso para eliminar este archivo.');
+    db.documentos.splice(i, 1);
+    fs.rm(path.join(FILES_DIR, safeId(doc.id)), { force: true }, () => {});
+    saveDb();
+    registrar(user, 'archivo eliminado', { coleccion: 'documentos', id: doc.id, registro: doc.nombre });
+    return json(res, 200, { ok: true });
+  }
+
+  /* ----- Asistente de IA ----- */
+  if (p === 'ia/conversaciones' && req.method === 'GET') return json(res, 200, { conversaciones: listarConversaciones(user), ia: agente.disponible() });
+  const mConv = p.match(/^ia\/conversaciones\/([a-zA-Z0-9_-]+)$/);
+  if (mConv && req.method === 'GET') {
+    const c = leerConversacion(mConv[1], user);
+    if (!c) return fail(res, 404, 'Conversación no encontrada.');
+    return json(res, 200, { conversacion: { id: c.id, titulo: c.titulo, creada: c.creada, actualizada: c.actualizada, vista: c.vista } });
+  }
+  if (mConv && req.method === 'DELETE') {
+    const c = leerConversacion(mConv[1], user);
+    if (!c) return fail(res, 404, 'Conversación no encontrada.');
+    fs.rmSync(convFile(c.id), { force: true });
+    return json(res, 200, { ok: true });
+  }
+  if (p === 'ia/chat' && req.method === 'POST') {
+    const b = await readJsonBody(req, 64 * 1024);
+    const texto = String(b.mensaje || '').trim().slice(0, 4000);
+    if (!texto) return fail(res, 400, 'Escribí tu consulta.');
+    const estado = agente.disponible();
+    if (!estado.disponible) return fail(res, 503, estado.motivo);
+    if (limited(`ia:${user.id}`, 80, 60 * 60000)) return fail(res, 429, 'Hiciste muchas consultas en la última hora. Probá en unos minutos.');
+    if (conversando.has(user.id)) return fail(res, 409, 'Esperá a que termine la consulta anterior.');
+    let conv = b.conversacionId ? leerConversacion(b.conversacionId, user) : null;
+    if (!conv) conv = { id: uid('conv'), userId: user.id, titulo: 'Nueva consulta', creada: new Date().toISOString(), actualizada: null, mensajes: [], vista: [], uso: null };
+
+    res.writeHead(200, Object.assign({}, SECURITY_HEADERS, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no', Connection: 'keep-alive' }));
+    const emit = (evento, datos) => { if (!res.writableEnded) res.write(`event: ${evento}\ndata: ${JSON.stringify(datos)}\n\n`); };
+    const control = new AbortController();
+    res.on('close', () => { if (!res.writableFinished) control.abort(); });
+    const latido = setInterval(() => { if (!res.writableEnded) res.write(': latido\n\n'); }, 15000);
+    conversando.add(user.id);
+    emit('inicio', { conversacionId: conv.id });
+    try {
+      const r = await agente.conversar({ conv, texto, db: modelo.filtrar(db, user.rol), usuario: user.nombre || user.usuario, rol: user.rol, empresa: (db.config.empresa || {}).nombre, emit, signal: control.signal });
+      writeJsonAtomic(convFile(conv.id), conv);
+      registrar(user, 'consulta al asistente', { registro: texto.slice(0, 90) });
+      emit('fin', { texto: r.texto, herramientas: r.herramientas, titulo: conv.titulo });
+    } catch (e) {
+      if (!control.signal.aborted) {
+        console.error('[IA]', e.status || '', e.message);
+        const msg = e.status === 401 ? 'La clave de la API de Claude no es válida. Revisá ANTHROPIC_API_KEY en el servidor.'
+          : e.status === 429 ? 'El servicio de IA está saturado o se alcanzó el límite de uso. Probá en unos minutos.'
+            : e.status >= 500 ? 'El servicio de IA no respondió. Probá de nuevo en unos minutos.'
+              : e.rechazo ? e.message : `No se pudo completar la consulta: ${e.message}`;
+        emit('error', { mensaje: msg });
+      }
+      if (conv.vista.length) writeJsonAtomic(convFile(conv.id), conv);
+    } finally {
+      clearInterval(latido);
+      conversando.delete(user.id);
+      res.end();
+    }
+    return undefined;
+  }
+  if (p === 'ia/extraer' && req.method === 'POST') {
+    if (!modelo.puede(user.rol, 'finanzas') || !rol.escritura) return fail(res, 403, 'Tu usuario no puede cargar comprobantes.');
+    const estado = agente.disponible();
+    if (!estado.disponible) return fail(res, 503, estado.motivo);
+    if (limited(`extraer:${user.id}`, 60, 60 * 60000)) return fail(res, 429, 'Leíste muchos comprobantes seguidos. Probá más tarde.');
+    const buf = await readBody(req, 12 * 1024 * 1024);
+    try {
+      const datos = await agente.extraerComprobante({ buffer: buf, mime: String(req.headers['content-type'] || '').split(';')[0].trim(), db });
+      registrar(user, 'lectura de comprobante con IA', { registro: `${datos.proveedor_nombre || ''} ${datos.numero || ''}`.trim() });
+      return json(res, 200, { datos });
+    } catch (e) {
+      console.error('[IA extraer]', e.status || '', e.message);
+      return fail(res, e.status === 400 ? 400 : 502, e.status === 400 ? e.message : `No se pudo leer el comprobante: ${e.message}`);
+    }
+  }
+
+  /* ----- Solo dirección ----- */
+  if (user.rol !== 'admin') return fail(res, 403, 'No tenés permiso para esta acción.');
+
+  if (p === 'actividad' && req.method === 'GET') {
+    return json(res, 200, { actividad: leerActividad(Math.min(1000, Number(url.searchParams.get('limite')) || 300), String(url.searchParams.get('q') || '').slice(0, 80)) });
+  }
+  if (p === 'ia/uso' && req.method === 'GET') return json(res, 200, { uso: usoIA(), ia: agente.disponible() });
+  if (p === 'usuarios' && req.method === 'GET') return json(res, 200, { usuarios: users.map(publicUser), roles: modelo.ROLES });
+  if (p === 'usuarios' && req.method === 'POST') {
+    const b = await readJsonBody(req);
+    const usuario = String(b.usuario || '').trim();
+    if (!/^[\w.@-]{3,60}$/.test(usuario)) return fail(res, 400, 'El usuario debe tener entre 3 y 60 caracteres (letras, números, punto, guion o @).');
+    if (users.some((x) => x.usuario.toLowerCase() === usuario.toLowerCase() && x.id !== b.id)) return fail(res, 400, `El usuario «${usuario}» ya existe.`);
+    if (b.password && String(b.password).length < 10) return fail(res, 400, 'La contraseña debe tener al menos 10 caracteres.');
+    if (!modelo.rolDe(b.rol)) return fail(res, 400, 'Elegí un rol válido.');
+    let u = b.id ? users.find((x) => x.id === b.id) : null;
+    const nuevo = !u;
+    if (!u) {
+      if (!b.password) return fail(res, 400, 'Definí una contraseña inicial.');
+      u = { id: uid('usr'), creadoEn: new Date().toISOString() };
+      users.push(u);
+    }
+    if (u.id === user.id && (b.rol !== 'admin' || b.activo === false)) return fail(res, 400, 'No podés quitarte el acceso de dirección.');
+    Object.assign(u, { usuario, rol: b.rol, nombre: String(b.nombre || '').slice(0, 120), email: String(b.email || '').slice(0, 160), activo: b.activo !== false });
+    if (b.password) Object.assign(u, hashPassword(b.password));
+    if (u.activo === false || b.password) sessions.forEach((s, k) => { if (s.userId === u.id && u.id !== user.id) sessions.delete(k); });
+    saveUsers();
+    registrar(user, nuevo ? 'alta de usuario' : 'modificación de usuario', { registro: `${usuario} · ${modelo.ROLES[b.rol].nombre}${b.password && !nuevo ? ' · contraseña restablecida' : ''}` });
+    return json(res, 200, { usuario: publicUser(u) });
+  }
+  const mUser = p.match(/^usuarios\/([a-zA-Z0-9_-]+)$/);
+  if (mUser && req.method === 'DELETE') {
+    if (mUser[1] === user.id) return fail(res, 400, 'No podés eliminar tu propio usuario.');
+    const u = users.find((x) => x.id === mUser[1]);
+    if (!u) return fail(res, 404, 'Usuario no encontrado.');
+    users = users.filter((x) => x.id !== u.id);
+    sessions.forEach((s, k) => { if (s.userId === u.id) sessions.delete(k); });
+    saveUsers();
+    registrar(user, 'baja de usuario', { registro: u.usuario });
+    return json(res, 200, { ok: true });
+  }
+  if (p === 'respaldo' && req.method === 'GET') {
+    registrar(user, 'descarga de respaldo');
+    return send(res, 200, JSON.stringify(db), { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="gestion-salud-${new Date().toISOString().slice(0, 10)}.json"` });
+  }
+
+  return fail(res, 404, 'Ruta no encontrada.');
+}
+
+const server = http.createServer(async (req, res) => {
+  let url;
+  try { url = new URL(req.url, 'http://localhost'); } catch (e) { return send(res, 400, 'Solicitud inválida'); }
+  try {
+    if (url.pathname.startsWith('/api/')) {
+      // CSRF: las escrituras deben venir del mismo origen
+      if (req.method !== 'GET' && req.headers.origin) {
+        const host = req.headers['x-forwarded-host'] || req.headers.host;
+        let origen = '';
+        try { origen = new URL(req.headers.origin).host; } catch (e) { /* origen inválido */ }
+        if (origen !== host) return fail(res, 403, 'Origen no permitido.');
+      }
+      return await handleApi(req, res, url);
+    }
+    if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'Método no permitido');
+    return serveStatic(req, res, decodeURIComponent(url.pathname));
+  } catch (e) {
+    if (!res.headersSent) fail(res, e.status || 500, e.status ? e.message : 'Error interno del servidor.');
+    if (!e.status) console.error(e);
+  }
+});
+
+if (require.main === module) {
+  server.listen(PORT, () => {
+    const ia = agente.disponible();
+    console.log(`Gestión Salud en http://localhost:${PORT}  ·  datos en ${DATA_DIR}`);
+    console.log(ia.disponible ? `Asistente de IA activo (${ia.modelo}, esfuerzo ${ia.esfuerzo}).` : `Asistente de IA inactivo: ${ia.motivo}`);
+  });
+}
+
+module.exports = { server };

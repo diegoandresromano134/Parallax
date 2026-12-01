@@ -8,6 +8,8 @@ Aplicación web de PARALLAX, coworking de alto nivel dedicado a la provisión de
 | **Área de Miembros** | `ingresar.html` → `miembros.html` | Clientes de PARALLAX, que ingresan con usuario y contraseña, como en un club |
 | **Panel de Gestoría** | `ingresar.html` → `gestoria.html` | Equipo de administración de PARALLAX |
 
+> **Gestión Salud.** En la carpeta [`salud/`](salud/README.md) está el sistema de gestión contable, administrativa y comercial de la empresa de salud (prepaga, consultorios y venta de planes): gastos fijos y variables, facturas, cajas y bancos, legajos con recibos de haberes, CRM, afiliados y un asistente de IA (Claude). Es una aplicación separada, con su propio servidor y su propia base: `cd salud && npm install && npm start`.
+
 ## Dos formas de usarla
 
 ### 1. Demostración (sin instalar nada)

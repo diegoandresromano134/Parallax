@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Gestión Salud · Ingresar</title>
+  <meta name="description" content="Ingreso al sistema de gestión contable, administrativa y comercial.">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#06090a">
+  <link rel="icon" href="img/icono.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Exo+2:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Michroma&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../assets/css/base.css">
+  <link rel="stylesheet" href="css/salud.css">
+</head>
+<body class="metal salud login-page">
+  <script src="../assets/js/core/icons.js"></script>
+  <script src="js/iconos.js"></script>
+
+  <main class="login-wrap">
+    <section class="login-brand" aria-hidden="true">
+      <img src="img/icono.svg" alt="" width="64" height="64" class="login-emblem">
+      <h2 class="login-claim display">Tu empresa de salud,<br><span class="neon-text">en números claros.</span></h2>
+      <ul class="login-perks">
+        <li><svg class="i i-sm"><use href="#i-scale"/></svg> Gastos fijos y variables reales, mes a mes</li>
+        <li><svg class="i i-sm"><use href="#i-receipt"/></svg> Facturas, cobranzas, cajas y bancos</li>
+        <li><svg class="i i-sm"><use href="#i-users"/></svg> Legajos del personal con recibos de haberes</li>
+        <li><svg class="i i-sm"><use href="#i-target"/></svg> CRM, afiliados, planes y consultorios</li>
+        <li><svg class="i i-sm"><use href="#i-sparkles"/></svg> Asistente de IA para consultas y consejos</li>
+      </ul>
+    </section>
+
+    <section class="login-card card glow-border" aria-labelledby="login-title">
+      <p class="eyebrow">Gestión Salud</p>
+      <h1 class="login-title display" id="login-title">Ingresar</h1>
+      <p class="login-sub" id="login-sub">Usá el usuario y la contraseña que te dio la administración.</p>
+
+      <div class="note is-magenta" id="login-msg" role="status" hidden></div>
+
+      <form class="login-form" id="login-form" novalidate>
+        <div class="field">
+          <label for="lg-usuario">Usuario</label>
+          <input class="input" id="lg-usuario" name="usuario" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+        </div>
+        <div class="field">
+          <label for="lg-pass">Contraseña</label>
+          <input class="input" id="lg-pass" name="password" type="password" autocomplete="current-password" required>
+        </div>
+        <p class="form-error" id="lg-error" role="alert" hidden></p>
+        <button class="btn btn-primary btn-lg btn-block" type="submit" id="lg-submit">Ingresar <svg class="i"><use href="#i-arrow-right"/></svg></button>
+      </form>
+
+      <div class="login-demo" id="login-demo" hidden>
+        <p><strong>Modo demostración.</strong> No hay servidor: los datos son de ejemplo y quedan en este navegador. Elegí con qué rol entrar para ver qué muestra el sistema a cada área:</p>
+        <div class="demo-roles">
+          <button type="button" class="btn btn-primary btn-sm" data-demo="admin">Dirección</button>
+          <button type="button" class="btn btn-sm" data-demo="contable">Contabilidad</button>
+          <button type="button" class="btn btn-sm" data-demo="rrhh">RR. HH.</button>
+          <button type="button" class="btn btn-sm" data-demo="comercial">Comercial</button>
+          <button type="button" class="btn btn-sm" data-demo="consulta">Solo lectura</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="js/core/modelo.js"></script>
+  <script src="js/core/datos.js"></script>
+  <script src="js/ingreso.js"></script>
+</body>
+</html>

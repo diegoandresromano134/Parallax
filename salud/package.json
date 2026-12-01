@@ -1,0 +1,16 @@
+{
+  "name": "gestion-salud",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Sistema de gestión contable, administrativa y comercial para empresas de salud (medicina prepaga, consultorios y venta de planes), con asistente de IA (Claude).",
+  "scripts": {
+    "start": "node server/server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.16.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -1,0 +1,246 @@
+/* ==========================================================================
+   Gestión Salud · Enrutador y armazón del panel
+   ---------------------------------------------------------------------------
+   Rutas por hash (#vista o #vista-sub). Cada vista registrada en
+   SALUD.vistas expone: { titulo, modulo, render(ctx), acciones, cambios,
+   entradas, montar(ctx) }. Las vistas de un módulo que el rol no ve se
+   ocultan del menú y muestran un aviso si se abren por enlace.
+   ========================================================================== */
+(function (root) {
+  'use strict';
+
+  const { util, ui, icon } = root.PLX;
+  const SALUD = root.SALUD;
+  const { datos, h, modelo, calculos: calc } = SALUD;
+  const vistas = SALUD.vistas;
+  const doc = document;
+  const $ = (s) => doc.querySelector(s);
+  const viewEl = $('#view');
+  const estado = {};
+  let actual = null;
+  let ruta = '';
+  let sub = '';
+
+  function leerHash() {
+    const raw = (root.location.hash || '#inicio').replace(/^#\/?/, '').split('?')[0];
+    const [nombre, ...resto] = raw.split('-');
+    return { nombre: nombre || 'inicio', sub: resto.join('-') };
+  }
+
+  function ctx() {
+    return {
+      sub,
+      state: (estado[ruta] = estado[ruta] || {}),
+      render,
+      ir: (hash) => { root.location.hash = hash; }
+    };
+  }
+
+  function contenido() {
+    if (actual.modulo && !datos.puede(actual.modulo)) return h.pagina({ titulo: actual.titulo }) + h.bloqueo(actual.modulo);
+    return actual.render(ctx());
+  }
+
+  function render() {
+    if (!actual) return;
+    const activo = doc.activeElement;
+    const keepId = activo && viewEl.contains(activo) && activo.id ? activo.id : null;
+    const sel = keepId && 'selectionStart' in activo ? activo.selectionStart : null;
+    const y = root.scrollY;
+    viewEl.innerHTML = contenido();
+    if (keepId) {
+      const el = doc.getElementById(keepId);
+      if (el) {
+        el.focus({ preventScroll: true });
+        if (sel != null && el.setSelectionRange) { try { el.setSelectionRange(sel, sel); } catch (e) { /* sin selección */ } }
+      }
+    }
+    root.scrollTo(0, y);
+    if (actual.montar) actual.montar(ctx());
+    contadores();
+  }
+
+  let pendiente = 0;
+  function programarRender() {
+    if (pendiente) return;
+    pendiente = requestAnimationFrame(() => { pendiente = 0; render(); });
+  }
+
+  function navegar() {
+    const r = leerHash();
+    const siguiente = vistas[r.nombre] ? r.nombre : 'inicio';
+    const cambio = siguiente !== ruta;
+    ruta = siguiente;
+    sub = r.sub;
+    actual = vistas[ruta];
+    doc.title = `${actual.titulo} · ${(datos.config().empresa || {}).nombre || 'Gestión Salud'}`;
+    $('#page-crumb').textContent = actual.titulo;
+    $('#crumb-modulo').textContent = actual.modulo ? modelo.MODULOS[actual.modulo].nombre.split(' ')[0] : 'Gestión';
+    doc.querySelectorAll('.side-link').forEach((a) => {
+      const on = a.dataset.route === ruta;
+      a.classList.toggle('is-active', on);
+      if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    });
+    doc.body.classList.remove('side-open');
+    ui.close();
+    viewEl.innerHTML = contenido();
+    if (actual.montar && (!actual.modulo || datos.puede(actual.modulo))) actual.montar(ctx());
+    contadores();
+    if (cambio) { root.scrollTo(0, 0); viewEl.focus({ preventScroll: true }); }
+  }
+
+  /* ---------- Indicadores del menú ---------- */
+  function contar(id, n) {
+    const el = $(id);
+    if (!el) return;
+    el.textContent = n;
+    el.hidden = !n;
+  }
+  function contadores() {
+    const hoy = calc.fechas.hoy();
+    const db = datos.db;
+    if (db.gastos) contar('#count-gastos', calc.porPagar(db, hoy).items.filter((x) => x.estado.estado === 'vencido').length);
+    if (db.ventas) contar('#count-ventas', calc.porCobrar(db, hoy).morosos.length);
+    if (db.oportunidades) contar('#count-crm', db.oportunidades.filter((o) => !['ganado', 'perdido'].includes(o.etapa) && o.proximaFecha && o.proximaFecha < hoy).length);
+    contar('#count-tareas', (db.tareas || []).filter((t) => !t.hecha && t.fecha && t.fecha <= hoy).length);
+  }
+
+  function armarMenu() {
+    doc.querySelectorAll('[data-modulo]').forEach((el) => { el.hidden = !datos.puede(el.dataset.modulo); });
+    const emp = datos.config().empresa || {};
+    $('#brand-nombre').textContent = emp.nombre || 'Gestión Salud';
+    $('#brand-tag').textContent = 'Gestión integral';
+    const u = datos.usuario;
+    $('#user-name').textContent = u.nombre || u.usuario;
+    $('#user-rol').textContent = datos.rolInfo.nombre || u.rol;
+    const pill = $('#env-pill');
+    if (datos.modo === 'servidor') pill.innerHTML = `<span class="dot"></span><span>Conectado al servidor${datos.soloLectura ? ' · solo lectura' : ''}</span>`;
+    else pill.innerHTML = '<span class="dot" style="background:var(--amber);box-shadow:none"></span><span>Demostración · datos en este navegador</span>';
+  }
+
+  function reloj() {
+    const d = new Date();
+    $('#clock').textContent = `${util.fmtDayShort(util.todayStr(d))} · ${util.pad(d.getHours())}:${util.pad(d.getMinutes())}`;
+  }
+
+  /* ---------- Delegación de eventos de las vistas ---------- */
+  viewEl.addEventListener('click', (e) => {
+    const a = e.target.closest('[data-action]');
+    if (!a || !viewEl.contains(a)) return;
+    const fn = actual.acciones && actual.acciones[a.dataset.action];
+    if (fn) { e.preventDefault(); fn(a, e, ctx()); }
+  });
+  viewEl.addEventListener('change', (e) => {
+    const a = e.target.closest('[data-change]');
+    if (!a) return;
+    const fn = actual.cambios && actual.cambios[a.dataset.change];
+    if (fn) fn(a, e, ctx());
+  });
+  viewEl.addEventListener('submit', (e) => e.preventDefault());
+  const demoras = {};
+  viewEl.addEventListener('input', (e) => {
+    const a = e.target.closest('[data-input]');
+    if (!a) return;
+    const fn = actual.entradas && actual.entradas[a.dataset.input];
+    if (!fn) return;
+    clearTimeout(demoras[a.dataset.input]);
+    demoras[a.dataset.input] = setTimeout(() => fn(a, e, ctx()), 180);
+  });
+  viewEl.addEventListener('keydown', (e) => {
+    const a = e.target.closest('[data-enter]');
+    if (!a || e.key !== 'Enter' || e.shiftKey) return;
+    const fn = actual.acciones && actual.acciones[a.dataset.enter];
+    if (fn) { e.preventDefault(); fn(a, e, ctx()); }
+  });
+
+  doc.addEventListener('click', (e) => {
+    const g = e.target.closest('[data-action-global]');
+    if (!g) return;
+    const act = g.dataset.actionGlobal;
+    if (act === 'open-side') doc.body.classList.add('side-open');
+    if (act === 'close-side') doc.body.classList.remove('side-open');
+    if (act === 'logout') datos.salir();
+  });
+
+  /* ---------- Adjuntos (en vistas y en ventanas) ---------- */
+  async function subir(files, entidad, id, categoria) {
+    for (const f of files) {
+      try {
+        await datos.subirArchivo(f, { entidad, entidadId: id, categoria });
+        ui.toast(`«${f.name}» adjuntado.`);
+      } catch (ex) { ui.toast(ex.message, 'warn'); }
+    }
+    h.refrescarAdjuntos(entidad, id);
+  }
+  doc.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-doc]');
+    if (!b) return;
+    e.preventDefault();
+    const d = datos.get('documentos', b.dataset.docId);
+    if (!d) return;
+    try {
+      if (b.dataset.doc === 'ver') await datos.abrirArchivo(d);
+      if (b.dataset.doc === 'bajar') await datos.abrirArchivo(d, true);
+      if (b.dataset.doc === 'borrar') {
+        // La confirmación reemplaza el contenido de la ventana: se pregunta en línea
+        if (!b.classList.contains('is-confirm')) {
+          b.classList.add('is-confirm', 'btn-danger');
+          b.title = 'Hacé clic otra vez para eliminar';
+          ui.toast('Hacé clic otra vez en el ícono para confirmar la eliminación.', 'warn');
+          setTimeout(() => b.classList.remove('is-confirm', 'btn-danger'), 4000);
+          return;
+        }
+        await datos.eliminarArchivo(d);
+        ui.toast('Archivo eliminado.');
+        h.refrescarAdjuntos(b.dataset.entidad, b.dataset.entidadId);
+      }
+    } catch (ex) { ui.toast(ex.message, 'warn'); }
+  });
+  doc.addEventListener('change', (e) => {
+    const inp = e.target.closest('input[data-subir]');
+    if (!inp || !inp.files.length) return;
+    const zona = inp.closest('.upload-zone');
+    const cat = zona && zona.querySelector('[data-subir-cat]');
+    subir(Array.from(inp.files), inp.dataset.subir, inp.dataset.subirId, cat ? cat.value : 'Otro');
+    inp.value = '';
+  });
+  ['dragover', 'dragleave', 'drop'].forEach((tipo) => doc.addEventListener(tipo, (e) => {
+    const z = e.target.closest && e.target.closest('[data-drop]');
+    if (!z) return;
+    e.preventDefault();
+    z.classList.toggle('is-drag', tipo === 'dragover');
+    if (tipo === 'drop' && e.dataTransfer.files.length) {
+      const cat = z.querySelector('[data-subir-cat]');
+      subir(Array.from(e.dataTransfer.files), z.dataset.drop, z.dataset.dropId, cat ? cat.value : 'Otro');
+    }
+  }));
+
+  /* ---------- Reactividad ---------- */
+  datos.on((origen) => {
+    if (doc.getElementById('modal').open && origen === 'externo') return; // no interrumpir una edición
+    programarRender();
+    if (origen === 'externo') armarMenu();
+  });
+  root.addEventListener('hashchange', navegar);
+  SALUD.app = { render: programarRender, estado, navegar };
+
+  /* ---------- Arranque ---------- */
+  viewEl.innerHTML = '<div class="empty" style="padding:80px 0">Cargando…</div>';
+  datos.iniciar({ alError: (m) => ui.toast(m, 'warn') })
+    .then((u) => {
+      if (!u) return;
+      doc.body.classList.add('is-ready');
+      armarMenu();
+      reloj();
+      setInterval(reloj, 15000);
+      navegar();
+      if (datos.modo === 'servidor') setInterval(() => { if (!doc.hidden && !doc.getElementById('modal').open) datos.sincronizar(); }, 20000);
+      root.addEventListener('beforeunload', (e) => { if (datos.pendientes) { e.preventDefault(); e.returnValue = ''; } });
+    })
+    .catch((e) => {
+      console.error(e);
+      viewEl.innerHTML = `<div class="empty" style="padding:80px 0">No se pudieron cargar los datos: ${util.esc(e.message)}</div>`;
+    });
+
+  void icon;
+})(window);

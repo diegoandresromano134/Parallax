@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Gestión Salud</title>
+  <meta name="description" content="Sistema de gestión contable, administrativa y comercial para empresas de salud: finanzas, gastos fijos y variables, personal, CRM, afiliados y asistente de IA.">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#06090a">
+  <link rel="icon" href="img/icono.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Exo+2:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Michroma&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../assets/css/base.css">
+  <link rel="stylesheet" href="../assets/css/panel.css">
+  <link rel="stylesheet" href="css/salud.css">
+</head>
+<body class="panel metal salud">
+  <script src="../assets/js/core/icons.js"></script>
+  <script src="js/iconos.js"></script>
+
+  <div class="app">
+    <aside class="sidebar" id="sidebar" aria-label="Módulos">
+      <a class="brand" href="#inicio">
+        <img class="brand-mark" src="img/icono.svg" alt="" width="34" height="34">
+        <span class="brand-word" id="brand-nombre">Gestión Salud</span>
+      </a>
+      <p class="sidebar-tag" id="brand-tag">Gestión integral</p>
+
+      <nav class="side-nav">
+        <a class="side-link" href="#inicio" data-route="inicio"><svg class="i" aria-hidden="true"><use href="#i-grid"/></svg> Inicio</a>
+        <a class="side-link side-ia" href="#asistente" data-route="asistente"><svg class="i" aria-hidden="true"><use href="#i-sparkles"/></svg> Asistente IA <span class="ia-tag">Claude</span></a>
+
+        <p class="side-label" data-modulo="finanzas">Finanzas</p>
+        <a class="side-link" href="#movimientos" data-route="movimientos" data-modulo="finanzas"><svg class="i" aria-hidden="true"><use href="#i-swap"/></svg> Ingresos y egresos</a>
+        <a class="side-link" href="#gastos" data-route="gastos" data-modulo="finanzas"><svg class="i" aria-hidden="true"><use href="#i-receipt"/></svg> Facturas de gastos <span class="count" id="count-gastos" hidden></span></a>
+        <a class="side-link" href="#ventas" data-route="ventas" data-modulo="finanzas"><svg class="i" aria-hidden="true"><use href="#i-coins"/></svg> Ventas y cobranzas <span class="count" id="count-ventas" hidden></span></a>
+        <a class="side-link" href="#fijos" data-route="fijos" data-modulo="finanzas"><svg class="i" aria-hidden="true"><use href="#i-scale"/></svg> Fijos y variables</a>
+        <a class="side-link" href="#cuentas" data-route="cuentas" data-modulo="finanzas"><svg class="i" aria-hidden="true"><use href="#i-bank"/></svg> Cajas y bancos</a>
+        <a class="side-link" href="#proveedores" data-route="proveedores" data-modulo="finanzas"><svg class="i" aria-hidden="true"><use href="#i-truck"/></svg> Proveedores</a>
+        <a class="side-link" href="#reportes" data-route="reportes" data-modulo="finanzas"><svg class="i" aria-hidden="true"><use href="#i-chart"/></svg> Reportes</a>
+
+        <p class="side-label" data-modulo="personal">Personal</p>
+        <a class="side-link" href="#personal" data-route="personal" data-modulo="personal"><svg class="i" aria-hidden="true"><use href="#i-users"/></svg> Legajos del personal</a>
+        <a class="side-link" href="#haberes" data-route="haberes" data-modulo="personal"><svg class="i" aria-hidden="true"><use href="#i-file-check"/></svg> Recibos de haberes</a>
+
+        <p class="side-label" data-modulo="comercial">Comercial</p>
+        <a class="side-link" href="#crm" data-route="crm" data-modulo="comercial"><svg class="i" aria-hidden="true"><use href="#i-target"/></svg> CRM · Oportunidades <span class="count" id="count-crm" hidden></span></a>
+        <a class="side-link" href="#afiliados" data-route="afiliados" data-modulo="comercial"><svg class="i" aria-hidden="true"><use href="#i-heart"/></svg> Afiliados</a>
+        <a class="side-link" href="#planes" data-route="planes" data-modulo="comercial"><svg class="i" aria-hidden="true"><use href="#i-shield"/></svg> Planes de salud</a>
+        <a class="side-link" href="#consultorios" data-route="consultorios" data-modulo="comercial"><svg class="i" aria-hidden="true"><use href="#i-stethoscope"/></svg> Consultorios</a>
+
+        <p class="side-label">Organización</p>
+        <a class="side-link" href="#vencimientos" data-route="vencimientos"><svg class="i" aria-hidden="true"><use href="#i-calendar"/></svg> Agenda y tareas <span class="count" id="count-tareas" hidden></span></a>
+        <a class="side-link" href="#configuracion" data-route="configuracion"><svg class="i" aria-hidden="true"><use href="#i-sliders"/></svg> Configuración</a>
+      </nav>
+
+      <div class="sidebar-foot">
+        <span class="env-pill" id="env-pill"><span class="dot"></span><span>Conectando…</span></span>
+      </div>
+    </aside>
+    <div class="scrim" data-action-global="close-side"></div>
+
+    <div class="main">
+      <header class="topbar">
+        <button class="btn btn-icon btn-ghost menu-btn" type="button" data-action-global="open-side" aria-label="Abrir menú" aria-controls="sidebar">
+          <svg class="i" aria-hidden="true"><use href="#i-menu"/></svg>
+        </button>
+        <div class="crumbs">
+          <span class="hide-sm" id="crumb-modulo">Gestión</span>
+          <svg class="i i-sm hide-sm" aria-hidden="true"><use href="#i-chevron-right"/></svg>
+          <strong id="page-crumb">Inicio</strong>
+        </div>
+        <div class="topbar-right">
+          <a class="btn btn-sm btn-ia hide-sm" href="#asistente"><svg class="i i-sm" aria-hidden="true"><use href="#i-sparkles"/></svg> Preguntale a la IA</a>
+          <span class="clock hide-sm" id="clock" aria-live="off"></span>
+          <span class="user-chip" title="Sesión iniciada"><svg class="i i-sm" aria-hidden="true"><use href="#i-user"/></svg><span id="user-name"></span><span class="rol-chip hide-sm" id="user-rol"></span></span>
+          <button class="btn btn-icon btn-sm btn-ghost" type="button" data-action-global="logout" title="Cerrar sesión" aria-label="Cerrar sesión"><svg class="i i-sm" aria-hidden="true"><use href="#i-logout"/></svg></button>
+        </div>
+      </header>
+
+      <main class="view" id="view" tabindex="-1"></main>
+    </div>
+  </div>
+
+  <dialog class="modal" id="modal" aria-labelledby="modal-title"></dialog>
+  <div class="toast-stack" id="toasts" aria-live="polite"></div>
+  <input type="file" id="file-picker" hidden>
+
+  <script src="../assets/js/core/util.js"></script>
+  <script src="../assets/js/panel/ui.js"></script>
+  <script src="js/core/modelo.js"></script>
+  <script src="js/core/calculos.js"></script>
+  <script src="js/core/demo.js"></script>
+  <script src="js/core/datos.js"></script>
+  <script src="js/ayudantes.js"></script>
+  <script src="js/graficos.js"></script>
+  <script src="js/vistas/inicio.js"></script>
+  <script src="js/vistas/asistente.js"></script>
+  <script src="js/vistas/movimientos.js"></script>
+  <script src="js/vistas/gastos.js"></script>
+  <script src="js/vistas/ventas.js"></script>
+  <script src="js/vistas/fijos.js"></script>
+  <script src="js/vistas/cuentas.js"></script>
+  <script src="js/vistas/proveedores.js"></script>
+  <script src="js/vistas/reportes.js"></script>
+  <script src="js/vistas/personal.js"></script>
+  <script src="js/vistas/haberes.js"></script>
+  <script src="js/vistas/crm.js"></script>
+  <script src="js/vistas/afiliados.js"></script>
+  <script src="js/vistas/planes.js"></script>
+  <script src="js/vistas/consultorios.js"></script>
+  <script src="js/vistas/vencimientos.js"></script>
+  <script src="js/vistas/configuracion.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

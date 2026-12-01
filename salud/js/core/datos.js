@@ -1,0 +1,354 @@
+/* ==========================================================================
+   Gestión Salud · Datos, sesión y archivos (navegador)
+   ---------------------------------------------------------------------------
+   Detecta el modo de funcionamiento:
+   · SERVIDOR (server/server.js): usuarios reales con roles, datos compartidos
+     por todos los dispositivos, archivos en el servidor y asistente de IA.
+   · DEMOSTRACIÓN (abriendo los archivos sin servidor): los datos quedan en
+     este navegador, el ingreso es ilustrativo y el asistente no está
+     disponible. Sirve para conocer el sistema.
+   Las vistas solo usan SALUD.datos.
+   ========================================================================== */
+(function (root) {
+  'use strict';
+
+  const SALUD = (root.SALUD = root.SALUD || {});
+  const { modelo } = SALUD;
+
+  const KEY_DB = 'gestion-salud.db.v1';
+  const KEY_SESION = 'gestion-salud.sesion.v1';
+  const DEMO_USUARIOS = {
+    admin: { usuario: 'direccion', nombre: 'Dirección (demo)', rol: 'admin' },
+    contable: { usuario: 'contable', nombre: 'Contabilidad (demo)', rol: 'contable' },
+    rrhh: { usuario: 'rrhh', nombre: 'RR. HH. (demo)', rol: 'rrhh' },
+    comercial: { usuario: 'comercial', nombre: 'Comercial (demo)', rol: 'comercial' },
+    consulta: { usuario: 'consulta', nombre: 'Solo lectura (demo)', rol: 'consulta' }
+  };
+
+  const ls = {
+    get(k) { try { return JSON.parse(root.localStorage.getItem(k)); } catch (e) { return null; } },
+    set(k, v) { try { root.localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } },
+    del(k) { try { root.localStorage.removeItem(k); } catch (e) { /* nada */ } }
+  };
+
+  async function api(ruta, opts = {}) {
+    const init = Object.assign({ credentials: 'same-origin', cache: 'no-store', headers: {} }, opts);
+    if (opts.json !== undefined) {
+      init.method = init.method || 'POST';
+      init.headers['Content-Type'] = 'application/json';
+      init.body = JSON.stringify(opts.json);
+    }
+    const r = await fetch(ruta, init);
+    let data = null;
+    if ((r.headers.get('Content-Type') || '').includes('application/json')) data = await r.json();
+    if (!r.ok) {
+      const err = new Error((data && data.error) || `Error ${r.status}`);
+      err.status = r.status;
+      throw err;
+    }
+    return data;
+  }
+
+  /* ---------- Archivos en modo demostración (IndexedDB) ---------- */
+  const idb = {
+    abrir() {
+      return new Promise((resolve, reject) => {
+        if (!root.indexedDB) return reject(new Error('Este navegador no permite guardar archivos.'));
+        const req = root.indexedDB.open('gestion-salud-archivos', 1);
+        req.onupgradeneeded = () => req.result.createObjectStore('archivos');
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    },
+    async op(modo, fn) {
+      const h = await idb.abrir();
+      return new Promise((resolve, reject) => {
+        const tx = h.transaction('archivos', modo);
+        const r = fn(tx.objectStore('archivos'));
+        tx.oncomplete = () => resolve(r && r.result);
+        tx.onerror = () => reject(tx.error);
+      });
+    },
+    put: (id, blob) => idb.op('readwrite', (s) => s.put(blob, id)),
+    get: (id) => idb.op('readonly', (s) => s.get(id)),
+    del: (id) => idb.op('readwrite', (s) => s.delete(id))
+  };
+
+  /* ---------- Estado ---------- */
+  let full = null;      // base completa (demo) o recortada por rol (servidor)
+  let vista = null;     // lo que ve el rol actual
+  const listeners = new Set();
+  let cola = [];
+  let enviando = false;
+  let reintento = 0;
+  let onError = () => {};
+
+  const clone = (o) => JSON.parse(JSON.stringify(o));
+  const uid = (p) => `${p}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+
+  function emit(origen = 'local') {
+    listeners.forEach((fn) => { try { fn(origen); } catch (e) { console.error(e); } });
+  }
+
+  function recalcularVista() {
+    vista = datos.modo === 'demo' ? modelo.filtrar(full, datos.usuario.rol) : full;
+  }
+
+  function persistirDemo() {
+    full.meta.actualizado = new Date().toISOString();
+    if (!ls.set(KEY_DB, full)) onError('No se pudo guardar en el navegador (espacio lleno).');
+  }
+
+  async function vaciarCola() {
+    if (enviando || !cola.length) return;
+    enviando = true;
+    const ops = cola.splice(0, cola.length);
+    try {
+      const r = await api('/api/ops', { json: { ops } });
+      full.meta.rev = r.rev;
+      reintento = 0;
+    } catch (e) {
+      if (e.status === 401) { root.location.href = 'index.html?expirada=1'; return; }
+      if (e.status === 400 || e.status === 403) {
+        onError(e.message);
+        datos.recargar(); // vuelve al estado real del servidor
+      } else {
+        cola.unshift(...ops);
+        reintento = Math.min(reintento + 1, 6);
+        onError('Sin conexión con el servidor: los cambios se reintentarán automáticamente.');
+        setTimeout(vaciarCola, 1500 * reintento);
+      }
+    } finally {
+      enviando = false;
+      if (cola.length && reintento === 0) vaciarCola();
+    }
+  }
+
+  let lotePendiente = null; // operaciones acumuladas durante un lote
+
+  function commit(op) {
+    if (lotePendiente) { lotePendiente.push(op); return; }
+    if (datos.modo === 'servidor') {
+      cola.push(op);
+      Promise.resolve().then(vaciarCola);
+    } else {
+      persistirDemo();
+    }
+    emit();
+  }
+
+  /* ---------- API pública ---------- */
+  const datos = {
+    modo: null,
+    usuario: null,
+    ia: { disponible: false, motivo: '' },
+    DEMO_USUARIOS,
+
+    get db() { return vista; },
+    get rol() { return datos.usuario ? datos.usuario.rol : null; },
+    get rolInfo() { return modelo.rolDe(datos.rol) || {}; },
+    puede(modulo) { return modelo.puede(datos.rol, modulo); },
+    escribe(col) { return modelo.puedeEscribir(datos.rol, col); },
+    get soloLectura() { return !datos.rolInfo.escritura; },
+    get pendientes() { return cola.length + (enviando ? 1 : 0); },
+
+    all(col) { return Array.isArray(vista[col]) ? vista[col] : []; },
+    get(col, id) { return datos.all(col).find((x) => x.id === id) || null; },
+    where(col, pred) { return datos.all(col).filter(pred); },
+    config() { return vista.config; },
+
+    insert(col, obj, prefijo) {
+      const rec = Object.assign({ id: uid(prefijo || col.slice(0, 3)), creadoEn: new Date().toISOString(), creadoPor: datos.usuario.usuario }, obj);
+      full[col].push(rec);
+      if (vista !== full && vista[col] && vista[col] !== full[col]) vista[col].push(rec);
+      commit({ op: 'insert', col, rec: clone(rec) });
+      return rec;
+    },
+    update(col, id, patch) {
+      const rec = full[col].find((x) => x.id === id);
+      if (!rec) return null;
+      const p = Object.assign({}, patch, { actualizadoEn: new Date().toISOString() });
+      Object.assign(rec, p);
+      commit({ op: 'update', col, id, patch: clone(p) });
+      return rec;
+    },
+    remove(col, id) {
+      const i = full[col].findIndex((x) => x.id === id);
+      if (i < 0) return false;
+      full[col].splice(i, 1);
+      if (vista !== full && vista[col]) { const j = vista[col].findIndex((x) => x.id === id); if (j >= 0) vista[col].splice(j, 1); }
+      commit({ op: 'remove', col, id });
+      return true;
+    },
+    /** Varias operaciones como un solo envío (p. ej. generar las cuotas del mes). */
+    lote(fn) {
+      lotePendiente = [];
+      try { fn(); } finally {
+        const ops = lotePendiente;
+        lotePendiente = null;
+        if (datos.modo === 'servidor') { if (ops.length) { cola.push(...ops); Promise.resolve().then(vaciarCola); } } else persistirDemo();
+        emit();
+      }
+    },
+    setConfig(patch) {
+      const cfg = full.config;
+      Object.keys(patch).forEach((k) => {
+        if (patch[k] && typeof patch[k] === 'object' && !Array.isArray(patch[k])) cfg[k] = Object.assign({}, cfg[k], patch[k]);
+        else cfg[k] = patch[k];
+      });
+      commit({ op: 'config', config: clone(cfg) });
+    },
+    reemplazar(nueva) {
+      const rev = full ? full.meta.rev : 0;
+      full = modelo.completar(clone(nueva));
+      modelo.COLECCIONES.forEach((c) => { if (!Array.isArray(full[c])) full[c] = []; });
+      full.meta.rev = rev;
+      recalcularVista();
+      commit({ op: 'replace', db: clone(full) });
+    },
+    exportar() { return JSON.stringify(full, null, 1); },
+    on(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+
+    /* ---------- Sesión ---------- */
+    async detectar() {
+      if (datos.modo) return datos.modo;
+      try {
+        const r = await fetch('/api/estado', { credentials: 'same-origin', cache: 'no-store' });
+        if (r.ok && r.headers.get('X-Salud') === 'servidor') {
+          const j = await r.json();
+          datos.modo = 'servidor';
+          datos.usuario = j.usuario || null;
+          datos.ia = j.ia || datos.ia;
+          datos.empresa = j.empresa;
+          return datos.modo;
+        }
+      } catch (e) { /* sin servidor */ }
+      datos.modo = 'demo';
+      const s = ls.get(KEY_SESION);
+      datos.usuario = s && s.exp > Date.now() && DEMO_USUARIOS[s.rol] ? Object.assign({ id: `demo-${s.rol}` }, DEMO_USUARIOS[s.rol]) : null;
+      datos.ia = { disponible: false, motivo: 'El asistente de IA funciona con el servidor (necesita la clave de la API de Claude). En la demostración podés recorrer el resto del sistema.' };
+      return datos.modo;
+    },
+    async ingresar(usuario, password) {
+      await datos.detectar();
+      if (datos.modo === 'servidor') {
+        const r = await api('/api/ingresar', { json: { usuario, password } });
+        datos.usuario = r.usuario;
+        return r.usuario;
+      }
+      throw new Error('Sin servidor, usá los accesos de demostración.');
+    },
+    ingresarDemo(rol) {
+      if (!DEMO_USUARIOS[rol]) throw new Error('Rol inválido.');
+      ls.set(KEY_SESION, { rol, exp: Date.now() + 12 * 3600 * 1000 });
+      datos.usuario = Object.assign({ id: `demo-${rol}` }, DEMO_USUARIOS[rol]);
+    },
+    async salir() {
+      if (datos.modo === 'servidor') { try { await api('/api/salir', { method: 'POST' }); } catch (e) { /* nada */ } }
+      ls.del(KEY_SESION);
+      root.location.href = 'index.html';
+    },
+    async cambiarPassword(actual, nueva) {
+      if (datos.modo !== 'servidor') throw new Error('En la demostración no hay contraseñas reales.');
+      return api('/api/password', { json: { actual, nueva } });
+    },
+
+    /** Carga los datos del usuario. Redirige al ingreso si no hay sesión. */
+    async iniciar({ alError } = {}) {
+      onError = alError || onError;
+      await datos.detectar();
+      if (!datos.usuario) { root.location.href = 'index.html'; return null; }
+      if (datos.modo === 'servidor') {
+        full = await api('/api/datos');
+        modelo.completar(full);
+        vista = full;
+      } else {
+        full = ls.get(KEY_DB);
+        if (!full || full.version !== modelo.SCHEMA) {
+          full = SALUD.demo.generar();
+          persistirDemo();
+        }
+        modelo.completar(full);
+        modelo.COLECCIONES.forEach((c) => { if (!Array.isArray(full[c])) full[c] = []; });
+        recalcularVista();
+      }
+      return datos.usuario;
+    },
+    async recargar() {
+      if (datos.modo !== 'servidor') return;
+      try {
+        full = modelo.completar(await api('/api/datos'));
+        vista = full;
+        emit('externo');
+      } catch (e) { if (e.status === 401) root.location.href = 'index.html?expirada=1'; }
+    },
+    /** Trae los cambios hechos desde otros dispositivos. */
+    async sincronizar() {
+      if (datos.modo !== 'servidor' || cola.length || enviando) return;
+      try {
+        const r = await api('/api/rev');
+        if (r.rev !== full.meta.rev) await datos.recargar();
+      } catch (e) { if (e.status === 401) root.location.href = 'index.html?expirada=1'; }
+    },
+    reiniciarDemo() {
+      full = SALUD.demo.generar();
+      persistirDemo();
+      recalcularVista();
+      emit('externo');
+    },
+
+    /* ---------- Archivos ---------- */
+    async subirArchivo(file, { entidad, entidadId = null, categoria = 'Otro' }) {
+      if (file.size > 15 * 1024 * 1024) throw new Error('El archivo supera los 15 MB.');
+      if (datos.modo === 'servidor') {
+        const q = new URLSearchParams({ entidad, entidadId: entidadId || '', categoria, nombre: file.name });
+        const r = await api(`/api/archivos?${q}`, { method: 'POST', headers: { 'Content-Type': file.type || 'application/octet-stream' }, body: file });
+        full.documentos.push(r.documento);
+        emit();
+        return r.documento;
+      }
+      const doc = { id: uid('doc'), entidad, entidadId, categoria, nombre: file.name, tipo: file.type || 'application/octet-stream', tamano: file.size, subidoPor: datos.usuario.usuario, subidoEn: new Date().toISOString(), creadoEn: new Date().toISOString() };
+      await idb.put(doc.id, file);
+      full.documentos.push(doc);
+      recalcularVista();
+      persistirDemo();
+      emit();
+      return doc;
+    },
+    async abrirArchivo(doc, descargar = false) {
+      if (datos.modo === 'servidor') {
+        root.open(`/api/archivos/${encodeURIComponent(doc.id)}${descargar ? '?descargar=1' : ''}`, '_blank', 'noopener');
+        return;
+      }
+      const blob = await idb.get(doc.id);
+      if (!blob) throw new Error('El archivo no está en este navegador.');
+      const url = URL.createObjectURL(blob);
+      if (descargar) {
+        const a = document.createElement('a');
+        a.href = url; a.download = doc.nombre; document.body.appendChild(a); a.click(); a.remove();
+      } else root.open(url, '_blank', 'noopener');
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    },
+    async eliminarArchivo(doc) {
+      if (datos.modo === 'servidor') await api(`/api/archivos/${encodeURIComponent(doc.id)}`, { method: 'DELETE' });
+      else await idb.del(doc.id).catch(() => {});
+      const i = full.documentos.findIndex((d) => d.id === doc.id);
+      if (i >= 0) full.documentos.splice(i, 1);
+      if (datos.modo === 'demo') { recalcularVista(); persistirDemo(); }
+      emit();
+    },
+    documentosDe(entidad, entidadId) {
+      return datos.all('documentos').filter((d) => d.entidad === entidad && d.entidadId === entidadId).sort((a, b) => String(b.subidoEn).localeCompare(String(a.subidoEn)));
+    },
+
+    api
+  };
+
+  // Sincronización entre pestañas en la demostración
+  root.addEventListener('storage', (e) => {
+    if (datos.modo !== 'demo' || e.key !== KEY_DB || !e.newValue) return;
+    try { full = modelo.completar(JSON.parse(e.newValue)); recalcularVista(); emit('externo'); } catch (err) { /* ignorar */ }
+  });
+
+  SALUD.datos = datos;
+})(window);

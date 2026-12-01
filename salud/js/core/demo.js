@@ -1,0 +1,410 @@
+/* ==========================================================================
+   Gestión Salud · Datos de demostración
+   ---------------------------------------------------------------------------
+   Genera 12 meses de operación coherente de una empresa de salud ficticia:
+   afiliados y cuotas, consultorios, gastos fijos y variables, personal con
+   recibos de haberes, cobros, pagos, CRM y tareas. Determinista (misma
+   semilla → mismos datos). Todos los nombres son inventados.
+   ========================================================================== */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./modelo.js'), require('./calculos.js'));
+  else {
+    root.SALUD = root.SALUD || {};
+    root.SALUD.demo = factory(root.SALUD.modelo, root.SALUD.calculos);
+  }
+})(typeof self !== 'undefined' ? self : this, function (modelo, calc) {
+  'use strict';
+
+  const { fechas, r2 } = calc;
+
+  function rng(seed) {
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  const NOMBRES_F = ['María', 'Lucía', 'Florencia', 'Carolina', 'Valeria', 'Sofía', 'Julieta', 'Paula', 'Romina', 'Natalia', 'Agustina', 'Camila', 'Gabriela', 'Silvina', 'Laura', 'Mariana', 'Daniela', 'Verónica', 'Ana', 'Belén'];
+  const NOMBRES_M = ['Juan', 'Martín', 'Diego', 'Pablo', 'Federico', 'Lucas', 'Matías', 'Santiago', 'Nicolás', 'Gustavo', 'Hernán', 'Sebastián', 'Alejandro', 'Ezequiel', 'Tomás', 'Leandro', 'Facundo', 'Rodrigo', 'Ignacio', 'Marcelo'];
+  const APELLIDOS = ['González', 'Rodríguez', 'Fernández', 'López', 'Martínez', 'Pérez', 'Gómez', 'Díaz', 'Sánchez', 'Romero', 'Sosa', 'Álvarez', 'Torres', 'Ruiz', 'Ramírez', 'Flores', 'Benítez', 'Acosta', 'Medina', 'Herrera', 'Aguirre', 'Pereyra', 'Gutiérrez', 'Giménez', 'Molina', 'Silva', 'Castro', 'Rojas', 'Ortiz', 'Núñez', 'Luna', 'Juárez', 'Cabrera', 'Ríos', 'Ferreyra', 'Godoy', 'Morales', 'Domínguez', 'Moreno', 'Peralta'];
+
+  function generar({ hoy = fechas.hoy(), semilla = 20261 } = {}) {
+    const rnd = rng(semilla);
+    const pick = (arr) => arr[Math.floor(rnd() * arr.length)];
+    const entre = (a, b) => a + rnd() * (b - a);
+    const ent = (a, b) => Math.floor(entre(a, b + 1));
+    let seq = 0;
+    const id = (p) => `${p}_d${(++seq).toString(36)}`;
+    const ts = new Date().toISOString();
+
+    const actual = fechas.periodo(hoy);
+    const inicio = fechas.sumarMeses(actual, -11);
+    const periodos = fechas.rango(inicio, actual);
+    const mesesAtras = (p) => periodos.length - 1 - periodos.indexOf(p);
+    const indice = (p) => Math.pow(1.022, -mesesAtras(p)); // ~2,2 % mensual de actualización de precios
+    const fechaEn = (p, dia) => fechas.diaDelPeriodo(p, dia);
+    const pasado = (f) => f <= hoy;
+
+    const db = modelo.baseVacia();
+    db.meta = { rev: 0, demo: true, creado: ts, semilla };
+    const cfg = db.config;
+    cfg.empresa = Object.assign(cfg.empresa, { nombre: 'Mi empresa de salud', razonSocial: '', cuit: '', domicilio: '' });
+    cfg.alertas.siniestralidadMax = 80;
+    const pres = { alquileres: 3300000, expensas: 700000, remuneraciones: 13500000, cargas: 6200000, honorarios: 1000000, servicios: 700000, sistemas: 500000, seguros: 350000, limpieza: 800000, tasas: 250000, prestaciones: 58000000, medicamentos: 2600000, 'honorarios-medicos': 3200000, insumos: 800000, comisiones: 900000, marketing: 1100000, impuestos: 3400000, bancarios: 550000, mantenimiento: 400000, libreria: 250000 };
+    cfg.categorias.forEach((c) => { if (pres[c.id]) c.presupuesto = pres[c.id]; });
+
+    /* ---------- Cuentas ---------- */
+    const cuentas = [
+      { id: id('cta'), nombre: 'Banco Nación · Cta. Cte.', tipo: 'banco', banco: 'Banco de la Nación Argentina', saldoInicial: 18500000 },
+      { id: id('cta'), nombre: 'Banco Galicia · Cta. Cte.', tipo: 'banco', banco: 'Banco Galicia', saldoInicial: 9200000 },
+      { id: id('cta'), nombre: 'Caja de administración', tipo: 'caja', saldoInicial: 450000 },
+      { id: id('cta'), nombre: 'Mercado Pago', tipo: 'billetera', saldoInicial: 1300000 },
+      { id: id('cta'), nombre: 'Plazo fijo', tipo: 'inversion', banco: 'Banco de la Nación Argentina', saldoInicial: 12000000 }
+    ];
+    cuentas.forEach((c) => Object.assign(c, { fechaSaldoInicial: `${inicio}-01`, moneda: 'ARS', activa: true, cbu: '', alias: '', creadoEn: ts }));
+    db.cuentas = cuentas;
+    const [nacion, galicia, caja, mp, pf] = cuentas;
+
+    /* ---------- Proveedores ---------- */
+    const prov = (nombre, categoriaId, extra = {}) => {
+      const p = Object.assign({ id: id('prv'), nombre, razonSocial: '', cuit: '', condicionIva: 'Responsable Inscripto', categoriaId, email: '', telefono: '', contacto: '', cbu: '', alias: '', notas: '', activo: true, creadoEn: ts }, extra);
+      db.proveedores.push(p);
+      return p;
+    };
+    const P = {
+      sanatorio: prov('Sanatorio del Parque (demo)', 'prestaciones', { contacto: 'Facturación prestacional' }),
+      clinica: prov('Clínica San Martín (demo)', 'prestaciones'),
+      laboratorio: prov('Laboratorio Diagnóstico Sur (demo)', 'prestaciones'),
+      imagenes: prov('Centro de Imágenes Norte (demo)', 'prestaciones'),
+      farmacia: prov('Red de Farmacias Integral (demo)', 'medicamentos'),
+      insumos: prov('Insumos Médicos del Plata (demo)', 'insumos'),
+      inmobiliaria: prov('Inmobiliaria Torres (alquiler de la sede)', 'alquileres', { condicionIva: 'Monotributo' }),
+      consorcio: prov('Consorcio Edificio Sede', 'expensas', { condicionIva: 'Exento' }),
+      luz: prov('Distribuidora eléctrica', 'servicios'),
+      internet: prov('Proveedor de internet y telefonía', 'servicios'),
+      software: prov('Software de gestión y turnos', 'sistemas'),
+      seguros: prov('Aseguradora (integral de comercio)', 'seguros'),
+      limpieza: prov('Limpieza Integral SRL (demo)', 'limpieza'),
+      contador: prov('Estudio contable (honorarios)', 'honorarios'),
+      municipio: prov('Municipalidad · tasas', 'tasas', { condicionIva: 'Exento' }),
+      rentas: prov('Rentas · Ingresos Brutos', 'impuestos', { condicionIva: 'Exento' }),
+      agencia: prov('Agencia de marketing digital (demo)', 'marketing'),
+      productores: prov('Red de productores asesores (demo)', 'comisiones', { condicionIva: 'Monotributo' }),
+      banco: prov('Comisiones bancarias', 'bancarios', { condicionIva: 'Exento' }),
+      medico: prov('Dr. Ricardo Paz (honorarios de guardia)', 'honorarios-medicos', { condicionIva: 'Monotributo' }),
+      libreria: prov('Librería Comercial (demo)', 'libreria'),
+      mantenimiento: prov('Servicios técnicos y mantenimiento', 'mantenimiento', { condicionIva: 'Monotributo' })
+    };
+
+    /* ---------- Gastos recurrentes (fijos) ---------- */
+    const rec = (nombre, proveedor, categoriaId, importe, dia, extra = {}) => {
+      const r = Object.assign({ id: id('rec'), nombre, proveedorId: proveedor.id, categoriaId, importe, diaVencimiento: dia, unidad: 'general', iva: 21, tipoComprobante: 'Factura A', activo: true, creadoEn: ts }, extra);
+      db.recurrentes.push(r);
+      return r;
+    };
+    const R = [
+      rec('Alquiler de la sede', P.inmobiliaria, 'alquileres', 3200000, 5, { iva: 0, tipoComprobante: 'Factura C' }),
+      rec('Expensas de la sede', P.consorcio, 'expensas', 680000, 10, { iva: 0, tipoComprobante: 'Recibo' }),
+      rec('Energía eléctrica', P.luz, 'servicios', 420000, 18),
+      rec('Internet y telefonía', P.internet, 'servicios', 265000, 12),
+      rec('Software de gestión y turnos', P.software, 'sistemas', 480000, 8),
+      rec('Seguro integral', P.seguros, 'seguros', 340000, 15),
+      rec('Limpieza y mantenimiento', P.limpieza, 'limpieza', 790000, 10),
+      rec('Honorarios del estudio contable', P.contador, 'honorarios', 950000, 10, { tipoComprobante: 'Factura C', iva: 0 }),
+      rec('Tasa de seguridad e higiene', P.municipio, 'tasas', 230000, 20, { iva: 0, tipoComprobante: 'Boleta / liquidación de impuestos' })
+    ];
+
+    /* ---------- Planes ---------- */
+    const franjas = (base) => [
+      { desde: 0, hasta: 17, precio: base * 0.55 }, { desde: 18, hasta: 29, precio: base * 0.8 }, { desde: 30, hasta: 39, precio: base },
+      { desde: 40, hasta: 49, precio: base * 1.22 }, { desde: 50, hasta: 59, precio: base * 1.7 }, { desde: 60, hasta: 64, precio: base * 2.35 }, { desde: 65, hasta: '', precio: base * 3.1 }
+    ].map((f) => Object.assign(f, { precio: Math.round(f.precio / 100) * 100 }));
+    const plan = (codigo, nombre, base, segmento, cobertura, extra = {}) => {
+      const p = Object.assign({ id: id('pln'), codigo, nombre, segmento, precios: franjas(base), iva: 10.5, copagos: '', cobertura, activo: true, creadoEn: ts }, extra);
+      db.planes.push(p);
+      return p;
+    };
+    const planes = [
+      plan('E100', 'Esencial', 118000, 'Individual', 'Cartilla cerrada. Consultas, urgencias, internación y PMO completo. Copagos en prácticas de baja complejidad.', { copagos: 'Consultas $ 3.500 · prácticas $ 2.000' }),
+      plan('I200', 'Integral', 158000, 'Individual y familiar', 'Cartilla abierta en red propia y prestadores. Sin copagos en consultas. Odontología general.', { copagos: 'Sin copagos en consultas' }),
+      plan('P300', 'Plus', 214000, 'Familiar', 'Libre elección con reintegros, habitación individual, odontología integral, cobertura en viajes.', { copagos: 'Sin copagos' }),
+      plan('C400', 'Corporativo', 0, 'Empresas', 'Plan a medida para empresas, con cuota pactada por cápita y cartilla según convenio.', { precios: [], iva: 10.5 })
+    ];
+    const [esencial, integral, plus, corporativo] = planes;
+
+    /* ---------- Personal ---------- */
+    const tasas = cfg.haberes;
+    const legajo = (n, o) => Object.assign({
+      id: id('per'), legajo: `LP-${String(n).padStart(4, '0')}`, sexo: 'F', estadoCivil: 'Soltero/a', nacionalidad: 'Argentina',
+      domicilio: '', localidad: 'CABA', telefono: '', email: '', emergenciaNombre: '', emergenciaVinculo: '', emergenciaTelefono: '',
+      convenio: 'CCT 108/75 · FATSA (clínicas y sanatorios)', categoria: '', cargaHoraria: 40, noRemunerativo: 0, obraSocial: 'OSPSA',
+      banco: 'Banco de la Nación Argentina', cbu: '', titulo: '', matricula: '', matriculaVence: '', familia: [], novedades: [], licencias: [], notas: '', egreso: '', motivoEgreso: '', creadoEn: ts
+    }, o);
+    const dni = () => String(ent(20000000, 42000000));
+    const personal = [
+      legajo(1, { nombre: 'Laura', apellido: 'Méndez', dni: dni(), cuil: '', nacimiento: '1974-03-12', puesto: 'Directora médica', area: 'prepaga', modalidad: 'LCT · tiempo indeterminado', convenio: 'Fuera de convenio', ingreso: '2016-02-01', basico: 3150000, titulo: 'Médica (UBA) · Especialista en Medicina Interna', matricula: 'MN 98.231', matriculaVence: '2028-05-30', estadoCivil: 'Casado/a', familia: [{ nombre: 'Tomás Méndez', vinculo: 'Hijo/a', dni: '', nacimiento: '2009-06-01' }] }),
+      legajo(2, { nombre: 'Carolina', apellido: 'Suárez', dni: dni(), nacimiento: '1985-09-04', puesto: 'Coordinadora administrativa', area: 'general', modalidad: 'LCT · tiempo indeterminado', categoria: 'Administrativo de 1.ª', ingreso: '2018-07-16', basico: 1720000 }),
+      legajo(3, { nombre: 'Gustavo', apellido: 'Ibarra', sexo: 'M', dni: dni(), nacimiento: '1990-01-22', puesto: 'Analista contable', area: 'general', modalidad: 'LCT · tiempo indeterminado', categoria: 'Administrativo de 1.ª', ingreso: '2021-03-01', basico: 1530000, titulo: 'Contador Público (UNLaM)' }),
+      legajo(4, { nombre: 'Agustina', apellido: 'Paredes', dni: dni(), nacimiento: '1998-11-30', puesto: 'Recepción de consultorios', area: 'consultorios', modalidad: 'LCT · tiempo indeterminado', categoria: 'Administrativo de 2.ª', ingreso: '2023-05-02', basico: 1160000, cargaHoraria: 36 }),
+      legajo(5, { nombre: 'Rocío', apellido: 'Villalba', dni: dni(), nacimiento: '1988-06-15', puesto: 'Enfermera profesional', area: 'consultorios', modalidad: 'LCT · tiempo indeterminado', categoria: 'Enfermería profesional', ingreso: '2019-10-01', basico: 1380000, cargaHoraria: 36, titulo: 'Licenciada en Enfermería', matricula: 'MP 41.187', matriculaVence: fechas.sumarDias(hoy, 38) }),
+      legajo(6, { nombre: 'Martín', apellido: 'Quiroga', sexo: 'M', dni: dni(), nacimiento: '1993-04-08', puesto: 'Asesor comercial', area: 'planes', modalidad: 'LCT · tiempo indeterminado', convenio: 'CCT 130/75 · Comercio', categoria: 'Vendedor B', ingreso: '2022-08-01', basico: 1120000 }),
+      legajo(7, { nombre: 'Julieta', apellido: 'Arce', dni: dni(), nacimiento: '1996-12-19', puesto: 'Asesora comercial', area: 'planes', modalidad: 'LCT · período de prueba', convenio: 'CCT 130/75 · Comercio', categoria: 'Vendedor B', ingreso: fechas.sumarDias(hoy, -75), basico: 1080000 }),
+      legajo(8, { nombre: 'Hernán', apellido: 'Lucero', sexo: 'M', dni: dni(), nacimiento: '1982-02-27', puesto: 'Atención al afiliado', area: 'prepaga', modalidad: 'LCT · tiempo indeterminado', categoria: 'Administrativo de 1.ª', ingreso: '2017-04-03', basico: 1250000, estadoCivil: 'Casado/a', familia: [{ nombre: 'Paula Lucero', vinculo: 'Cónyuge', dni: '', nacimiento: '1984-08-10' }, { nombre: 'Bruno Lucero', vinculo: 'Hijo/a', dni: '', nacimiento: '2014-02-02' }] }),
+      legajo(9, { nombre: 'Andrés', apellido: 'Bianchi', sexo: 'M', dni: dni(), nacimiento: '1979-07-01', puesto: 'Médico de control de prestaciones', area: 'prepaga', modalidad: 'Monotributo · prestador de servicios', convenio: 'No aplica', ingreso: '2020-09-01', basico: 1850000, cargaHoraria: 20, titulo: 'Médico (UNLP)', matricula: 'MN 112.554', matriculaVence: '2027-08-31', obraSocial: '' }),
+      legajo(10, { nombre: 'Sergio', apellido: 'Funes', sexo: 'M', dni: dni(), nacimiento: '1987-05-09', puesto: 'Asesor comercial', area: 'planes', modalidad: 'LCT · tiempo indeterminado', convenio: 'CCT 130/75 · Comercio', categoria: 'Vendedor B', ingreso: '2020-01-06', basico: 1110000, egreso: fechas.sumarDias(`${fechas.sumarMeses(actual, -4)}-01`, 14), motivoEgreso: 'Renuncia' })
+    ];
+    personal.forEach((p) => {
+      p.novedades = [{ fecha: p.ingreso, tipo: 'Alta', detalle: `Ingreso como ${p.puesto}` }];
+      if (p.egreso) p.novedades.push({ fecha: p.egreso, tipo: 'Baja', detalle: p.motivoEgreso });
+      const limpio = (t) => t.toLowerCase().normalize('NFD').replace(/[^a-z]/g, '');
+      p.email = `${limpio(p.nombre)}.${limpio(p.apellido)}@empresa-demo.com.ar`;
+    });
+    personal[1].licencias = [{ tipo: 'Vacaciones', desde: `${actual.slice(0, 4)}-01-13`, hasta: `${actual.slice(0, 4)}-01-26`, dias: 14, nota: '' }];
+    personal[7].licencias = [{ tipo: 'Vacaciones', desde: `${actual.slice(0, 4)}-02-03`, hasta: `${actual.slice(0, 4)}-02-23`, dias: 21, nota: '' }, { tipo: 'Enfermedad', desde: fechas.sumarDias(hoy, -20), hasta: fechas.sumarDias(hoy, -18), dias: 3, nota: 'Certificado presentado' }];
+    personal[1].novedades.push({ fecha: `${fechas.sumarMeses(actual, -5)}-01`, tipo: 'Aumento', detalle: 'Recategorización a Administrativo de 1.ª' });
+    personal[2].novedades.push({ fecha: `${fechas.sumarMeses(actual, -2)}-10`, tipo: 'Capacitación', detalle: 'Curso de liquidación de IIBB · Convenio Multilateral' });
+    db.personal = personal;
+    const [dirMedica, coordinadora, , , , asesor1, asesor2, , medicoControl, asesorBaja] = personal;
+
+    /* ---------- Recibos de haberes ---------- */
+    periodos.forEach((p) => {
+      if (p === actual) return; // el mes en curso todavía no se liquidó
+      personal.forEach((x) => {
+        if (/monotributo|honorarios/i.test(x.modalidad) || x.ingreso > fechas.ultimoDia(p) || (x.egreso && x.egreso < `${p}-01`)) return;
+        const bruto = r2(x.basico * indice(p) * 1.022); // el básico del legajo es el vigente para el mes en curso
+        const comision = x.area === 'planes' ? r2(entre(120000, 420000) * indice(p)) : 0;
+        const h = calc.calcularHaberes({ bruto: bruto + comision, noRemunerativo: 0 }, tasas);
+        const reciente = mesesAtras(p) <= 1;
+        db.recibos.push({
+          id: id('rcb'), personalId: x.id, periodo: p, tipo: 'Mensual', bruto: h.bruto, noRemunerativo: 0, aportes: h.aportes.total, neto: h.neto,
+          contribuciones: h.contribuciones.total, costoTotal: h.costoTotal, detalle: comision ? `Incluye comisiones por ${Math.round(comision).toLocaleString('es-AR')}` : '',
+          fechaPago: fechaEn(fechas.sumarMeses(p, 1), 4), firmado: !reciente || rnd() < 0.4, archivoId: null, creadoEn: ts
+        });
+        // SAC (aguinaldo) en junio y diciembre
+        if (p.endsWith('-06') || p.endsWith('-12')) {
+          const sac = calc.calcularHaberes({ bruto: r2((bruto + comision) / 2) }, tasas);
+          db.recibos.push({ id: id('rcb'), personalId: x.id, periodo: p, tipo: p.endsWith('-06') ? 'SAC · 1.ª cuota' : 'SAC · 2.ª cuota', bruto: sac.bruto, noRemunerativo: 0, aportes: sac.aportes.total, neto: sac.neto, contribuciones: sac.contribuciones.total, costoTotal: sac.costoTotal, detalle: '', fechaPago: fechaEn(fechas.sumarMeses(p, 0), 30), firmado: !reciente, archivoId: null, creadoEn: ts });
+        }
+      });
+    });
+
+    /* ---------- Profesionales y consultorios ---------- */
+    const consultorios = ['Consultorio 1', 'Consultorio 2', 'Consultorio 3', 'Consultorio 4', 'Sala de procedimientos'].map((nombre, i) => ({ id: id('cns'), nombre, sede: 'Sede central', piso: i < 3 ? 'Planta baja' : 'Primer piso', equipamiento: i === 4 ? 'Camilla, monitor multiparamétrico, carro de curaciones' : 'Escritorio, camilla, negatoscopio', estado: 'disponible', activo: true, creadoEn: ts }));
+    db.consultorios = consultorios;
+    const profesional = (nombre, especialidad, consultorio, modalidad, extra) => {
+      const p = Object.assign({ id: id('pro'), nombre, especialidad, matricula: `MN ${ent(60, 160)}.${ent(100, 999)}`, cuit: '', condicionIva: 'Monotributo', telefono: '', email: '', consultorioId: consultorio.id, modalidad, monto: 0, modulosMes: 0, precioModulo: 0, porcentaje: 0, dias: '', desde: '', hasta: '', diaVencimiento: 10, activo: true, notas: '', creadoEn: ts }, extra);
+      db.profesionales.push(p);
+      return p;
+    };
+    const profesionales = [
+      profesional('Dra. Silvia Ocampo', 'Cardiología', consultorios[0], 'mensual', { monto: 780000, dias: 'Lunes a miércoles · 8 a 14 h', desde: '2023-03-01', hasta: fechas.sumarDias(hoy, 30), condicionIva: 'Responsable Inscripto' }),
+      profesional('Dr. Pablo Herrera', 'Traumatología', consultorios[0], 'modulo', { modulosMes: 12, precioModulo: 52000, dias: 'Jueves y viernes · tarde', desde: '2024-01-15' }),
+      profesional('Dra. Mariana Costa', 'Pediatría', consultorios[1], 'mensual', { monto: 840000, dias: 'Lunes a viernes · mañana', desde: '2022-06-01' }),
+      profesional('Lic. Federico Ríos', 'Psicología', consultorios[2], 'modulo', { modulosMes: 16, precioModulo: 38000, dias: 'Martes y jueves', desde: '2024-04-01' }),
+      profesional('Dra. Natalia Vega', 'Dermatología', consultorios[2], 'mensual', { monto: 690000, dias: 'Lunes, miércoles y viernes · tarde', desde: '2023-09-01' }),
+      profesional('Dr. Esteban Morales', 'Ginecología', consultorios[3], 'mensual', { monto: 760000, dias: 'Lunes a jueves · tarde', desde: '2021-11-01', condicionIva: 'Responsable Inscripto' }),
+      profesional('Lic. Daniela Sosa', 'Nutrición', consultorios[3], 'modulo', { modulosMes: 10, precioModulo: 35000, dias: 'Viernes', desde: '2025-02-01' }),
+      profesional('Dr. Ignacio Paz', 'Clínica médica', consultorios[1], 'mensual', { monto: 720000, dias: 'Martes a viernes · tarde', desde: fechas.sumarDias(`${fechas.sumarMeses(actual, -3)}-01`, 0) })
+    ];
+
+    /* ---------- Afiliados ---------- */
+    const nacimientoPara = (edad) => fechas.sumarDias(hoy, -Math.round(edad * 365.25 + ent(0, 360)));
+    const mediosAfiliado = ['Débito automático', 'Débito automático', 'Débito automático', 'Transferencia', 'Tarjeta de crédito', 'Mercado Pago'];
+    for (let i = 0; i < 136; i++) {
+      const fem = rnd() < 0.52;
+      const edad = ent(22, 74);
+      const apellido = pick(APELLIDOS);
+      const pl = edad > 55 ? pick([integral, plus, integral, esencial]) : pick([esencial, esencial, integral, integral, plus]);
+      const integrantes = [];
+      if (edad < 66 && rnd() < 0.55) integrantes.push({ nombre: `${pick(fem ? NOMBRES_M : NOMBRES_F)} ${apellido}`, vinculo: 'Cónyuge', dni: '', nacimiento: nacimientoPara(Math.max(21, edad + ent(-5, 5))) });
+      if (edad < 52 && rnd() < 0.6) for (let k = ent(1, 3); k > 0; k--) integrantes.push({ nombre: `${pick(rnd() < 0.5 ? NOMBRES_M : NOMBRES_F)} ${apellido}`, vinculo: 'Hijo/a', dni: '', nacimiento: nacimientoPara(ent(0, Math.min(24, edad - 20))) });
+      // Antigüedad: 70 % de la cartera es anterior al período mostrado
+      const alta = rnd() < 0.7 ? fechas.sumarDias(`${inicio}-01`, -ent(30, 1400)) : fechas.sumarDias(`${inicio}-01`, ent(0, Math.max(1, fechas.dias(`${inicio}-01`, hoy) - 5)));
+      let baja = '', motivoBaja = '', estado = 'activo';
+      if (rnd() < 0.11) {
+        const b = fechas.sumarDias(alta > `${inicio}-01` ? alta : `${inicio}-01`, ent(40, 330));
+        if (b < hoy) { baja = b; motivoBaja = pick(modelo.LISTAS.motivosBaja.slice(0, 6)); estado = 'baja'; }
+      }
+      db.afiliados.push({
+        id: id('afi'), numero: `AF-${String(10231 + i).padStart(6, '0')}`, nombre: pick(fem ? NOMBRES_F : NOMBRES_M), apellido, sexo: fem ? 'F' : 'M',
+        dni: dni(), nacimiento: nacimientoPara(edad), telefono: `11 ${ent(3000, 6999)}-${ent(1000, 9999)}`, email: '', domicilio: '', localidad: pick(['CABA', 'Avellaneda', 'Lanús', 'Quilmes', 'Lomas de Zamora', 'Vicente López', 'San Isidro', 'Morón']),
+        planId: pl.id, alta, baja, motivoBaja, estado, medioPago: pick(mediosAfiliado), bonificacion: rnd() < 0.12 ? pick([5, 10, 15]) : 0, cuotaFija: 0, capitas: 0,
+        integrantes, empresa: '', vendedorId: alta >= `${inicio}-01` ? pick([asesor1.id, asesorBaja.id, asesor2.id]) : null, notas: '', creadoEn: ts
+      });
+    }
+    // Suspendidos por falta de pago
+    db.afiliados.filter((a) => a.estado === 'activo').slice(5, 8).forEach((a) => (a.estado = 'suspendido'));
+    // Contratos corporativos
+    [['Constructora del Sur S.A. (demo)', 96, 205000], ['Logística Pampeana S.R.L. (demo)', 64, 198000], ['Estudio Jurídico Asociados (demo)', 21, 232000], ['Colegio Bilingüe del Oeste (demo)', 58, 189000]].forEach(([empresa, capitas, porCapita], i) => {
+      db.afiliados.push({
+        id: id('afi'), numero: `AF-C${String(i + 1).padStart(5, '0')}`, nombre: 'Convenio', apellido: empresa, empresa, sexo: '', dni: '', nacimiento: '', telefono: '', email: '', domicilio: '', localidad: 'CABA',
+        planId: corporativo.id, alta: fechas.sumarDias(`${inicio}-01`, i === 3 ? 160 : -ent(200, 900)), baja: '', motivoBaja: '', estado: 'activo', medioPago: 'Transferencia', bonificacion: 0,
+        cuotaFija: Math.round(capitas * porCapita), capitas, integrantes: [], vendedorId: i === 3 ? asesor1.id : null, notas: 'Facturación mensual por padrón de cápitas informado por la empresa.', creadoEn: ts
+      });
+    });
+
+    /* ---------- Ventas (cuotas y alquileres) con sus cobros ---------- */
+    const cobrar = (v, cuenta, fecha, importe) => db.movimientos.push({ id: id('mov'), tipo: 'ingreso', fecha, cuentaId: cuenta.id, importe: r2(importe), categoriaId: v.categoriaId, unidad: v.unidad, concepto: `Cobro · ${v.concepto}`, medio: v.medio || 'Transferencia', ventaId: v.id, terceroTipo: v.terceroTipo, terceroId: v.terceroId, origen: 'cobro', conciliado: fecha < fechas.sumarDias(hoy, -10), creadoEn: ts });
+    // Morosos: los suspendidos deben 3 cuotas viejas; otros tres afiliados activos deben las últimas
+    const suspendidos = new Set(db.afiliados.filter((a) => a.estado === 'suspendido').map((a) => a.id));
+    const morososActivos = new Set(db.afiliados.filter((a) => a.estado === 'activo' && !a.empresa).slice(20, 23).map((a) => a.id));
+    periodos.forEach((p) => {
+      const temp = { afiliados: db.afiliados, planes: db.planes, ventas: [], config: cfg, profesionales: db.profesionales };
+      // Antes de generar, considerar suspendidos como activos para los meses previos a la suspensión
+      const susp = db.afiliados.filter((a) => a.estado === 'suspendido');
+      if (mesesAtras(p) > 2) susp.forEach((a) => (a.estado = 'activo'));
+      const cuotas = calc.cuotasPorGenerar(temp, p);
+      if (mesesAtras(p) > 2) susp.forEach((a) => (a.estado = 'suspendido'));
+      const alquileres = calc.alquileresPorGenerar(temp, p);
+      cuotas.concat(alquileres).forEach((v, k) => {
+        const ajuste = v.origen === 'cuotas' && !(db.afiliados.find((a) => a.id === v.terceroId) || {}).cuotaFija ? indice(p) : (v.origen === 'cuotas' ? Math.pow(1.02, -mesesAtras(p)) : Math.pow(1.025, -Math.floor(mesesAtras(p) / 3) * 3));
+        const total = r2(v.total * ajuste), neto = r2(v.neto * ajuste);
+        const venta = Object.assign(v, { id: id('vta'), numero: `${v.origen === 'cuotas' ? 'CU' : 'CO'}-${p.replace('-', '')}-${String(k + 1).padStart(4, '0')}`, total, neto, iva: r2(total - neto), creadoEn: ts });
+        db.ventas.push(venta);
+        if (suspendidos.has(v.terceroId) && mesesAtras(p) >= 3 && mesesAtras(p) <= 5) return; // deuda que motivó la suspensión
+        if (morososActivos.has(v.terceroId) && mesesAtras(p) <= 1) return; // atrasos recientes
+        const venc = v.vencimiento;
+        const demora = v.medio === 'Débito automático' ? ent(-2, 0) : ent(-6, 12);
+        const f = fechas.sumarDias(venc, demora);
+        if (!pasado(f)) return;
+        const cuenta = v.medio === 'Mercado Pago' ? mp : v.origen === 'consultorios' ? galicia : nacion;
+        cobrar(venta, cuenta, f, total);
+      });
+      // Porcentaje sobre lo facturado (modalidad porcentaje): no hay en la demo
+    });
+
+    /* ---------- Gastos del período (devengado) ---------- */
+    const gasto = (p, proveedor, categoriaId, total, o = {}) => {
+      const iva = o.iva != null ? o.iva : proveedor.condicionIva === 'Responsable Inscripto' ? 21 : 0;
+      const neto = iva ? r2(total / (1 + iva / 100)) : r2(total);
+      const fecha = o.fecha || fechaEn(p, ent(1, 26));
+      const g = Object.assign({
+        id: id('gto'), proveedorId: proveedor ? proveedor.id : null, nombre: proveedor ? proveedor.nombre : '', tipoComprobante: iva ? 'Factura A' : (proveedor && proveedor.condicionIva === 'Monotributo' ? 'Factura C' : 'Recibo'),
+        puntoVenta: String(ent(1, 12)).padStart(5, '0'), numero: String(ent(1000, 99999)).padStart(8, '0'), fecha, periodo: p, vencimiento: fechas.sumarDias(fecha, o.plazo != null ? o.plazo : 15),
+        categoriaId, naturaleza: null, unidad: o.unidad || 'prepaga', neto, iva: r2(total - neto), percepciones: 0, total: r2(total), detalle: o.detalle || '', origen: o.origen || 'factura', creadoEn: ts
+      }, o.extra || {});
+      db.gastos.push(g);
+      return g;
+    };
+    const pagar = (g, cuenta, fecha, importe = g.total) => db.movimientos.push({ id: id('mov'), tipo: 'egreso', fecha, cuentaId: cuenta.id, importe: r2(importe), categoriaId: g.categoriaId, unidad: g.unidad, concepto: `Pago · ${g.nombre}${g.numero ? ` · ${g.tipoComprobante} ${g.puntoVenta}-${g.numero}` : ''}`, medio: 'Transferencia', gastoId: g.id, terceroTipo: 'proveedor', terceroId: g.proveedorId, origen: 'pago', conciliado: fecha < fechas.sumarDias(hoy, -10), creadoEn: ts });
+    const siniestralidad = {}; // objetivo de costo prestacional / cuotas netas por mes
+    periodos.forEach((p, i) => { siniestralidad[p] = [0.62, 0.6, 0.65, 0.61, 0.59, 0.63, 0.66, 0.6, 0.62, 0.64, 0.73, 0.4][i] || 0.62; });
+
+    periodos.forEach((p) => {
+      const cuotasNetas = r2(db.ventas.filter((v) => v.periodo === p && v.origen === 'cuotas').reduce((a, v) => a + v.neto, 0));
+      const ingresos = r2(db.ventas.filter((v) => v.periodo === p).reduce((a, v) => a + v.total, 0));
+      const enCurso = p === actual;
+      const k = enCurso ? Math.min(1, Math.max(0.15, Number(hoy.slice(8, 10)) / 30)) : 1;
+      // Costo prestacional repartido entre prestadores
+      const prest = cuotasNetas * siniestralidad[p] * k;
+      const reparto = [[P.sanatorio, 0.42, 'Internaciones y cirugías'], [P.clinica, 0.24, 'Consultas, guardias y prácticas'], [P.laboratorio, 0.13, 'Análisis clínicos'], [P.imagenes, 0.12, 'Diagnóstico por imágenes']];
+      reparto.forEach(([pr, w, det]) => gasto(p, pr, 'prestaciones', prest * w * 1.21 * entre(0.93, 1.07), { detalle: det, plazo: 30 }));
+      if (p === fechas.sumarMeses(actual, -1)) gasto(p, P.sanatorio, 'prestaciones', cuotasNetas * 0.05 * 1.21, { detalle: 'Internación de alta complejidad (UTI, 18 días) · afiliado plan Plus', plazo: 30 });
+      gasto(p, P.farmacia, 'medicamentos', prest * 0.05 * 1.21 * entre(0.9, 1.1), { detalle: 'Medicamentos ambulatorios y reintegros' });
+      gasto(p, P.medico, 'honorarios-medicos', 1850000 * indice(p) * k, { detalle: 'Guardias y consultas de la red propia', unidad: 'prepaga', iva: 0 });
+      gasto(p, medicoControlProveedor(), 'honorarios-medicos', medicoControl.basico * indice(p) * k, { detalle: 'Control médico de prestaciones (honorarios)', iva: 0 });
+      gasto(p, P.insumos, 'insumos', entre(520000, 860000) * indice(p) * k, { unidad: 'consultorios' });
+      gasto(p, P.agencia, 'marketing', entre(780000, 1350000) * indice(p) * k, { unidad: 'planes', detalle: 'Campañas de captación y redes' });
+      gasto(p, P.rentas, 'impuestos', (ingresos / 1.1) * 0.035 * k, { iva: 0, unidad: 'general', detalle: 'Ingresos Brutos · anticipo mensual', tipoComprobante: 'Boleta / liquidación de impuestos', plazo: 18, extra: { tipoComprobante: 'Boleta / liquidación de impuestos' } });
+      gasto(p, P.banco, 'bancarios', entre(380000, 620000) * indice(p) * k, { iva: 0, unidad: 'general', plazo: 0 });
+      if (rnd() < 0.6) gasto(p, P.mantenimiento, 'mantenimiento', entre(150000, 620000) * indice(p), { unidad: 'consultorios', iva: 0 });
+      gasto(p, P.libreria, 'libreria', entre(110000, 290000) * indice(p) * k, { unidad: 'general' });
+      // Comisiones de venta: 8 % de la primera cuota de las altas del mes
+      const altas = db.ventas.filter((v) => v.origen === 'cuotas' && v.periodo === p && v.categoriaId === 'cuotas' && (db.afiliados.find((a) => a.id === v.terceroId) || {}).alta >= `${p}-01`);
+      const primeras = altas.reduce((a, v) => a + v.total, 0);
+      if (primeras > 0 && !enCurso) gasto(p, P.productores, 'comisiones', primeras * 0.5, { unidad: 'planes', iva: 0, detalle: `Comisiones de productores asesores por ${altas.length} altas` });
+      // Recurrentes (fijos) — el mes en curso queda con algunos sin generar
+      R.forEach((r, i) => {
+        if (enCurso && i % 3 === 2) return;
+        const g = Object.assign(calc.recurrentesPorGenerar({ recurrentes: [r], gastos: [], config: cfg }, p)[0], { id: id('gto'), nombre: r.nombre, creadoEn: ts, estimado: false, detalle: '' });
+        g.total = r2(g.total * Math.pow(1.03, -Math.floor(mesesAtras(p) / 2) * 2));
+        g.neto = r.iva ? r2(g.total / (1 + r.iva / 100)) : g.total;
+        g.iva = r2(g.total - g.neto);
+        g.numero = String(ent(1000, 99999)).padStart(8, '0');
+        g.puntoVenta = String(ent(1, 6)).padStart(5, '0');
+        db.gastos.push(g);
+      });
+      // Haberes contabilizados de los meses cerrados
+      if (mesesAtras(p) >= 1) calc.asientosHaberes(db, p).forEach((g) => db.gastos.push(Object.assign(g, { id: id('gto'), creadoEn: ts })));
+    });
+    function medicoControlProveedor() {
+      return P.medicoControl || (P.medicoControl = prov(`${medicoControl.apellido}, ${medicoControl.nombre} (control médico)`, 'honorarios-medicos', { condicionIva: 'Monotributo' }));
+    }
+
+    // Pagos de los gastos
+    const impagos = new Set();
+    db.gastos.filter((g) => g.periodo === fechas.sumarMeses(actual, -2) && g.categoriaId === 'prestaciones').slice(2, 3).forEach((g) => impagos.add(g.id));
+    db.gastos.filter((g) => g.periodo === fechas.sumarMeses(actual, -1) && g.categoriaId === 'servicios').slice(0, 1).forEach((g) => impagos.add(g.id));
+    db.gastos.forEach((g) => {
+      if (impagos.has(g.id)) return;
+      const f = fechas.sumarDias(g.vencimiento, ent(-4, 2));
+      if (!pasado(f)) return;
+      const cuenta = g.categoriaId === 'libreria' || g.categoriaId === 'mantenimiento' ? caja : ['servicios', 'sistemas', 'seguros', 'limpieza', 'insumos'].includes(g.categoriaId) ? galicia : nacion;
+      if (g.categoriaId === 'prestaciones' && g.periodo === fechas.sumarMeses(actual, -2) && rnd() < 0.35) return pagar(g, cuenta, f, r2(g.total * 0.5)); // pagos parciales
+      pagar(g, cuenta, f);
+    });
+
+    /* ---------- Otros movimientos ---------- */
+    periodos.forEach((p) => {
+      const f = fechaEn(p, 3);
+      if (pasado(f)) db.movimientos.push({ id: id('mov'), tipo: 'transferencia', fecha: f, cuentaId: nacion.id, cuentaDestinoId: caja.id, importe: r2(250000 * indice(p)), concepto: 'Reposición de caja chica', medio: 'Extracción', origen: 'manual', conciliado: true, creadoEn: ts });
+      const f2 = fechaEn(p, 28);
+      if (pasado(f2)) {
+        db.movimientos.push({ id: id('mov'), tipo: 'ingreso', fecha: f2, cuentaId: pf.id, importe: r2(entre(260000, 380000) * indice(p)), categoriaId: 'financieros', unidad: 'general', concepto: 'Intereses de plazo fijo', medio: 'Acreditación', origen: 'manual', conciliado: true, creadoEn: ts });
+        const retiro = r2(entre(0.6, 0.9) * db.movimientos.filter((m) => m.cuentaId === mp.id && m.tipo === 'ingreso' && fechas.periodo(m.fecha) === p).reduce((a, m) => a + m.importe, 0));
+        if (retiro > 0) db.movimientos.push({ id: id('mov'), tipo: 'transferencia', fecha: f2, cuentaId: mp.id, cuentaDestinoId: nacion.id, importe: retiro, concepto: 'Retiro de Mercado Pago a cuenta bancaria', medio: 'Transferencia', origen: 'manual', conciliado: true, creadoEn: ts });
+      }
+      // Copagos cobrados en efectivo (sin comprobante emitido en el sistema)
+      const f3 = fechaEn(p, 20);
+      if (pasado(f3)) {
+        const imp = r2(entre(180000, 320000) * indice(p));
+        const v = { id: id('vta'), origen: 'manual', periodo: p, fecha: f3, vencimiento: f3, terceroTipo: 'otro', terceroId: null, nombre: 'Copagos de prácticas', concepto: `Copagos cobrados en mostrador · ${fechas.etiqueta(p)}`, categoriaId: 'copagos', unidad: 'consultorios', tipoComprobante: 'Ticket', numero: `CP-${p.replace('-', '')}`, neto: r2(imp / 1.21), iva: r2(imp - imp / 1.21), percepciones: 0, total: imp, medio: 'Efectivo', creadoEn: ts };
+        db.ventas.push(v);
+        cobrar(v, caja, f3, imp);
+      }
+    });
+
+    /* ---------- CRM ---------- */
+    const etapas = ['nuevo', 'nuevo', 'contactado', 'contactado', 'contactado', 'cotizado', 'cotizado', 'cotizado', 'negociacion', 'negociacion', 'ganado', 'ganado', 'ganado', 'ganado', 'perdido', 'perdido', 'perdido', 'cotizado', 'nuevo', 'negociacion', 'ganado', 'perdido', 'contactado', 'cotizado'];
+    etapas.forEach((etapa, i) => {
+      const fem = rnd() < 0.5;
+      const empresa = i % 6 === 0 ? pick(['Metalúrgica Avellaneda (demo)', 'Consultora Delta (demo)', 'Panificadora Don Luis (demo)', 'Agencia Creativa Norte (demo)']) : '';
+      const capitas = empresa ? ent(12, 60) : ent(1, 5);
+      const pl = empresa ? corporativo : pick([esencial, integral, integral, plus]);
+      const valor = r2(capitas * (empresa ? 195000 : calc.precioPlan(pl, ent(25, 55))));
+      const creado = fechas.sumarDias(hoy, -ent(2, 120));
+      const cerrada = etapa === 'ganado' || etapa === 'perdido' ? fechas.sumarDias(creado, ent(5, 40)) : null;
+      const nombre = `${pick(fem ? NOMBRES_F : NOMBRES_M)} ${pick(APELLIDOS)}`;
+      const acts = [{ id: id('act'), fecha: creado, tipo: pick(['Llamada', 'WhatsApp']), detalle: 'Primer contacto. Consulta por planes y cobertura.', usuario: 'demo' }];
+      if (etapa !== 'nuevo') acts.push({ id: id('act'), fecha: fechas.sumarDias(creado, 2), tipo: 'Cotización', detalle: `Cotización ${pl.nombre} para ${capitas} ${capitas === 1 ? 'cápita' : 'cápitas'}.`, usuario: 'demo' });
+      if (etapa === 'negociacion') acts.push({ id: id('act'), fecha: fechas.sumarDias(creado, 6), tipo: 'Reunión', detalle: 'Pide bonificación por grupo familiar / cantidad de cápitas.', usuario: 'demo' });
+      db.oportunidades.push({
+        id: id('opo'), nombre, empresa, telefono: `11 ${ent(3000, 6999)}-${ent(1000, 9999)}`, email: '', origen: pick(modelo.LISTAS.origenes), etapa,
+        planId: pl.id, capitas, valorMensual: valor, probabilidad: null, vendedorId: pick([asesor1.id, asesor2.id]),
+        proximaAccion: etapa === 'ganado' || etapa === 'perdido' ? '' : pick(['Llamar para seguimiento', 'Enviar cotización actualizada', 'Coordinar reunión', 'Pedir documentación']),
+        proximaFecha: etapa === 'ganado' || etapa === 'perdido' ? '' : fechas.sumarDias(hoy, ent(-6, 10)),
+        motivoPerdida: etapa === 'perdido' ? pick(modelo.LISTAS.motivosPerdida.slice(0, 5)) : '', actividades: acts, notas: '',
+        creadoEn: `${creado}T12:00:00.000Z`, cerradaEn: cerrada && cerrada <= hoy ? `${cerrada}T15:00:00.000Z` : cerrada ? `${hoy}T09:00:00.000Z` : null
+      });
+    });
+
+    /* ---------- Tareas ---------- */
+    [
+      ['Renovar contrato de consultorio de la Dra. Ocampo', 3, 'alta'],
+      ['Presentar declaración jurada de IVA', 12, 'alta'],
+      ['Revisar la factura de internación del Sanatorio del Parque', -2, 'alta'],
+      ['Pedir a la enfermera la matrícula renovada', 10, 'media'],
+      ['Actualizar la lista de precios de planes (aumento autorizado)', 6, 'media'],
+      ['Llamar a afiliados suspendidos por falta de pago', -1, 'media'],
+      ['Enviar padrón de cápitas a Logística Pampeana', 4, 'baja']
+    ].forEach(([titulo, d, prioridad], i) => db.tareas.push({ id: id('tar'), titulo, fecha: fechas.sumarDias(hoy, d), prioridad, hecha: false, asignado: i % 2 ? 'Administración' : 'Dirección', relacion: null, notas: '', creadoEn: ts }));
+    db.tareas.push({ id: id('tar'), titulo: 'Conciliar el resumen bancario del mes pasado', fecha: fechas.sumarDias(hoy, -9), prioridad: 'media', hecha: true, asignado: 'Contabilidad', relacion: null, notas: '', creadoEn: ts });
+
+    return db;
+  }
+
+  return { generar };
+});
