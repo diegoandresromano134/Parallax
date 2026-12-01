@@ -9,7 +9,7 @@
 (function (root) {
   'use strict';
 
-  const { util, ui, icon } = root.PLX;
+  const { util, ui, icon } = root.SALUD;
   const SALUD = root.SALUD;
   const { datos, h, modelo, calculos: calc } = SALUD;
   const vistas = SALUD.vistas;

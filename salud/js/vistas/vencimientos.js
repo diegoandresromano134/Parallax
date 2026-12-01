@@ -6,7 +6,7 @@
 (function (root) {
   'use strict';
 
-  const { ui, icon } = root.PLX;
+  const { ui, icon } = root.SALUD;
   const SALUD = root.SALUD;
   const { datos, h, calculos: calc } = SALUD;
   const esc = h.esc;
@@ -80,7 +80,7 @@
             <select class="select sm" data-change="tipo" aria-label="Tipo"><option value="">Todo</option>${tipos.map((t) => `<option${st.tipo === t ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>
           </div>
           ${vencidos.length ? `<section class="pcard mb"><header class="pcard-head"><h2 class="pcard-title">${icon('alert', 'i-sm')} Atrasados</h2><span class="badge badge-magenta">${vencidos.length}</span></header><div class="pcard-body flush"><div class="list">${vencidos.map(item).join('')}</div></div></section>` : ''}
-          ${Object.keys(grupos).length ? Object.keys(grupos).map((f) => `<section class="pcard mb"><header class="pcard-head"><h2 class="pcard-title">${icon('calendar', 'i-sm')} ${f === hoy ? 'Hoy' : esc(root.PLX.util.fmtDateLong(f))}</h2><span class="muted small">${grupos[f].length}</span></header><div class="pcard-body flush"><div class="list">${grupos[f].map(item).join('')}</div></div></section>`).join('') : ui.empty('Nada para los próximos días.', 'check')}`;
+          ${Object.keys(grupos).length ? Object.keys(grupos).map((f) => `<section class="pcard mb"><header class="pcard-head"><h2 class="pcard-title">${icon('calendar', 'i-sm')} ${f === hoy ? 'Hoy' : esc(root.SALUD.util.fmtDateLong(f))}</h2><span class="muted small">${grupos[f].length}</span></header><div class="pcard-body flush"><div class="list">${grupos[f].map(item).join('')}</div></div></section>`).join('') : ui.empty('Nada para los próximos días.', 'check')}`;
       } else {
         const lista = datos.all('tareas').filter((t) => (st.verHechas || !t.hecha) && h.coincide(st.q, t.titulo, t.asignado, t.notas)).sort((a, b) => (a.hecha - b.hecha) || String(a.fecha).localeCompare(String(b.fecha)));
         const puede = datos.escribe('tareas');

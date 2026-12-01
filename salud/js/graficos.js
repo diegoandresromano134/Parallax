@@ -8,14 +8,14 @@
    · líneas de 2 px, marcadores de 4 px de radio con anillo del color de fondo;
    · grilla de 1 px recesiva; leyenda siempre que haya 2 o más series;
    · textos en colores de texto (nunca en el color de la serie);
-   · tooltip por columna/punto (atributo data-tip, ver assets/js/panel/ui.js).
+   · tooltip por columna/punto (atributo data-tip, ver js/lib/ui.js).
    Paleta: --chart-1..4 en css/salud.css (validada para daltonismo).
    ========================================================================== */
 (function (root) {
   'use strict';
 
   const SALUD = root.SALUD;
-  const esc = root.PLX.util.esc;
+  const esc = root.SALUD.util.esc;
   const W = 720;
 
   const fmtN = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 });

@@ -2,7 +2,8 @@
 /* ==========================================================================
    Gestión Salud · Servidor
    ---------------------------------------------------------------------------
-   · Sirve la aplicación (salud/) y los componentes visuales compartidos.
+   · Sirve la aplicación (esta carpeta) y nada más: ni datos, ni servidor,
+     ni dependencias.
    · Usuarios con contraseña cifrada (scrypt), sesión por cookie HttpOnly y
      roles (dirección, contabilidad, RR. HH., comercial, solo lectura).
    · Cada rol recibe y puede modificar solo los módulos que le corresponden
@@ -26,8 +27,7 @@ const crypto = require('crypto');
 const modelo = require('../js/core/modelo.js');
 const agente = require('./agente.js');
 
-const APP = path.resolve(__dirname, '..');           // carpeta salud/
-const REPO = path.resolve(APP, '..');                // raíz (componentes compartidos en /assets)
+const APP = path.resolve(__dirname, '..');           // carpeta de la aplicación
 const PORT = Number(process.env.PORT) || 3100;
 const DATA_DIR = path.resolve(process.env.SALUD_DATA_DIR || path.join(APP, 'data'));
 const FILES_DIR = path.join(DATA_DIR, 'archivos');
@@ -203,20 +203,16 @@ async function readJsonBody(req, limit = 1024 * 1024) {
 }
 
 /* ---------- Archivos estáticos ---------- */
-// Solo se publican la app y los componentes compartidos que usa; nunca datos, servidor ni dependencias.
+// Solo se publican las páginas y sus estilos, scripts e imágenes; nunca datos, servidor, pruebas ni dependencias.
 const PUBLICOS = [
-  /^\/salud\/(index|panel)\.html$/,
-  /^\/salud\/(css|js|img)\/[\w./-]+$/,
-  /^\/assets\/css\/(base|panel)\.css$/,
-  /^\/assets\/js\/core\/(util|icons)\.js$/,
-  /^\/assets\/js\/panel\/ui\.js$/,
-  /^\/assets\/img\/[\w.-]+$/
+  /^\/(index|panel)\.html$/,
+  /^\/(css|js|img)\/[\w./-]+$/
 ];
 function serveStatic(req, res, pathname) {
-  if (pathname === '/' || pathname === '/salud' || pathname === '/salud/') return send(res, 302, '', { Location: '/salud/index.html' });
+  if (pathname === '/') pathname = '/index.html';
   if (!PUBLICOS.some((r) => r.test(pathname)) || pathname.includes('..')) return send(res, 404, 'No encontrado', { 'Content-Type': 'text/plain; charset=utf-8' });
-  const file = path.normalize(path.join(REPO, pathname));
-  if (!file.startsWith(REPO + path.sep)) return send(res, 403, 'Prohibido');
+  const file = path.normalize(path.join(APP, pathname));
+  if (!file.startsWith(APP + path.sep)) return send(res, 403, 'Prohibido');
   fs.stat(file, (err, st) => {
     if (err || !st.isFile()) return send(res, 404, 'No encontrado', { 'Content-Type': 'text/plain; charset=utf-8' });
     const ext = path.extname(file).toLowerCase();

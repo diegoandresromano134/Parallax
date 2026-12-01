@@ -8,7 +8,7 @@
 (function (root) {
   'use strict';
 
-  const { ui, icon, util } = root.PLX;
+  const { ui, icon, util } = root.SALUD;
   const SALUD = root.SALUD;
   const { datos, h, graf, calculos: calc, modelo } = SALUD;
   const esc = h.esc;

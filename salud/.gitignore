@@ -1,0 +1,4 @@
+# Datos del servidor (base, usuarios, archivos adjuntos, conversaciones y respaldos)
+data/
+node_modules/
+*.tmp

@@ -5,7 +5,6 @@
   "description": "PARALLAX: sitio público, Panel de Gestoría y Área de Miembros",
   "scripts": {
     "start": "node server/server.js",
-    "salud": "node salud/server/server.js",
     "verificar": "bash scripts/verificar-terminologia.sh"
   },
   "engines": {

@@ -1,69 +1,10 @@
 /* ==========================================================================
-   Gestión Salud · Estilos propios
-   Se apoya en el sistema visual compartido (assets/css/base.css y panel.css)
-   con una paleta propia: verde agua (positivo, ingresos) y coral (alertas,
-   egresos), y agrega los componentes del sistema de gestión.
+   Gestión Salud · Componentes del sistema de gestión
+   Indicadores y variaciones, gráficos SVG, matriz de gastos, tablero del
+   CRM, legajo, adjuntos, asistente de IA, alertas, página de ingreso y
+   ajustes para celular e impresión. Los tokens están en base.css.
    ========================================================================== */
 
-body.salud {
-  --cyan: #3ee6c4;
-  --cyan-2: #36d3b4;
-  --cyan-deep: #12a58b;
-  --magenta: #f0718a;
-  --magenta-2: #e8667f;
-  --magenta-deep: #d9546e;
-  --violet: #8d9bff;
-  --amber: #f2c063;
-  --cyan-a10: rgba(62, 230, 196, 0.1);
-  --cyan-a20: rgba(62, 230, 196, 0.2);
-  --magenta-a10: rgba(240, 113, 138, 0.1);
-  --magenta-a20: rgba(240, 113, 138, 0.2);
-  --grad: linear-gradient(120deg, #3ee6c4 0%, #8d9bff 52%, #f0718a 100%);
-  --grad-soft: linear-gradient(120deg, rgba(62, 230, 196, 0.16), rgba(240, 113, 138, 0.14));
-  --glow-cyan: 0 0 24px rgba(62, 230, 196, 0.32);
-  --glow-magenta: 0 0 24px rgba(240, 113, 138, 0.32);
-  /* Gráficos (paleta categórica validada en fondo oscuro: banda de luminosidad, daltonismo y contraste ≥ 3:1).
-     Orden fijo: 1 verde agua (ingresos / fijos) · 2 naranja (egresos / variables) · 3 azul · 4 ámbar */
-  --chart-1: #00a888;
-  --chart-2: #e76624;
-  --chart-3: #338ced;
-  --chart-4: #d28e05;
-  --chart-grid: rgba(255, 255, 255, 0.07);
-  --pos: #49e3c3;
-  --neg: #ff8fa3;
-}
-
-body.salud ::selection { background: rgba(62, 230, 196, 0.32); color: #fff; }
-body.salud.metal {
-  background-image:
-    radial-gradient(1200px 600px at 50% -10%, rgba(62, 230, 196, 0.06), transparent 60%),
-    radial-gradient(900px 500px at 100% 0%, rgba(141, 155, 255, 0.05), transparent 60%),
-    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.012) 0 1px, transparent 1px 3px),
-    linear-gradient(180deg, #0a0e0f, #060809);
-}
-.salud .btn-primary {
-  background: linear-gradient(120deg, var(--cyan), #8d9bff 60%, var(--magenta));
-  background-size: 170% 100%;
-  box-shadow: 0 8px 28px -10px rgba(62, 230, 196, 0.55), 0 8px 28px -14px rgba(240, 113, 138, 0.5);
-}
-.salud .btn-primary:hover { background: linear-gradient(120deg, var(--cyan), #8d9bff 60%, var(--magenta)); background-size: 170% 100%; background-position: 100% 50%; }
-.salud .btn-danger { --btn-border: rgba(240, 113, 138, 0.45); --btn-bg: rgba(240, 113, 138, 0.08); color: #ffb3c1; }
-.salud .btn-danger:hover { border-color: var(--magenta); background: rgba(240, 113, 138, 0.16); }
-.salud .badge-cyan { color: var(--cyan); border-color: rgba(62, 230, 196, 0.35); background: rgba(62, 230, 196, 0.08); }
-.salud .badge-magenta { color: #ffb3c1; border-color: rgba(240, 113, 138, 0.42); background: rgba(240, 113, 138, 0.09); }
-.salud .brand-mark { filter: drop-shadow(0 0 8px rgba(62, 230, 196, 0.4)); }
-.salud .sidebar { background: radial-gradient(400px 300px at 0% 0%, rgba(62, 230, 196, 0.06), transparent 60%), linear-gradient(180deg, rgba(12, 16, 17, 0.97), rgba(7, 9, 10, 0.98)); }
-.salud .side-link.is-active { background: linear-gradient(90deg, rgba(62, 230, 196, 0.13), rgba(141, 155, 255, 0.04)); }
-.salud .side-link.is-active::before { background: linear-gradient(180deg, var(--cyan), var(--violet)); }
-.salud .note { border-color: rgba(62, 230, 196, 0.22); background: rgba(62, 230, 196, 0.05); }
-.salud .note.is-magenta { border-color: rgba(240, 113, 138, 0.3); background: rgba(240, 113, 138, 0.06); }
-.salud .note.is-magenta .i { color: var(--magenta); }
-.salud .chip.is-on { border-color: var(--cyan); background: rgba(62, 230, 196, 0.07); }
-.salud .kpi::after { background: radial-gradient(circle, rgba(62, 230, 196, 0.14), transparent 70%); }
-.salud .kpi.tone-magenta::after { background: radial-gradient(circle, rgba(240, 113, 138, 0.16), transparent 70%); }
-.salud .switch input:checked + .track { background: rgba(62, 230, 196, 0.25); }
-.salud .input:focus, .salud .select:focus, .salud .textarea:focus { box-shadow: 0 0 0 3px rgba(62, 230, 196, 0.15); }
-.salud :focus-visible { outline-color: var(--cyan); }
 .brand-word { font-size: 13px; letter-spacing: 0.14em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 190px; }
 
 /* ---------- Sidebar y barra superior ---------- */

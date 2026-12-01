@@ -5,7 +5,7 @@
 (function (root) {
   'use strict';
 
-  const { ui, icon } = root.PLX;
+  const { ui, icon } = root.SALUD;
   const SALUD = root.SALUD;
   const { datos, h, graf, calculos: calc } = SALUD;
   const esc = h.esc;
@@ -123,7 +123,7 @@
 
       partes.push(h.pagina({
         titulo: emp.nombre || 'Inicio',
-        sub: `${esc(PLX_fechaLarga(hoy))} · Hola, ${esc((datos.usuario.nombre || datos.usuario.usuario).split(' ')[0])}`,
+        sub: `${esc(fechaLarga(hoy))} · Hola, ${esc((datos.usuario.nombre || datos.usuario.usuario).split(' ')[0])}`,
         acciones
       }));
       partes.push(h.avisoDemo());
@@ -161,8 +161,8 @@
     cambios: { 'periodo-set': (el, e, ctx) => { ctx.state.periodo = el.value; ctx.render(); } }
   };
 
-  function PLX_fechaLarga(s) {
-    const t = root.PLX.util.fmtDateLong(s);
+  function fechaLarga(s) {
+    const t = root.SALUD.util.fmtDateLong(s);
     return t.charAt(0).toUpperCase() + t.slice(1);
   }
 })(window);

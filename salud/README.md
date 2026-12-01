@@ -2,7 +2,7 @@
 
 Sistema web para una empresa de salud que trabaja en **medicina prepaga**, **administración de consultorios médicos** y **venta de planes de salud**. Funciona por internet, con usuarios por área, y trae un **asistente de IA (Claude)** que consulta los datos reales de la empresa para responder preguntas, armar estadísticas, hacer cuentas y dar consejos financieros.
 
-Es una aplicación independiente de PARALLAX (otra base de datos, otros usuarios), que reutiliza sus componentes visuales.
+Es una aplicación **independiente**: tiene su propio servidor, su propia base de datos, sus propios usuarios y sus propios estilos y scripts. Todo lo que necesita está dentro de esta carpeta.
 
 ## Qué resuelve
 
@@ -90,7 +90,7 @@ Entrá a `http://localhost:3100`. Si no definís `SALUD_ADMIN_PASSWORD`, el serv
 
 ### Modo demostración (sin servidor)
 
-Abriendo `salud/index.html` desde un servidor estático cualquiera (por ejemplo GitHub Pages) el sistema funciona con datos de ejemplo guardados en el navegador y permite entrar con cada rol para ver qué muestra a cada área. El asistente de IA necesita el servidor.
+Publicando esta carpeta en un servidor estático cualquiera (por ejemplo GitHub Pages) y abriendo `index.html`, el sistema funciona con datos de ejemplo guardados en el navegador y permite entrar con cada rol para ver qué muestra a cada área. El asistente de IA necesita el servidor.
 
 ### Publicarlo en internet
 
@@ -107,7 +107,7 @@ La carpeta de datos está excluida del repositorio: ahí viven datos personales,
 - Contraseñas cifradas con scrypt, sesión en cookie `HttpOnly` y `SameSite=Strict`, límite de intentos de ingreso.
 - Permisos por rol verificados en el servidor para datos, operaciones, archivos y herramientas del asistente.
 - Protección contra CSRF (mismo origen), política de seguridad de contenido (CSP) y encabezados de seguridad.
-- Solo se publican los archivos de la aplicación: nunca la base, el servidor ni las dependencias.
+- Solo se publican las páginas, estilos, scripts e imágenes de la aplicación: nunca la base, el servidor, las pruebas ni las dependencias.
 - **Registro de actividad** de ingresos, altas, modificaciones, bajas, descargas de archivos y consultas al asistente.
 
 ## Criterios contables
@@ -134,7 +134,13 @@ Las tasas de aportes y contribuciones, las alícuotas de IVA de los planes y los
 ```
 salud/
   index.html · panel.html       Ingreso y panel
-  css/salud.css                 Estilos propios (sobre assets/css/base.css y panel.css de PARALLAX)
+  css/base.css                  Tokens (colores, tipografía), botones, formularios, badges y avisos
+  css/panel.css                 Estructura del panel: menú, barra superior, tablas, ventanas, fichas
+  css/salud.css                 Componentes del sistema: gráficos, matriz, CRM, legajo, asistente
+  img/icono.svg                 Ícono de la aplicación
+  js/lib/util.js                Formatos es-AR, fechas, CSV, validación de CUIT
+  js/lib/iconos.js              Íconos SVG
+  js/lib/ui.js                  Ventanas, formularios, tablas, indicadores y pestañas
   js/core/modelo.js             Colecciones, módulos, roles, permisos y configuración inicial
   js/core/calculos.js           Motor de cálculos (navegador, servidor y asistente)
   js/core/demo.js               Datos de demostración (12 meses, empresa ficticia)
@@ -146,3 +152,5 @@ salud/
   server/agente.js              Asistente de IA: herramientas, bucle con streaming y lectura de facturas
   test/                         Pruebas (npm test)
 ```
+
+Para llevarla a otro repositorio o a otro servidor alcanza con copiar esta carpeta (sin `data/` ni `node_modules/`).
