@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Gestión Salud · Enrutador y armazón del panel
+   Sistema de Gestión en Salud · Enrutador y armazón del panel
    ---------------------------------------------------------------------------
    Rutas por hash (#vista o #vista-sub). Cada vista registrada en
    SALUD.vistas expone: { titulo, modulo, render(ctx), acciones, cambios,
@@ -73,7 +73,7 @@
     ruta = siguiente;
     sub = r.sub;
     actual = vistas[ruta];
-    doc.title = `${actual.titulo} · ${(datos.config().empresa || {}).nombre || 'Gestión Salud'}`;
+    doc.title = `${actual.titulo} · ${(datos.config().empresa || {}).nombre || 'Sistema de Gestión en Salud'}`;
     $('#page-crumb').textContent = actual.titulo;
     $('#crumb-modulo').textContent = actual.modulo ? modelo.MODULOS[actual.modulo].nombre.split(' ')[0] : 'Gestión';
     doc.querySelectorAll('.side-link').forEach((a) => {
@@ -108,8 +108,8 @@
   function armarMenu() {
     doc.querySelectorAll('[data-modulo]').forEach((el) => { el.hidden = !datos.puede(el.dataset.modulo); });
     const emp = datos.config().empresa || {};
-    $('#brand-nombre').textContent = emp.nombre || 'Gestión Salud';
-    $('#brand-tag').textContent = 'Gestión integral';
+    $('#brand-nombre').textContent = emp.nombre || 'Gestión en Salud';
+    $('#brand-tag').textContent = 'Sistema de Gestión en Salud';
     const u = datos.usuario;
     const chip = $('.user-chip');
     if (datos.modo === 'demo') {

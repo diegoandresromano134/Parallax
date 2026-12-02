@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Gestión Salud · Vista: Legajos del personal
+   Sistema de Gestión en Salud · Vista: Legajos del personal
    Padrón y legajo completo de cada persona: datos personales, contratación,
    remuneración y costo, grupo familiar, matrícula profesional, licencias y
    vacaciones (LCT, art. 150), recibos de haberes con su PDF, documentación

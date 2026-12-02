@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Gestión Salud · Asistente de IA (Claude)
+   Sistema de Gestión en Salud · Asistente de IA (Claude)
    ---------------------------------------------------------------------------
    · Agente de consulta: responde preguntas, arma estadísticas, hace cuentas
      y da recomendaciones usando herramientas que leen la base del sistema.

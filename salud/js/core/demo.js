@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Gestión Salud · Datos de demostración
+   Sistema de Gestión en Salud · Datos de demostración
    ---------------------------------------------------------------------------
    Genera 12 meses de operación coherente de una empresa de salud ficticia:
    afiliados y cuotas, consultorios, gastos fijos y variables, personal con

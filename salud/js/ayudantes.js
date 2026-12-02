@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Gestión Salud · Ayudantes de interfaz para las vistas
+   Sistema de Gestión en Salud · Ayudantes de interfaz para las vistas
    ========================================================================== */
 (function (root) {
   'use strict';

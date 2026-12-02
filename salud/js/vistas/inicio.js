@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Gestión Salud · Vista: Inicio (tablero)
+   Sistema de Gestión en Salud · Vista: Inicio (tablero)
    Muestra solo los bloques de los módulos que el rol puede ver.
    ========================================================================== */
 (function (root) {

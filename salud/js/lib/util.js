@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Gestión Salud · Utilidades (formato es-AR, fechas, CSV, descargas)
+   Sistema de Gestión en Salud · Utilidades (formato es-AR, fechas, CSV, descargas)
    Scripts clásicos (sin módulos ES): funcionan también abriendo los
    archivos sin servidor (modo demostración).
    ========================================================================== */

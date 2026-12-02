@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Gestión Salud · Vista: Planes de salud
+   Sistema de Gestión en Salud · Vista: Planes de salud
    Catálogo de planes con precio por franja de edad, cobertura, copagos e
    IVA; actualización masiva de precios (aumentos autorizados).
    ========================================================================== */

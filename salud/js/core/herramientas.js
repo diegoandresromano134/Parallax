@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Gestión Salud · Herramientas del asistente de IA
+   Sistema de Gestión en Salud · Herramientas del asistente de IA
    ---------------------------------------------------------------------------
    Instrucciones, herramientas de consulta (solo lectura) y su validación.
    Las usan el servidor (server/agente.js, con la API de Claude) y el

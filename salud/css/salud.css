@@ -1,8 +1,8 @@
 /* ==========================================================================
-   Gestión Salud · Componentes del sistema de gestión
+   Sistema de Gestión en Salud · Componentes del sistema de gestión
    Indicadores y variaciones, gráficos SVG, matriz de gastos, tablero del
-   CRM, legajo, adjuntos, asistente de IA, alertas, página de ingreso y
-   ajustes para celular e impresión. Los tokens están en base.css.
+   CRM, legajo, adjuntos, asistente de IA, alertas y ajustes para celular
+   e impresión. La pantalla de ingreso tiene su propia hoja: acceso.css. Los tokens están en base.css.
    ========================================================================== */
 
 .brand-word { font-size: 13px; letter-spacing: 0.14em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 190px; }
@@ -208,23 +208,6 @@
 .alerta .grow { flex: 1; }
 .alerta a { color: var(--cyan); font-size: 12.5px; white-space: nowrap; display: inline-flex; align-items: center; gap: 2px; }
 
-/* ---------- Ingreso ---------- */
-.login-page { min-height: 100vh; }
-.login-wrap { min-height: 100vh; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 480px); gap: 48px; align-items: center; max-width: 1120px; margin: 0 auto; padding: 40px var(--gutter); }
-.login-emblem { width: 64px; height: 64px; filter: drop-shadow(0 0 18px rgba(62, 230, 196, 0.35)); margin-bottom: 26px; }
-.login-claim { font-size: clamp(20px, 2.6vw, 30px); line-height: 1.35; letter-spacing: 0.04em; text-transform: uppercase; }
-.login-perks { margin-top: 28px; display: grid; gap: 12px; color: var(--text-2); }
-.login-perks li { display: flex; gap: 10px; align-items: center; }
-.login-perks .i { color: var(--cyan); }
-.login-card { padding: 34px; border-radius: var(--radius-xl); }
-.login-title { font-size: 26px; margin: 6px 0 8px; }
-.login-sub { color: var(--text-2); margin-bottom: 20px; }
-.login-form { display: grid; gap: 14px; }
-.form-error { color: #ffb3c1; font-size: 13.5px; }
-.login-demo { margin-top: 18px; padding: 16px; border-radius: var(--radius); border: 1px solid var(--border-2); background: rgba(255, 255, 255, 0.02); font-size: 14px; color: var(--text-2); }
-.demo-roles { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-#login-msg { margin-bottom: 14px; }
-
 /* ---------- Responsivo ---------- */
 @media (max-width: 1180px) {
   .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -235,15 +218,12 @@
   .ia-side { display: none; }
   .ia-main { min-height: calc(100vh - 180px); }
   .grid-1-2 { grid-template-columns: minmax(0, 1fr); }
-  .login-wrap { grid-template-columns: minmax(0, 1fr); gap: 28px; }
-  .login-brand { display: none; }
 }
 @media (max-width: 720px) {
   .grid-4, .grid-3 { grid-template-columns: minmax(0, 1fr); }
   .donut-wrap { grid-template-columns: minmax(0, 1fr); justify-items: center; }
   .ia-msgs { padding: 14px; }
   .kv { grid-template-columns: minmax(0, 1fr); }
-  .login-card { padding: 24px; }
 }
 
 @media print {
@@ -262,3 +242,16 @@
 /* El visor de claude.ai no imprime ni cierra sesión */
 .modo-simulador [data-action="imprimir"], .modo-simulador [data-action-global="logout"] { display: none !important; }
 .topbar { top: env(safe-area-inset-top, 0px); }
+
+/* Seguridad · verificación en 2 pasos */
+.seg span .i { margin-right: 6px; }
+.canales-envio { display: grid; gap: 12px; }
+.canal-envio { display: grid; gap: 8px; padding: 14px; border: 1px solid var(--border); border-radius: 14px; background: rgba(255, 255, 255, 0.02); }
+.canal-envio-cab { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.canal-envio-cab .i { color: var(--cyan); }
+.canal-envio-cab .badge { margin-left: auto; }
+.canal-envio .btn { justify-self: start; }
+.sidebar-tag { font-size: 10.5px; letter-spacing: 0.12em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.medio { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.medio .i { color: var(--cyan); }
+.elegir-canal { display: grid; gap: 8px; justify-items: start; }

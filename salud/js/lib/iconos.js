@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Gestión Salud · Íconos (sprite SVG, trazo 1,6, 24 × 24)
+   Sistema de Gestión en Salud · Íconos (sprite SVG, trazo 1,6, 24 × 24)
    Se inserta al inicio del <body>. Uso: <svg class="i"><use href="#i-nombre"/></svg>
    ========================================================================== */
 (function (root) {

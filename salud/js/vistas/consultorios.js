@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Gestión Salud · Vista: Consultorios
+   Sistema de Gestión en Salud · Vista: Consultorios
    Consultorios de la sede y profesionales que los usan: modalidad de
    cobro (alquiler mensual, módulos o porcentaje), contratos, horarios e
    ingresos que generan.

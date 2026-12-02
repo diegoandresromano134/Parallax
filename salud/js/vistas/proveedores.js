@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Gestión Salud · Vista: Proveedores y prestadores
+   Sistema de Gestión en Salud · Vista: Proveedores y prestadores
    Padrón con CUIT, condición frente al IVA, datos bancarios y cuenta
    corriente (facturas, pagos y saldo).
    ========================================================================== */

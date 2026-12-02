@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Gestión Salud · Vista: Cajas y bancos
+   Sistema de Gestión en Salud · Vista: Cajas y bancos
    Saldos por cuenta, conciliación y evolución del saldo total.
    ========================================================================== */
 (function (root) {

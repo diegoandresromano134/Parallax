@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Gestión Salud · Datos, sesión y archivos (navegador)
+   Sistema de Gestión en Salud · Datos, sesión y archivos (navegador)
    ---------------------------------------------------------------------------
    Detecta el modo de funcionamiento:
    · SERVIDOR (server/server.js): usuarios reales con roles, datos compartidos

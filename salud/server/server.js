@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 /* ==========================================================================
-   Gestión Salud · Servidor
+   Sistema de Gestión en Salud · Servidor
    ---------------------------------------------------------------------------
    · Sirve la aplicación (esta carpeta) y nada más: ni datos, ni servidor,
      ni dependencias.
-   · Usuarios con contraseña cifrada (scrypt), sesión por cookie HttpOnly y
-     roles (dirección, contabilidad, RR. HH., comercial, solo lectura).
+   · Usuarios con contraseña cifrada (scrypt), verificación en 2 pasos con
+     código por email o SMS, recuperación de contraseña, sesión por cookie
+     HttpOnly y roles (dirección, contabilidad, RR. HH., comercial, lectura).
    · Cada rol recibe y puede modificar solo los módulos que le corresponden
      (ver js/core/modelo.js); el servidor lo verifica en cada operación.
    · Base en archivos JSON con escritura atómica y copia de respaldo diaria.
@@ -26,6 +27,7 @@ const path = require('path');
 const crypto = require('crypto');
 const modelo = require('../js/core/modelo.js');
 const agente = require('./agente.js');
+const mensajeria = require('./mensajeria.js');
 
 const APP = path.resolve(__dirname, '..');           // carpeta de la aplicación
 const PORT = Number(process.env.PORT) || 3100;
@@ -42,6 +44,8 @@ const COOKIE_SECURE = process.env.SALUD_COOKIE_SECURE === '1';
 const MAX_JSON = 30 * 1024 * 1024;
 const MAX_FILE = 15 * 1024 * 1024;
 const RESPALDOS_A_CONSERVAR = 30;
+const DOS_PASOS = process.env.SALUD_DOS_PASOS !== '0'; // verificación en 2 pasos (activada salvo que se apague a propósito)
+const CODIGO_MINUTOS = 10;
 
 /* ---------- Persistencia ---------- */
 [FILES_DIR, IA_DIR, BACKUP_DIR].forEach((d) => fs.mkdirSync(d, { recursive: true }));
@@ -108,13 +112,19 @@ function verifyPassword(password, user) {
   const b = Buffer.from(user.hash, 'hex');
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
-const publicUser = (u) => u && { id: u.id, usuario: u.usuario, rol: u.rol, nombre: u.nombre || '', email: u.email || '', activo: u.activo !== false, ultimoIngreso: u.ultimoIngreso || null, creadoEn: u.creadoEn || null };
+const publicUser = (u) => u && {
+  id: u.id, usuario: u.usuario, rol: u.rol, nombre: u.nombre || '', email: u.email || '', celular: u.celular || '',
+  canalPreferido: u.canalPreferido || null, emailVerificado: !!u.emailVerificado, celularVerificado: !!u.celularVerificado,
+  dosPasos: DOS_PASOS && !!(u.email || u.celular), activo: u.activo !== false, ultimoIngreso: u.ultimoIngreso || null, creadoEn: u.creadoEn || null
+};
 const uid = (p) => `${p}_${Date.now().toString(36)}${crypto.randomBytes(4).toString('hex')}`;
 
 if (!users.some((u) => u.rol === 'admin')) {
   const usuario = process.env.SALUD_ADMIN_USER || 'admin';
   const password = process.env.SALUD_ADMIN_PASSWORD || crypto.randomBytes(9).toString('base64url');
-  users.push(Object.assign({ id: uid('usr'), usuario, rol: 'admin', nombre: 'Dirección', activo: true, creadoEn: new Date().toISOString() }, hashPassword(password)));
+  const email = mensajeria.emailValido(process.env.SALUD_ADMIN_EMAIL) ? process.env.SALUD_ADMIN_EMAIL.trim() : '';
+  const celular = mensajeria.celularValido(mensajeria.normalizarCelular(process.env.SALUD_ADMIN_CELULAR)) ? mensajeria.normalizarCelular(process.env.SALUD_ADMIN_CELULAR) : '';
+  users.push(Object.assign({ id: uid('usr'), usuario, rol: 'admin', nombre: 'Dirección', email, celular, canalPreferido: email ? 'email' : celular ? 'sms' : null, activo: true, creadoEn: new Date().toISOString() }, hashPassword(password)));
   saveUsers();
   if (!process.env.SALUD_ADMIN_PASSWORD) {
     console.log('\n  Usuario de dirección creado');
@@ -149,6 +159,55 @@ function currentUser(req) {
 }
 const cookieHeader = (token, maxAge) => `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${COOKIE_SECURE ? '; Secure' : ''}`;
 setInterval(() => { const now = Date.now(); sessions.forEach((s, k) => { if (s.exp < now) sessions.delete(k); }); }, 600000).unref();
+function iniciarSesion(res, u, ip, detalle) {
+  u.ultimoIngreso = new Date().toISOString();
+  saveUsers();
+  registrar(u, 'ingreso', { ip, detalle });
+  return json(res, 200, { usuario: publicUser(u) }, { 'Set-Cookie': cookieHeader(createSession(u.id), SESSION_TTL / 1000) });
+}
+
+/* ---------- Verificación en 2 pasos y recuperación de contraseña ---------- */
+// Un «desafío» es un ingreso, un alta del segundo paso o una recuperación en curso.
+// El código (6 dígitos) se guarda solo como hash, vence a los 10 minutos y admite 5 intentos.
+const desafios = new Map();
+const canalesDe = (u) => [u.email ? { id: 'email', destino: u.email } : null, u.celular ? { id: 'sms', destino: u.celular } : null].filter(Boolean);
+const hashCodigo = (codigo, sal) => crypto.createHash('sha256').update(`${sal}:${codigo}`).digest('hex');
+function nuevoDesafio(tipo, u, ip, falso = false) {
+  const d = { id: crypto.randomBytes(24).toString('base64url'), tipo, userId: u ? u.id : null, ip, falso, creado: Date.now(), vence: Date.now() + 20 * 60000, envios: 0, intentos: 0 };
+  desafios.set(d.id, d);
+  return d;
+}
+function desafioVigente(id, tipos) {
+  const d = desafios.get(String(id || ''));
+  if (!d || d.vence < Date.now() || !tipos.includes(d.tipo)) { if (d) desafios.delete(d.id); throw Object.assign(new Error('La verificación venció. Volvé a empezar.'), { status: 410 }); }
+  return d;
+}
+async function enviarDesafio(d, canal, destino, motivo, u) {
+  const ahora = Date.now();
+  if (d.ultimoEnvio && ahora - d.ultimoEnvio < 30000) throw Object.assign(new Error('Esperá unos segundos antes de pedir otro código.'), { status: 429 });
+  if (d.envios >= 5) throw Object.assign(new Error('Pediste demasiados códigos. Volvé a empezar en unos minutos.'), { status: 429 });
+  const codigo = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+  Object.assign(d, { sal: crypto.randomBytes(8).toString('hex'), canal, destino, codigoVence: ahora + CODIGO_MINUTOS * 60000, intentos: 0, envios: d.envios + 1, ultimoEnvio: ahora });
+  d.codigoHash = hashCodigo(codigo, d.sal);
+  if (!d.falso) {
+    try {
+      await mensajeria.enviarCodigo({ canal, destino, codigo, motivo, nombre: u && u.nombre, minutos: CODIGO_MINUTOS });
+    } catch (e) {
+      console.error(`[2 pasos] No se pudo enviar por ${canal}:`, e.message);
+      throw Object.assign(new Error(`No se pudo enviar el código por ${canal === 'sms' ? 'SMS' : 'email'}. ${canal === 'sms' ? 'Probá por email' : 'Probá por SMS'} o avisá a Dirección.`), { status: 502 });
+    }
+  }
+}
+function verificarCodigo(d, codigo) {
+  if (!d.codigoHash || d.codigoVence < Date.now()) throw Object.assign(new Error('El código venció. Pedí uno nuevo.'), { status: 400 });
+  if (d.intentos >= 5) { desafios.delete(d.id); throw Object.assign(new Error('Demasiados intentos con un código incorrecto. Volvé a empezar.'), { status: 429 }); }
+  d.intentos += 1;
+  const a = Buffer.from(hashCodigo(String(codigo || '').replace(/\D/g, ''), d.sal), 'hex');
+  const b = Buffer.from(d.codigoHash, 'hex');
+  if (d.falso || a.length !== b.length || !crypto.timingSafeEqual(a, b)) throw Object.assign(new Error(`Código incorrecto. ${5 - d.intentos > 0 ? `Te quedan ${5 - d.intentos} intentos.` : 'Volvé a empezar.'}`), { status: 400 });
+}
+setInterval(() => { const now = Date.now(); desafios.forEach((d, k) => { if (d.vence < now) desafios.delete(k); }); }, 60000).unref();
+const canalesPublicos = (u) => canalesDe(u).map((c) => ({ id: c.id, destino: mensajeria.enmascarar(c.id, c.destino) }));
 
 const attempts = new Map();
 function limited(key, max, windowMs) {
@@ -239,7 +298,7 @@ function applyOp(op, user) {
   if (op.op === 'replace') {
     if (user.rol !== 'admin') throw new Error('Solo Dirección puede restaurar o reemplazar la base.');
     const nuevo = op.db;
-    if (!nuevo || typeof nuevo !== 'object' || nuevo.version !== modelo.SCHEMA) throw new Error('El archivo no es un respaldo válido de Gestión Salud.');
+    if (!nuevo || typeof nuevo !== 'object' || nuevo.version !== modelo.SCHEMA) throw new Error('El archivo no es un respaldo válido de Sistema de Gestión en Salud.');
     const rev = db.meta.rev;
     db = Object.assign(modelo.baseVacia(), nuevo);
     modelo.COLECCIONES.forEach((c) => { if (!Array.isArray(db[c])) db[c] = []; });
@@ -324,10 +383,99 @@ async function handleApi(req, res, url) {
       return fail(res, 401, 'Usuario o contraseña incorrectos.');
     }
     attempts.delete(`login:${usuario}`);
-    u.ultimoIngreso = new Date().toISOString();
+    if (!DOS_PASOS) return iniciarSesion(res, u, ip, 'sin verificación en 2 pasos');
+    const canales = canalesDe(u);
+    if (!canales.length) {
+      // Sin email ni celular: antes de entrar tiene que activar el segundo paso
+      const d = nuevoDesafio('alta', u, ip);
+      registrar(u, 'contraseña correcta · falta activar la verificación en 2 pasos', { ip });
+      return json(res, 200, { paso: 'alta', desafio: d.id, nombre: u.nombre || u.usuario, canales: { email: true, sms: true } });
+    }
+    const canal = canales.find((c) => c.id === u.canalPreferido) || canales[0];
+    const d = nuevoDesafio('ingreso', u, ip);
+    await enviarDesafio(d, canal.id, canal.destino, 'ingreso', u);
+    registrar(u, 'código de ingreso enviado', { registro: canal.id === 'sms' ? 'por SMS' : 'por email', ip });
+    return json(res, 200, { paso: 'codigo', desafio: d.id, canal: canal.id, destino: mensajeria.enmascarar(canal.id, canal.destino), canales: canalesPublicos(u), minutos: CODIGO_MINUTOS });
+  }
+
+  if (p === 'ingresar/reenviar' && req.method === 'POST') {
+    const b = await readJsonBody(req);
+    if (limited(`codigo-envio:${ip}`, 20, 15 * 60000)) return fail(res, 429, 'Pediste demasiados códigos. Esperá unos minutos.');
+    const d = desafioVigente(b.desafio, ['ingreso', 'alta', 'recuperar']);
+    const u = users.find((x) => x.id === d.userId);
+    if (d.tipo === 'alta') {
+      if (!d.destino) return fail(res, 400, 'Primero indicá tu email o celular.');
+      await enviarDesafio(d, d.canal, d.destino, 'alta', u);
+      return json(res, 200, { canal: d.canal, destino: mensajeria.enmascarar(d.canal, d.destino) });
+    }
+    if (d.falso) { d.ultimoEnvio = Date.now(); return json(res, 200, { ok: true }); }
+    const c = canalesDe(u).find((x) => x.id === b.canal) || canalesDe(u).find((x) => x.id === d.canal);
+    if (!c) return fail(res, 400, 'Ese medio no está disponible para tu usuario.');
+    await enviarDesafio(d, c.id, c.destino, d.tipo, u);
+    registrar(u, 'código reenviado', { registro: c.id === 'sms' ? 'por SMS' : 'por email', ip });
+    return json(res, 200, { canal: c.id, destino: mensajeria.enmascarar(c.id, c.destino) });
+  }
+
+  if (p === 'ingresar/alta' && req.method === 'POST') {
+    const b = await readJsonBody(req);
+    const d = desafioVigente(b.desafio, ['alta']);
+    const u = users.find((x) => x.id === d.userId);
+    const canal = b.canal === 'sms' ? 'sms' : 'email';
+    const destino = canal === 'sms' ? mensajeria.normalizarCelular(b.destino) : String(b.destino || '').trim().toLowerCase();
+    if (canal === 'email' && !mensajeria.emailValido(destino)) return fail(res, 400, 'Escribí un email válido.');
+    if (canal === 'sms' && !mensajeria.celularValido(destino)) return fail(res, 400, 'Escribí el celular con código de área, por ejemplo 11 2345-6789.');
+    if (d.destino !== destino) { d.ultimoEnvio = 0; d.envios = Math.max(0, d.envios); }
+    await enviarDesafio(d, canal, destino, 'alta', u);
+    return json(res, 200, { canal, destino: mensajeria.enmascarar(canal, destino), minutos: CODIGO_MINUTOS });
+  }
+
+  if (p === 'ingresar/codigo' && req.method === 'POST') {
+    const b = await readJsonBody(req);
+    if (limited(`codigo:${ip}`, 30, 15 * 60000)) return fail(res, 429, 'Demasiados intentos. Esperá unos minutos.');
+    const d = desafioVigente(b.desafio, ['ingreso', 'alta']);
+    const u = users.find((x) => x.id === d.userId && x.activo !== false);
+    if (!u) { desafios.delete(d.id); return fail(res, 401, 'El usuario ya no está habilitado.'); }
+    try { verificarCodigo(d, b.codigo); } catch (e) { registrar(u, 'código de verificación incorrecto', { ip }); throw e; }
+    desafios.delete(d.id);
+    if (d.tipo === 'alta') {
+      if (d.canal === 'sms') Object.assign(u, { celular: d.destino, celularVerificado: true }); else Object.assign(u, { email: d.destino, emailVerificado: true });
+      u.canalPreferido = d.canal;
+      registrar(u, 'verificación en 2 pasos activada', { registro: d.canal === 'sms' ? 'por SMS' : 'por email', ip });
+    } else if (d.canal === 'sms') u.celularVerificado = true; else u.emailVerificado = true;
+    return iniciarSesion(res, u, ip, d.canal === 'sms' ? 'verificado por SMS' : 'verificado por email');
+  }
+
+  /* ----- ¿Olvidaste tu contraseña? ----- */
+  if (p === 'recuperar' && req.method === 'POST') {
+    const b = await readJsonBody(req);
+    const dato = String(b.usuario || '').trim().toLowerCase();
+    if (!dato) return fail(res, 400, 'Escribí tu usuario o tu email.');
+    if (limited(`recuperar:${ip}`, 10, 60 * 60000) || limited(`recuperar:${dato}`, 5, 60 * 60000)) return fail(res, 429, 'Hiciste muchos pedidos. Probá de nuevo en un rato.');
+    const u = users.find((x) => x.activo !== false && (x.usuario.toLowerCase() === dato || String(x.email || '').toLowerCase() === dato));
+    const canales = u ? canalesDe(u) : [];
+    // Siempre la misma respuesta: no revela si el usuario existe
+    const d = nuevoDesafio('recuperar', u && canales.length ? u : null, ip, !(u && canales.length));
+    const canal = u ? canales.find((c) => c.id === u.canalPreferido) || canales[0] : null;
+    try { await enviarDesafio(d, canal ? canal.id : 'email', canal ? canal.destino : '', 'recuperar', u); } catch (e) { console.error('[recuperación]', e.message); }
+    registrar(u || null, 'pedido de recuperación de contraseña', { detalle: u ? '' : dato.slice(0, 60), ip });
+    return json(res, 200, { desafio: d.id, minutos: CODIGO_MINUTOS });
+  }
+  if (p === 'recuperar/confirmar' && req.method === 'POST') {
+    const b = await readJsonBody(req);
+    if (limited(`recuperar-codigo:${ip}`, 20, 15 * 60000)) return fail(res, 429, 'Demasiados intentos. Esperá unos minutos.');
+    const d = desafioVigente(b.desafio, ['recuperar']);
+    const nueva = String(b.nueva || '');
+    if (nueva.length < 10) return fail(res, 400, 'La nueva contraseña debe tener al menos 10 caracteres.');
+    verificarCodigo(d, b.codigo);
+    const u = users.find((x) => x.id === d.userId && x.activo !== false);
+    desafios.delete(d.id);
+    if (!u) return fail(res, 400, 'No se pudo restablecer la contraseña.');
+    Object.assign(u, hashPassword(nueva));
+    if (d.canal === 'sms') u.celularVerificado = true; else u.emailVerificado = true;
     saveUsers();
-    registrar(u, 'ingreso', { ip });
-    return json(res, 200, { usuario: publicUser(u) }, { 'Set-Cookie': cookieHeader(createSession(u.id), SESSION_TTL / 1000) });
+    sessions.forEach((s, k) => { if (s.userId === u.id) sessions.delete(k); });
+    registrar(u, 'contraseña restablecida con código', { registro: d.canal === 'sms' ? 'por SMS' : 'por email', ip });
+    return json(res, 200, { ok: true });
   }
 
   if (p === 'salir' && req.method === 'POST') {
@@ -339,6 +487,15 @@ async function handleApi(req, res, url) {
   if (!user) return fail(res, 401, 'Iniciá sesión para continuar.');
   const rol = modelo.rolDe(user.rol);
   if (!rol) return fail(res, 403, 'Rol desconocido.');
+
+  if (p === 'mi-cuenta/canal' && req.method === 'POST') {
+    const b = await readJsonBody(req);
+    if (!canalesDe(user).some((c) => c.id === b.canal)) return fail(res, 400, 'Ese medio no está cargado en tu usuario. Pedíselo a Dirección.');
+    user.canalPreferido = b.canal;
+    saveUsers();
+    registrar(user, 'cambio de medio de verificación', { registro: b.canal === 'sms' ? 'SMS' : 'email' });
+    return json(res, 200, { usuario: publicUser(user) });
+  }
 
   if (p === 'password' && req.method === 'POST') {
     const b = await readJsonBody(req);
@@ -499,6 +656,20 @@ async function handleApi(req, res, url) {
     return json(res, 200, { actividad: leerActividad(Math.min(1000, Number(url.searchParams.get('limite')) || 300), String(url.searchParams.get('q') || '').slice(0, 80)) });
   }
   if (p === 'ia/uso' && req.method === 'GET') return json(res, 200, { uso: usoIA(), ia: agente.disponible() });
+  if (p === 'seguridad' && req.method === 'GET') {
+    return json(res, 200, { dosPasos: DOS_PASOS, minutos: CODIGO_MINUTOS, mensajeria: mensajeria.estado(), usuarios: users.map((u) => ({ usuario: u.usuario, nombre: u.nombre || '', activo: u.activo !== false, email: !!u.email, celular: !!u.celular, emailVerificado: !!u.emailVerificado, celularVerificado: !!u.celularVerificado, canal: u.canalPreferido || null })) });
+  }
+  if (p === 'seguridad/prueba' && req.method === 'POST') {
+    const b = await readJsonBody(req);
+    if (limited(`prueba:${user.id}`, 6, 15 * 60000)) return fail(res, 429, 'Hiciste muchas pruebas seguidas. Esperá unos minutos.');
+    const c = canalesDe(user).find((x) => x.id === b.canal);
+    if (!c) return fail(res, 400, `Tu usuario no tiene ${b.canal === 'sms' ? 'celular' : 'email'} cargado.`);
+    try {
+      const r = await mensajeria.enviarCodigo({ canal: c.id, destino: c.destino, codigo: String(crypto.randomInt(0, 1000000)).padStart(6, '0'), motivo: 'prueba', nombre: user.nombre, minutos: CODIGO_MINUTOS });
+      registrar(user, 'prueba de envío', { registro: c.id });
+      return json(res, 200, { modo: r.modo, destino: mensajeria.enmascarar(c.id, c.destino) });
+    } catch (e) { return fail(res, 502, e.message); }
+  }
   if (p === 'usuarios' && req.method === 'GET') return json(res, 200, { usuarios: users.map(publicUser), roles: modelo.ROLES });
   if (p === 'usuarios' && req.method === 'POST') {
     const b = await readJsonBody(req);
@@ -515,7 +686,15 @@ async function handleApi(req, res, url) {
       users.push(u);
     }
     if (u.id === user.id && (b.rol !== 'admin' || b.activo === false)) return fail(res, 400, 'No podés quitarte el acceso de dirección.');
-    Object.assign(u, { usuario, rol: b.rol, nombre: String(b.nombre || '').slice(0, 120), email: String(b.email || '').slice(0, 160), activo: b.activo !== false });
+    const email = String(b.email || '').trim().toLowerCase().slice(0, 160);
+    const celular = b.celular ? mensajeria.normalizarCelular(b.celular) : '';
+    if (email && !mensajeria.emailValido(email)) { if (nuevo) users.pop(); return fail(res, 400, 'El email no es válido.'); }
+    if (celular && !mensajeria.celularValido(celular)) { if (nuevo) users.pop(); return fail(res, 400, 'El celular no es válido: escribilo con código de área, por ejemplo 11 2345-6789.'); }
+    if (DOS_PASOS && !email && !celular) { if (nuevo) users.pop(); return fail(res, 400, 'Cargá el email o el celular: se usan para enviar el código de la verificación en 2 pasos.'); }
+    if (email !== (u.email || '')) u.emailVerificado = false;
+    if (celular !== (u.celular || '')) u.celularVerificado = false;
+    const canalPreferido = b.canalPreferido === 'sms' && celular ? 'sms' : b.canalPreferido === 'email' && email ? 'email' : email ? 'email' : celular ? 'sms' : null;
+    Object.assign(u, { usuario, rol: b.rol, nombre: String(b.nombre || '').slice(0, 120), email, celular, canalPreferido, activo: b.activo !== false });
     if (b.password) Object.assign(u, hashPassword(b.password));
     if (u.activo === false || b.password) sessions.forEach((s, k) => { if (s.userId === u.id && u.id !== user.id) sessions.delete(k); });
     saveUsers();
@@ -566,7 +745,9 @@ const server = http.createServer(async (req, res) => {
 if (require.main === module) {
   server.listen(PORT, () => {
     const ia = agente.disponible();
-    console.log(`Gestión Salud en http://localhost:${PORT}  ·  datos en ${DATA_DIR}`);
+    const m = mensajeria.estado();
+    console.log(`Sistema de Gestión en Salud en http://localhost:${PORT}  ·  datos en ${DATA_DIR}`);
+    console.log(DOS_PASOS ? `Verificación en 2 pasos activa · email: ${m.email.configurado ? 'configurado' : 'sin configurar (los códigos se muestran en esta consola)'} · SMS: ${m.sms.configurado ? 'configurado' : 'sin configurar (los códigos se muestran en esta consola)'}` : 'ATENCIÓN: verificación en 2 pasos desactivada (SALUD_DOS_PASOS=0).');
     console.log(ia.disponible ? `Asistente de IA activo (${ia.modelo}, esfuerzo ${ia.esfuerzo}).` : `Asistente de IA inactivo: ${ia.motivo}`);
   });
 }

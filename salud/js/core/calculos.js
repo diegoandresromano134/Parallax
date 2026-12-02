@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Gestión Salud · Motor de cálculos (navegador, servidor y asistente de IA)
+   Sistema de Gestión en Salud · Motor de cálculos (navegador, servidor y asistente de IA)
    ---------------------------------------------------------------------------
    Todas las cifras del sistema salen de estas funciones, así el tablero,
    los reportes y las respuestas del asistente de IA siempre coinciden.

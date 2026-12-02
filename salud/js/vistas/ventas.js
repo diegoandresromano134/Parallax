@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Gestión Salud · Vista: Ventas y cobranzas (cuentas por cobrar)
+   Sistema de Gestión en Salud · Vista: Ventas y cobranzas (cuentas por cobrar)
    Cuotas de afiliados, alquileres de consultorios y otros comprobantes
    emitidos; cobros, morosidad, avisos de deuda y libro IVA Ventas.
    ========================================================================== */

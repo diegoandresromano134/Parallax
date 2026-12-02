@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Gestión Salud · Vista: Ingresos y egresos (libro de caja y bancos)
+   Sistema de Gestión en Salud · Vista: Ingresos y egresos (libro de caja y bancos)
    Movimientos reales de dinero: cobros, pagos, transferencias entre cuentas.
    ========================================================================== */
 (function (root) {

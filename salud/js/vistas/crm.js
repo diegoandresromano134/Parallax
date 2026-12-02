@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Gestión Salud · Vista: CRM · Oportunidades de venta de planes
+   Sistema de Gestión en Salud · Vista: CRM · Oportunidades de venta de planes
    Embudo (tablero por etapas con arrastrar y soltar), lista, actividades
    (llamadas, WhatsApp, cotizaciones), seguimiento y conversión a afiliado.
    ========================================================================== */

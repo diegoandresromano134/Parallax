@@ -1,8 +1,9 @@
 /* ==========================================================================
-   Gestión Salud · Vista: Configuración
+   Sistema de Gestión en Salud · Vista: Configuración
    Empresa, categorías (fijas / variables) y presupuesto, unidades de
-   negocio, tasas de haberes y alertas, usuarios y roles, registro de
-   actividad, asistente de IA, respaldo y mi cuenta.
+   negocio, tasas de haberes y alertas, usuarios y roles, seguridad
+   (verificación en 2 pasos), registro de actividad, asistente de IA,
+   respaldo y mi cuenta.
    ========================================================================== */
 (function (root) {
   'use strict';
@@ -12,7 +13,29 @@
   const { datos, h, modelo, calculos: calc } = SALUD;
   const esc = h.esc;
 
-  const cache = { usuarios: null, actividad: null, uso: null };
+  const cache = { usuarios: null, actividad: null, uso: null, seguridad: null };
+
+  /* ---------- Verificación en 2 pasos: ayudas ---------- */
+  const NOMBRE_CANAL = { email: 'Email', sms: 'SMS' };
+  function enmascarar(canal, v) {
+    v = String(v || '');
+    if (!v) return '';
+    if (canal === 'sms') return v.length > 6 ? `${v.slice(0, 3)} ••• •••-${v.slice(-4)}` : '••••';
+    const [u, dom] = v.split('@');
+    if (!dom) return '••••';
+    return `${u.charAt(0)}${'•'.repeat(Math.max(2, Math.min(6, u.length - 2)))}${u.length > 1 ? u.slice(-1) : ''}@${dom}`;
+  }
+  /** Estado de la verificación en 2 pasos de un usuario (de /api/usuarios o /api/seguridad). */
+  function estado2p(x, activa) {
+    const tieneEmail = !!x.email;
+    const tieneCel = !!x.celular;
+    if (!tieneEmail && !tieneCel) return `${ui.badge('Sin email ni celular', 'magenta', true)}<span class="sub-line">Lo carga en su primer ingreso</span>`;
+    if (!activa) return `${ui.badge('Desactivada', 'outline')}<span class="sub-line">En este servidor</span>`;
+    const canal = x.canalPreferido || x.canal || (tieneEmail ? 'email' : 'sms');
+    const ok = canal === 'sms' ? x.celularVerificado : x.emailVerificado;
+    return `${ui.badge(NOMBRE_CANAL[canal], ok ? 'cyan' : 'outline', ok)}<span class="sub-line">${ok ? 'Verificado' : 'Se verifica con el próximo código'}</span>`;
+  }
+  const medios = (x) => [x.email ? `<span class="medio">${icon('mail', 'i-sm')} Email ${x.emailVerificado ? 'verificado' : 'sin verificar'}</span>` : '', x.celular ? `<span class="medio">${icon('phone', 'i-sm')} Celular ${x.celularVerificado ? 'verificado' : 'sin verificar'}</span>` : ''].filter(Boolean).join('<br>') || '<span class="muted">—</span>';
 
   async function cargar(clave, ruta) {
     try { cache[clave] = await datos.api(ruta); } catch (e) { cache[clave] = { error: e.message }; }
@@ -79,8 +102,9 @@
     return `<div class="toolbar"><span class="grow"></span><button class="btn btn-sm btn-primary" data-action="nuevo-usuario">${icon('user-plus', 'i-sm')} Nuevo usuario</button></div>
       ${ui.table({
         cols: [
-          { label: 'Usuario', primary: true, cell: (x) => `${esc(x.nombre || x.usuario)}<span class="sub-line mono">${esc(x.usuario)}${x.email ? ` · ${esc(x.email)}` : ''}</span>` },
+          { label: 'Usuario', primary: true, cell: (x) => `${esc(x.nombre || x.usuario)}<span class="sub-line mono">${esc(x.usuario)}${x.email ? ` · ${esc(x.email)}` : ''}${x.celular ? ` · ${esc(x.celular)}` : ''}</span>` },
           { label: 'Rol', cell: (x) => esc((modelo.ROLES[x.rol] || {}).nombre || x.rol) },
+          { label: 'Verificación en 2 pasos', cell: (x) => estado2p(x, x.dosPasos || !(x.email || x.celular)) },
           { label: 'Último ingreso', cell: (x) => (x.ultimoIngreso ? util.fmtDateTime(x.ultimoIngreso) : '<span class="muted">Nunca</span>') },
           { label: 'Estado', cell: (x) => (x.activo ? ui.badge('Activo', 'cyan') : ui.badge('Inactivo', 'outline')) },
           { label: '', cls: 'right', mlabel: '', cell: (x) => `<span class="tiny-btns">${ui.iconBtn('editar-usuario', 'edit', 'Editar', `data-id="${x.id}"`)}${x.id !== datos.usuario.id ? ui.iconBtn('borrar-usuario', 'trash', 'Eliminar', `data-id="${x.id}"`) : ''}</span>` }
@@ -107,15 +131,27 @@
       body: ui.form([
         { name: 'nombre', label: 'Nombre y apellido', required: true },
         { name: 'usuario', label: 'Usuario', required: true, attrs: 'autocapitalize="none" spellcheck="false"' },
-        { name: 'email', label: 'Email', type: 'email' },
         { name: 'rol', label: 'Rol', type: 'select', options: Object.entries(modelo.ROLES).map(([k, r]) => ({ value: k, label: r.nombre })) },
-        { name: 'password', label: u ? 'Nueva contraseña (dejar vacío para no cambiarla)' : 'Contraseña inicial', type: 'password', attrs: 'autocomplete="new-password" minlength="10"', required: !u, hint: 'Al menos 10 caracteres. Pedile que la cambie al ingresar.' },
+        { name: 'password', label: u ? 'Nueva contraseña (dejar vacío para no cambiarla)' : 'Contraseña inicial', type: 'password', attrs: 'autocomplete="new-password" minlength="10"', required: !u, hint: 'Al menos 10 caracteres. Puede cambiarla desde «¿Olvidaste tu contraseña?».' },
+        { type: 'section', label: 'Verificación en 2 pasos' },
+        { name: 'email', label: 'Email', type: 'email', attrs: 'autocomplete="off"' },
+        { name: 'celular', label: 'Celular', type: 'tel', attrs: 'autocomplete="off" inputmode="tel"', placeholder: '11 2345-6789', hint: 'Con código de área. Se guarda como +54 9…' },
+        { name: 'canalPreferido', label: 'Enviar el código por', type: 'select', options: [{ value: 'email', label: 'Email' }, { value: 'sms', label: 'SMS al celular' }], hint: 'Cargá al menos uno. Si cambiás el email o el celular, se verifica con el próximo código.' },
         { name: 'activo', label: 'Usuario activo', type: 'switch' }
-      ], Object.assign({ rol: 'consulta', activo: true }, u || {})),
+      ], Object.assign({ rol: 'consulta', activo: true, canalPreferido: 'email' }, u || {}, { canalPreferido: (u && u.canalPreferido) || 'email' })),
       onSubmit(v) {
+        if (!String(v.email || '').trim() && !String(v.celular || '').trim()) { ui.toast('Cargá el email o el celular: ahí llega el código de la verificación en 2 pasos.', 'warn'); return false; }
+        if (v.canalPreferido === 'sms' && !String(v.celular || '').trim()) v.canalPreferido = 'email';
+        if (v.canalPreferido === 'email' && !String(v.email || '').trim()) v.canalPreferido = 'sms';
         datos.api('/api/usuarios', { json: Object.assign({ id: u ? u.id : undefined }, v) })
-          .then(() => { ui.toast('Usuario guardado.'); cache.usuarios = null; SALUD.app.render(); })
+          .then((r) => {
+            ui.toast('Usuario guardado.');
+            cache.usuarios = null; cache.seguridad = null;
+            if (r && r.usuario && r.usuario.id === datos.usuario.id) Object.assign(datos.usuario, r.usuario);
+            SALUD.app.render();
+          })
           .catch((e) => ui.toast(e.message, 'warn'));
+        return undefined;
       }
     });
   }
@@ -174,11 +210,68 @@
     </div>`;
   }
 
+  /* ---------- Seguridad ---------- */
+  function seguridad() {
+    if (datos.modo !== 'servidor') {
+      return `<div class="note">${icon('info', 'i-sm')}<div>En la demostración el código de verificación se muestra en la pantalla de ingreso. Con el servidor, cada ingreso se confirma con un código de 6 dígitos que llega por <strong>email</strong> o <strong>SMS</strong>, y acá ves el estado del envío y de cada usuario.</div></div>${comoFunciona(10)}`;
+    }
+    if (!cache.seguridad) { cache.seguridad = { cargando: true }; cargar('seguridad', '/api/seguridad'); }
+    const s = cache.seguridad;
+    if (s.cargando) return ui.empty('Cargando…', 'shield');
+    if (s.error) return ui.empty(esc(s.error), 'alert');
+    const canal = (id, titulo, ic, est, tengo) => `<div class="canal-envio">
+        <div class="canal-envio-cab">${icon(ic, 'i-sm')}<strong>${titulo}</strong>${est.configurado ? ui.badge('Configurado', 'cyan', true) : ui.badge('Sin configurar', 'magenta', true)}</div>
+        <p class="small muted">${esc(est.detalle)}</p>
+        ${est.configurado ? '' : `<p class="small">Mientras tanto, los códigos de este medio se escriben en la consola del servidor (modo puesta en marcha).</p>`}
+        <button class="btn btn-sm" data-action="prueba-envio" data-canal="${id}"${tengo ? '' : ' disabled title="Cargá este medio en tu usuario para probarlo"'}>${icon('send', 'i-sm')} Enviarme una prueba</button>
+      </div>`;
+    const yo = datos.usuario;
+    return `<div class="grid grid-2">
+      ${h.tarjeta({ titulo: 'Verificación en 2 pasos', ic: 'shield', cuerpo: `<p>${s.dosPasos ? ui.badge('Activa para todos los usuarios', 'cyan', true) : ui.badge('Desactivada', 'magenta', true)}</p>
+        ${s.dosPasos ? '' : '<p class="small mt">Está desactivada con la variable SALUD_DOS_PASOS=0. Quitala y reiniciá el servidor para volver a pedir el código.</p>'}
+        ${comoFunciona(s.minutos)}` })}
+      ${h.tarjeta({ titulo: 'Envío de códigos', ic: 'send', cuerpo: `<div class="canales-envio">${canal('email', 'Email', 'mail', s.mensajeria.email, !!yo.email)}${canal('sms', 'SMS', 'phone', s.mensajeria.sms, !!yo.celular)}</div>
+        <p class="muted small mt">Se configura con variables de entorno del servidor: SALUD_SMTP_* para el email (Gmail, Microsoft 365 o el correo de la empresa) y TWILIO_* para los SMS. Ver el README.</p>` })}
+    </div>
+    <h3 class="ficha-title mt">${icon('users', 'i-sm')} Usuarios</h3>
+    ${ui.table({
+      cols: [
+        { label: 'Usuario', primary: true, cell: (x) => `${esc(x.nombre || x.usuario)}<span class="sub-line mono">${esc(x.usuario)}</span>` },
+        { label: 'Código por', cell: (x) => estado2p(x, s.dosPasos) },
+        { label: 'Medios cargados', cell: medios },
+        { label: 'Estado', cell: (x) => (x.activo ? ui.badge('Activo', 'cyan') : ui.badge('Inactivo', 'outline')) }
+      ],
+      rows: s.usuarios || []
+    })}
+    <p class="muted small mt">Para cargar o cambiar el email o el celular de alguien, editalo en «Usuarios y roles».</p>`;
+  }
+  function comoFunciona(minutos) {
+    return `<ul class="mini-list mt">
+      <li><span>Después de la contraseña, el sistema pide un código de 6 dígitos que llega por email o SMS.</span></li>
+      <li><span>El código vence a los ${minutos} minutos, sirve una sola vez y se bloquea después de 5 intentos fallidos.</span></li>
+      <li><span>Si un usuario no tiene email ni celular, en su primer ingreso elige dónde recibirlo y lo verifica en ese momento.</span></li>
+      <li><span>«¿Olvidaste tu contraseña?» envía un código al medio registrado; al cambiarla se cierran las sesiones abiertas.</span></li>
+    </ul>`;
+  }
+
   /* ---------- Mi cuenta ---------- */
   function cuenta() {
     const u = datos.usuario;
-    return h.tarjeta({ titulo: 'Mi cuenta', ic: 'user', cuerpo: `<dl class="kv"><dt>Nombre</dt><dd>${esc(u.nombre || '')}</dd><dt>Usuario</dt><dd class="mono">${esc(u.usuario)}</dd><dt>Rol</dt><dd>${esc(datos.rolInfo.nombre || u.rol)} · ${esc(datos.rolInfo.descripcion || '')}</dd></dl>
+    const admin = !!datos.rolInfo.configuracion;
+    const datosCuenta = h.tarjeta({ titulo: 'Mi cuenta', ic: 'user', cuerpo: `<dl class="kv"><dt>Nombre</dt><dd>${esc(u.nombre || '')}</dd><dt>Usuario</dt><dd class="mono">${esc(u.usuario)}</dd><dt>Rol</dt><dd>${esc(datos.rolInfo.nombre || u.rol)} · ${esc(datos.rolInfo.descripcion || '')}</dd></dl>
       ${datos.modo === 'servidor' ? `<button class="btn btn-sm mt" data-action="password">${icon('lock', 'i-sm')} Cambiar contraseña</button>` : ''}` });
+    let dos;
+    if (datos.modo !== 'servidor') {
+      dos = `<p class="small">En la demostración el código se muestra en la pantalla de ingreso. Con el servidor, cada ingreso se confirma con un código que llega a tu email o a tu celular.</p>`;
+    } else {
+      const canales = [u.email ? { id: 'email', ic: 'mail', destino: enmascarar('email', u.email), ok: u.emailVerificado } : null, u.celular ? { id: 'sms', ic: 'phone', destino: enmascarar('sms', u.celular), ok: u.celularVerificado } : null].filter(Boolean);
+      const actual = u.canalPreferido || (canales[0] && canales[0].id);
+      dos = `<p>${u.dosPasos ? ui.badge('Activa', 'cyan', true) : ui.badge('Desactivada', 'magenta', true)}</p>
+        ${canales.length ? `<dl class="kv mt">${canales.map((c) => `<dt>${NOMBRE_CANAL[c.id]}</dt><dd><span class="mono">${esc(c.destino)}</span> ${c.ok ? ui.badge('Verificado', 'cyan') : ui.badge('Sin verificar', 'outline')}</dd>`).join('')}</dl>` : '<p class="small mt">Todavía no tenés email ni celular cargado.</p>'}
+        ${canales.length > 1 ? `<div class="elegir-canal mt"><span class="label">Recibir el código por</span><div class="segs" role="radiogroup" aria-label="Recibir el código por">${canales.map((c) => `<label class="seg"><input type="radio" name="canal-preferido" value="${c.id}" data-change="canal-preferido"${c.id === actual ? ' checked' : ''}><span>${icon(c.ic, 'i-sm')} ${c.id === 'sms' ? 'SMS' : 'Email'}</span></label>`).join('')}</div></div>` : ''}
+        <p class="muted small mt">${admin ? 'Para cambiar tu email o celular, editá tu usuario en «Usuarios y roles».' : 'Para cambiar tu email o celular, pedíselo a Dirección.'}</p>`;
+    }
+    return `<div class="grid grid-2">${datosCuenta}${h.tarjeta({ titulo: 'Verificación en 2 pasos', ic: 'shield', cuerpo: dos })}</div>`;
   }
 
   SALUD.vistas.configuracion = {
@@ -191,13 +284,14 @@
         datos.puede('finanzas') || admin ? { id: 'categorias', label: 'Categorías y presupuesto', href: '#configuracion-categorias' } : null,
         admin || datos.puede('personal') ? { id: 'parametros', label: 'Tasas y alertas', href: '#configuracion-parametros' } : null,
         admin ? { id: 'usuarios', label: 'Usuarios y roles', href: '#configuracion-usuarios' } : null,
+        admin ? { id: 'seguridad', label: 'Seguridad', href: '#configuracion-seguridad' } : null,
         admin ? { id: 'actividad', label: 'Registro de actividad', href: '#configuracion-actividad' } : null,
         { id: 'ia', label: 'Asistente IA', href: '#configuracion-ia' },
         { id: 'respaldo', label: 'Datos y respaldo', href: '#configuracion-respaldo' },
         { id: 'cuenta', label: 'Mi cuenta', href: '#configuracion-cuenta' }
       ].filter(Boolean);
       const tab = tabs.some((t) => t.id === ctx.sub) ? ctx.sub : 'empresa';
-      const cuerpo = { empresa: () => empresa(admin), categorias: () => categorias(admin), parametros: () => parametros(admin), usuarios, actividad: () => actividad(ctx.state), ia: () => ia(admin), respaldo: () => respaldo(admin), cuenta }[tab]();
+      const cuerpo = { empresa: () => empresa(admin), categorias: () => categorias(admin), parametros: () => parametros(admin), usuarios, seguridad, actividad: () => actividad(ctx.state), ia: () => ia(admin), respaldo: () => respaldo(admin), cuenta }[tab]();
       return `${h.pagina({ titulo: 'Configuración', sub: admin ? 'Parámetros de la empresa, usuarios y datos.' : 'Tu usuario puede ver la configuración pero no modificarla.' })}${ui.tabs(tabs, tab)}${cuerpo}`;
     },
     acciones: {
@@ -240,6 +334,14 @@
         datos.api(`/api/usuarios/${encodeURIComponent(el.dataset.id)}`, { method: 'DELETE' }).then(() => { cache.usuarios = null; SALUD.app.render(); }).catch((e) => ui.toast(e.message, 'warn'));
       },
       'refrescar-act': () => { cache.actividad = null; SALUD.app.render(); },
+      'prueba-envio': (el) => {
+        const canal = el.dataset.canal;
+        el.disabled = true;
+        datos.api('/api/seguridad/prueba', { json: { canal } })
+          .then((r) => ui.toast(r.modo === 'consola' ? `${NOMBRE_CANAL[canal]} sin configurar: el mensaje de prueba quedó en la consola del servidor.` : `Prueba enviada a ${r.destino}. Revisá ${canal === 'sms' ? 'tu celular' : 'tu correo'}.`))
+          .catch((e) => ui.toast(e.message, 'warn'))
+          .finally(() => { el.disabled = false; });
+      },
       descargar: () => {
         if (datos.modo === 'servidor') root.location.href = '/api/respaldo';
         else util.download(`gestion-salud-demo-${h.hoy()}.json`, datos.exportar(), 'application/json');
@@ -249,7 +351,7 @@
         if (!f) return;
         try {
           const data = JSON.parse(await f.text());
-          if (data.version !== modelo.SCHEMA || !Array.isArray(data.movimientos)) throw new Error('El archivo no es un respaldo válido de Gestión Salud.');
+          if (data.version !== modelo.SCHEMA || !Array.isArray(data.movimientos)) throw new Error('El archivo no es un respaldo válido de Sistema de Gestión en Salud.');
           if (!(await ui.confirm({ title: 'Restaurar respaldo', message: `Se reemplazarán TODOS los datos actuales por los del respaldo del ${util.fmtDateTime(data.meta && data.meta.actualizado)}.`, confirmLabel: 'Restaurar', danger: true }))) return;
           datos.reemplazar(data);
           ui.toast('Respaldo restaurado.');
@@ -281,6 +383,11 @@
     },
     cambios: {
       naturaleza: (el) => { datos.setConfig({ categorias: datos.config().categorias.map((c) => (c.id === el.dataset.id ? Object.assign({}, c, { naturaleza: el.value }) : c)) }); ui.toast('Naturaleza actualizada: los reportes se recalcularon.'); },
+      'canal-preferido': (el) => {
+        datos.api('/api/mi-cuenta/canal', { json: { canal: el.value } })
+          .then((r) => { Object.assign(datos.usuario, r.usuario); cache.usuarios = null; cache.seguridad = null; ui.toast(`Listo: el código te va a llegar por ${el.value === 'sms' ? 'SMS' : 'email'}.`); })
+          .catch((e) => { ui.toast(e.message, 'warn'); SALUD.app.render(); });
+      },
       presupuesto: (el) => datos.setConfig({ categorias: datos.config().categorias.map((c) => (c.id === el.dataset.id ? Object.assign({}, c, { presupuesto: Number(el.value) || 0 }) : c)) })
     },
     entradas: { act: (el, e, ctx) => { ctx.state.qAct = el.value; cache.actividad = null; ctx.render(); } }

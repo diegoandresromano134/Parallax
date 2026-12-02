@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Gestión Salud · Vista: Asistente de IA (Claude)
+   Sistema de Gestión en Salud · Vista: Asistente de IA (Claude)
    Chat con respuestas en tiempo real. El asistente consulta los datos del
    sistema con herramientas (según el rol del usuario), hace cuentas y da
    recomendaciones. Las conversaciones quedan guardadas en el servidor.

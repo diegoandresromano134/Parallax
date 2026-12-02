@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Gestión Salud · Vista: Gastos fijos y variables
+   Sistema de Gestión en Salud · Vista: Gastos fijos y variables
    · Análisis: matriz categoría × mes, promedios y evolución.
    · Presupuesto: real contra presupuesto mensual por categoría.
    · Recurrentes: gastos fijos que se repiten cada mes (se generan solos).

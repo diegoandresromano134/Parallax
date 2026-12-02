@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Gestión Salud · Vista: Reportes
+   Sistema de Gestión en Salud · Vista: Reportes
    · Estado de resultados mensual (devengado) con apertura por categoría.
    · Resultado por unidad de negocio.
    · Flujo de fondos: percibido histórico y proyección semanal.

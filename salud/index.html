@@ -3,64 +3,158 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Gestión Salud · Ingresar</title>
-  <meta name="description" content="Ingreso al sistema de gestión contable, administrativa y comercial.">
+  <title>Sistema de Gestión en Salud · Ingresar</title>
+  <meta name="description" content="Ingreso al Sistema de Gestión en Salud: gestión contable, administrativa y comercial con verificación en 2 pasos.">
   <meta name="robots" content="noindex, nofollow">
-  <meta name="theme-color" content="#06090a">
+  <meta name="theme-color" content="#050809">
   <link rel="icon" href="img/icono.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Exo+2:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Michroma&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Sora:wght@500;600;700&family=Exo+2:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/base.css">
-  <link rel="stylesheet" href="css/salud.css">
+  <link rel="stylesheet" href="css/acceso.css">
 </head>
-<body class="metal salud login-page">
+<body class="acceso">
   <script src="js/lib/iconos.js"></script>
 
-  <main class="login-wrap">
-    <section class="login-brand" aria-hidden="true">
-      <img src="img/icono.svg" alt="" width="64" height="64" class="login-emblem">
-      <h2 class="login-claim display">Tu empresa de salud,<br><span class="neon-text">en números claros.</span></h2>
-      <ul class="login-perks">
-        <li><svg class="i i-sm"><use href="#i-scale"/></svg> Gastos fijos y variables reales, mes a mes</li>
-        <li><svg class="i i-sm"><use href="#i-receipt"/></svg> Facturas, cobranzas, cajas y bancos</li>
-        <li><svg class="i i-sm"><use href="#i-users"/></svg> Legajos del personal con recibos de haberes</li>
-        <li><svg class="i i-sm"><use href="#i-target"/></svg> CRM, afiliados, planes y consultorios</li>
-        <li><svg class="i i-sm"><use href="#i-sparkles"/></svg> Asistente de IA para consultas y consejos</li>
-      </ul>
-    </section>
+  <div class="acceso-fondo" aria-hidden="true">
+    <span class="aura aura-1"></span>
+    <span class="aura aura-2"></span>
+    <span class="aura aura-3"></span>
+    <span class="puntos"></span>
+  </div>
 
-    <section class="login-card card glow-border" aria-labelledby="login-title">
-      <p class="eyebrow">Gestión Salud</p>
-      <h1 class="login-title display" id="login-title">Ingresar</h1>
-      <p class="login-sub" id="login-sub">Usá el usuario y la contraseña que te dio la administración.</p>
+  <main class="acceso-wrap">
+    <header class="acceso-marca">
+      <svg class="pulso" viewBox="0 0 1200 160" preserveAspectRatio="none" aria-hidden="true">
+        <path class="pulso-base" d="M0 80 H420 l18 0 l14 -24 l18 50 l20 -86 l22 96 l16 -36 H1200"/>
+        <path class="pulso-luz" d="M0 80 H420 l18 0 l14 -24 l18 50 l20 -86 l22 96 l16 -36 H1200"/>
+      </svg>
+      <img class="acceso-logo" src="img/icono.svg" alt="" width="56" height="56">
+      <h1 class="acceso-titulo">Sistema de Gestión <span>en Salud</span></h1>
+    </header>
 
-      <div class="note is-magenta" id="login-msg" role="status" hidden></div>
+    <section class="acceso-card" aria-labelledby="titulo-paso">
+      <div class="aviso" id="aviso" role="status" hidden></div>
 
-      <form class="login-form" id="login-form" novalidate>
-        <div class="field">
-          <label for="lg-usuario">Usuario</label>
-          <input class="input" id="lg-usuario" name="usuario" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+      <!-- Paso 1: usuario y contraseña -->
+      <form class="paso" id="paso-ingreso" novalidate>
+        <h2 class="paso-titulo" id="titulo-paso">Ingresar</h2>
+        <div class="campo">
+          <label for="usuario">Usuario</label>
+          <div class="control">
+            <svg class="i" aria-hidden="true"><use href="#i-user"/></svg>
+            <input id="usuario" name="usuario" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+          </div>
         </div>
-        <div class="field">
-          <label for="lg-pass">Contraseña</label>
-          <input class="input" id="lg-pass" name="password" type="password" autocomplete="current-password" required>
+        <div class="campo">
+          <label for="clave">Contraseña</label>
+          <div class="control">
+            <svg class="i" aria-hidden="true"><use href="#i-lock"/></svg>
+            <input id="clave" name="clave" type="password" autocomplete="current-password" required>
+            <button type="button" class="ver-clave" data-ver="clave" aria-label="Mostrar contraseña" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-eye"/></svg></button>
+          </div>
         </div>
-        <p class="form-error" id="lg-error" role="alert" hidden></p>
-        <button class="btn btn-primary btn-lg btn-block" type="submit" id="lg-submit">Ingresar <svg class="i"><use href="#i-arrow-right"/></svg></button>
+        <p class="error" role="alert" hidden></p>
+        <button class="btn btn-primary btn-lg btn-block" type="submit">Ingresar <svg class="i" aria-hidden="true"><use href="#i-arrow-right"/></svg></button>
+        <button type="button" class="enlace centro" data-ir="recuperar">¿Olvidaste tu contraseña?</button>
       </form>
 
-      <div class="login-demo" id="login-demo" hidden>
-        <p><strong>Modo demostración.</strong> No hay servidor: los datos son de ejemplo y quedan en este navegador. Elegí con qué rol entrar para ver qué muestra el sistema a cada área:</p>
-        <div class="demo-roles">
-          <button type="button" class="btn btn-primary btn-sm" data-demo="admin">Dirección</button>
-          <button type="button" class="btn btn-sm" data-demo="contable">Contabilidad</button>
-          <button type="button" class="btn btn-sm" data-demo="rrhh">RR. HH.</button>
-          <button type="button" class="btn btn-sm" data-demo="comercial">Comercial</button>
-          <button type="button" class="btn btn-sm" data-demo="consulta">Solo lectura</button>
+      <!-- Paso 2: código de verificación -->
+      <form class="paso" id="paso-codigo" novalidate hidden>
+        <button type="button" class="volver" data-ir="ingreso"><svg class="i i-sm" aria-hidden="true"><use href="#i-chevron-left"/></svg> Volver</button>
+        <span class="paso-icono"><svg class="i" aria-hidden="true"><use href="#i-shield"/></svg></span>
+        <h2 class="paso-titulo">Verificación en 2 pasos</h2>
+        <p class="paso-sub" id="codigo-destino">Te enviamos un código de 6 dígitos.</p>
+        <div class="otp" data-otp="codigo" role="group" aria-label="Código de verificación de 6 dígitos"></div>
+        <p class="nota-demo" id="codigo-demo" hidden></p>
+        <p class="error" role="alert" hidden></p>
+        <button class="btn btn-primary btn-lg btn-block" type="submit">Verificar e ingresar</button>
+        <div class="acciones-codigo">
+          <button type="button" class="enlace" id="reenviar" disabled>Reenviar código</button>
+          <button type="button" class="enlace" id="otro-canal" hidden></button>
+          <button type="button" class="enlace" id="cambiar-destino" data-ir="alta" hidden>Usar otro email o celular</button>
         </div>
+      </form>
+
+      <!-- Alta del segundo paso (primer ingreso sin email ni celular) -->
+      <form class="paso" id="paso-alta" novalidate hidden>
+        <button type="button" class="volver" data-ir="ingreso"><svg class="i i-sm" aria-hidden="true"><use href="#i-chevron-left"/></svg> Volver</button>
+        <span class="paso-icono"><svg class="i" aria-hidden="true"><use href="#i-shield"/></svg></span>
+        <h2 class="paso-titulo">Activá la verificación en 2 pasos</h2>
+        <p class="paso-sub">Para proteger los datos de la empresa, cada ingreso se confirma con un código. ¿Dónde querés recibirlo?</p>
+        <div class="selector" role="radiogroup" aria-label="Medio para recibir el código">
+          <label><input type="radio" name="canal" value="email" checked><span><svg class="i i-sm" aria-hidden="true"><use href="#i-mail"/></svg> Email</span></label>
+          <label><input type="radio" name="canal" value="sms"><span><svg class="i i-sm" aria-hidden="true"><use href="#i-phone"/></svg> SMS al celular</span></label>
+        </div>
+        <div class="campo">
+          <label for="destino" id="destino-label">Tu email</label>
+          <div class="control">
+            <svg class="i" aria-hidden="true" id="destino-icono"><use href="#i-mail"/></svg>
+            <input id="destino" name="destino" type="email" autocomplete="email" required>
+          </div>
+        </div>
+        <p class="error" role="alert" hidden></p>
+        <button class="btn btn-primary btn-lg btn-block" type="submit">Enviar código</button>
+      </form>
+
+      <!-- ¿Olvidaste tu contraseña? -->
+      <form class="paso" id="paso-recuperar" novalidate hidden>
+        <button type="button" class="volver" data-ir="ingreso"><svg class="i i-sm" aria-hidden="true"><use href="#i-chevron-left"/></svg> Volver</button>
+        <span class="paso-icono"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg></span>
+        <h2 class="paso-titulo">Recuperar la contraseña</h2>
+        <p class="paso-sub">Escribí tu usuario o tu email. Te vamos a enviar un código al email o al celular registrados.</p>
+        <div class="campo">
+          <label for="recuperar-usuario">Usuario o email</label>
+          <div class="control">
+            <svg class="i" aria-hidden="true"><use href="#i-user"/></svg>
+            <input id="recuperar-usuario" name="usuario" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+          </div>
+        </div>
+        <p class="error" role="alert" hidden></p>
+        <button class="btn btn-primary btn-lg btn-block" type="submit">Enviar código</button>
+      </form>
+
+      <!-- Nueva contraseña -->
+      <form class="paso" id="paso-nueva" novalidate hidden>
+        <button type="button" class="volver" data-ir="recuperar"><svg class="i i-sm" aria-hidden="true"><use href="#i-chevron-left"/></svg> Volver</button>
+        <h2 class="paso-titulo">Elegí una nueva contraseña</h2>
+        <p class="paso-sub">Si los datos coinciden con un usuario, le enviamos un código de 6 dígitos a su email o celular. Vence en 10 minutos.</p>
+        <div class="otp" data-otp="nueva" role="group" aria-label="Código de 6 dígitos"></div>
+        <p class="nota-demo" id="nueva-demo" hidden></p>
+        <div class="campo">
+          <label for="nueva-clave">Nueva contraseña</label>
+          <div class="control">
+            <svg class="i" aria-hidden="true"><use href="#i-lock"/></svg>
+            <input id="nueva-clave" type="password" autocomplete="new-password" minlength="10" required>
+            <button type="button" class="ver-clave" data-ver="nueva-clave" aria-label="Mostrar contraseña" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-eye"/></svg></button>
+          </div>
+          <div class="fuerza" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+          <span class="ayuda" id="fuerza-texto">Al menos 10 caracteres. Combiná letras, números y símbolos.</span>
+        </div>
+        <div class="campo">
+          <label for="repetir-clave">Repetila</label>
+          <div class="control">
+            <svg class="i" aria-hidden="true"><use href="#i-lock"/></svg>
+            <input id="repetir-clave" type="password" autocomplete="new-password" required>
+          </div>
+        </div>
+        <p class="error" role="alert" hidden></p>
+        <button class="btn btn-primary btn-lg btn-block" type="submit">Cambiar la contraseña</button>
+        <div class="acciones-codigo"><button type="button" class="enlace" id="reenviar-recuperar" disabled>Reenviar código</button></div>
+      </form>
+
+      <!-- Listo -->
+      <div class="paso" id="paso-listo" hidden>
+        <span class="paso-icono ok"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg></span>
+        <h2 class="paso-titulo">Contraseña actualizada</h2>
+        <p class="paso-sub" id="listo-texto">Ya podés ingresar con tu nueva contraseña. Por seguridad, se cerraron las sesiones abiertas en otros dispositivos.</p>
+        <button class="btn btn-primary btn-lg btn-block" type="button" data-ir="ingreso">Ir a ingresar</button>
       </div>
     </section>
+
+    <p class="acceso-pie"><svg class="i i-sm" aria-hidden="true"><use href="#i-lock"/></svg> Conexión segura · Verificación en 2 pasos por email o SMS</p>
+    <p class="acceso-demo" id="acceso-demo" hidden></p>
   </main>
 
   <script src="js/core/modelo.js"></script>

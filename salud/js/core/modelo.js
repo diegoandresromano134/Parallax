@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Gestión Salud · Modelo de datos, roles y permisos
+   Sistema de Gestión en Salud · Modelo de datos, roles y permisos
    ---------------------------------------------------------------------------
    Lo usan el navegador y el servidor (Node), para que ambos apliquen
    exactamente las mismas reglas:

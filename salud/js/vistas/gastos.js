@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Gestión Salud · Vista: Facturas de gastos (cuentas por pagar)
+   Sistema de Gestión en Salud · Vista: Facturas de gastos (cuentas por pagar)
    Carga de comprobantes de proveedores y obligaciones, lectura automática
    con IA (PDF o foto), pagos parciales o totales y libro IVA Compras.
    ========================================================================== */

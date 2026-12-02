@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Gestión Salud · Gráficos SVG (sin dependencias)
+   Sistema de Gestión en Salud · Gráficos SVG (sin dependencias)
    ---------------------------------------------------------------------------
    Columnas (agrupadas o apiladas), líneas con área, anillo y barras
    horizontales. Especificación visual común:

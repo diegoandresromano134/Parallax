@@ -1,4 +1,6 @@
-# Gestión Salud · Sistema de gestión contable, administrativa y comercial
+# Sistema de Gestión en Salud
+
+Gestión contable, administrativa y comercial.
 
 Sistema web para una empresa de salud que trabaja en **medicina prepaga**, **administración de consultorios médicos** y **venta de planes de salud**. Funciona por internet, con usuarios por área, y trae un **asistente de IA (Claude)** que consulta los datos reales de la empresa para responder preguntas, armar estadísticas, hacer cuentas y dar consejos financieros.
 
@@ -42,7 +44,7 @@ Tablero que se adapta al rol: ingresos, egresos, resultado, **siniestralidad**, 
 
 ### Organización
 - **Agenda y tareas.** Todo lo que vence en un solo lugar (pagos, cobranzas, matrículas, contratos, seguimientos del CRM) y tareas del equipo.
-- **Configuración.** Datos de la empresa y su documentación; categorías **fijas o variables** y presupuesto; unidades de negocio; tasas de aportes y contribuciones; alertas; **usuarios y roles**; **registro de actividad**; estado y uso del asistente; respaldo, restauración y vaciado de la base.
+- **Configuración.** Datos de la empresa y su documentación; categorías **fijas o variables** y presupuesto; unidades de negocio; tasas de aportes y contribuciones; alertas; **usuarios y roles** (con email y celular para la verificación en 2 pasos); **seguridad** (estado del envío de códigos por email y SMS, con prueba de envío); **registro de actividad**; estado y uso del asistente; respaldo, restauración y vaciado de la base.
 
 ## Asistente de IA (Claude)
 
@@ -70,11 +72,11 @@ Requiere [Node.js](https://nodejs.org) 20 o superior.
 
 ```bash
 cd salud
-npm install                      # instala el SDK de Claude (@anthropic-ai/sdk)
-SALUD_ADMIN_PASSWORD='una-clave-larga' ANTHROPIC_API_KEY='sk-ant-…' npm start
+npm install                      # instala el SDK de Claude y el envío de emails
+SALUD_ADMIN_PASSWORD='una-clave-larga' SALUD_ADMIN_EMAIL='direccion@tuempresa.com.ar' ANTHROPIC_API_KEY='sk-ant-…' npm start
 ```
 
-Entrá a `http://localhost:3100`. Si no definís `SALUD_ADMIN_PASSWORD`, el servidor crea el usuario `admin` con una contraseña aleatoria y la muestra **una sola vez** en la consola. La base arranca vacía: desde *Configuración → Datos y respaldo* podés cargar los datos de demostración para conocer el sistema y después vaciarla para empezar con los datos reales.
+Entrá a `http://localhost:3100`. Si no definís `SALUD_ADMIN_PASSWORD`, el servidor crea el usuario `admin` con una contraseña aleatoria y la muestra **una sola vez** en la consola. Después de la contraseña, el sistema pide el **código de verificación**: mientras no configures el email o los SMS (ver abajo), el código aparece en la consola del servidor. La base arranca vacía: desde *Configuración → Datos y respaldo* podés cargar los datos de demostración para conocer el sistema y después vaciarla para empezar con los datos reales.
 
 ### Variables de entorno
 
@@ -83,14 +85,38 @@ Entrá a `http://localhost:3100`. Si no definís `SALUD_ADMIN_PASSWORD`, el serv
 | `PORT` | Puerto | `3100` |
 | `SALUD_DATA_DIR` | Carpeta de datos (base, usuarios, archivos, conversaciones, respaldos) | `salud/data` |
 | `SALUD_ADMIN_USER` / `SALUD_ADMIN_PASSWORD` | Usuario de dirección inicial | `admin` / aleatoria |
+| `SALUD_ADMIN_EMAIL` / `SALUD_ADMIN_CELULAR` | Email o celular del usuario inicial, para el código de verificación (si no se definen, se piden en el primer ingreso) | — |
+| `SALUD_DOS_PASOS` | `0` desactiva la verificación en 2 pasos (no recomendado) | activa |
+| `SALUD_SMTP_HOST` / `SALUD_SMTP_PORT` | Servidor de correo saliente para enviar los códigos por email | — / `587` |
+| `SALUD_SMTP_SEGURO` | `1` si el servidor usa SSL directo (puerto 465) | — |
+| `SALUD_SMTP_USUARIO` / `SALUD_SMTP_CLAVE` | Usuario y contraseña del correo (en Gmail, una *contraseña de aplicación*) | — |
+| `SALUD_SMTP_REMITENTE` | Dirección que figura como remitente | el usuario SMTP |
+| `TWILIO_ACCOUNT_SID` / `TWILIO_AUTH_TOKEN` | Cuenta de [Twilio](https://www.twilio.com) para enviar los códigos por SMS | — |
+| `TWILIO_FROM` o `TWILIO_MESSAGING_SERVICE_SID` | Número que envía los SMS, o servicio de mensajería de Twilio | — |
 | `SALUD_COOKIE_SECURE` | `1` para cookie segura (obligatorio con HTTPS) | — |
 | `ANTHROPIC_API_KEY` | Clave de la API de Claude ([console.anthropic.com](https://console.anthropic.com)) para activar el asistente | — |
 | `SALUD_IA_MODELO` | Modelo de Claude | `claude-opus-5-5` |
 | `SALUD_IA_ESFUERZO` | Profundidad de razonamiento: `low`, `medium`, `high`, `xhigh`, `max` | `medium` |
 
+### Verificación en 2 pasos (email o SMS)
+
+Cada ingreso se confirma con un **código de 6 dígitos** que llega por email o por SMS, según lo que elija cada usuario:
+
+- El código vence a los **10 minutos**, sirve **una sola vez** y se bloquea después de **5 intentos** fallidos. Se puede reenviar cada 30 segundos.
+- Si un usuario todavía no tiene email ni celular, en su primer ingreso elige dónde recibir el código y lo verifica en ese momento.
+- **¿Olvidaste tu contraseña?** envía un código al email o celular registrado. Al cambiar la contraseña se cierran las sesiones abiertas. La respuesta es siempre la misma, exista o no el usuario, para no revelar quién tiene cuenta.
+- Dirección carga el email y el celular de cada usuario en *Configuración → Usuarios y roles*, y en *Configuración → Seguridad* ve si el envío está configurado y puede mandarse una **prueba**. Cada usuario elige por dónde recibir el código en *Configuración → Mi cuenta*.
+
+Para configurar el envío:
+
+- **Email (Gmail o Google Workspace):** `SALUD_SMTP_HOST=smtp.gmail.com`, `SALUD_SMTP_USUARIO=tu-cuenta@gmail.com`, `SALUD_SMTP_CLAVE=` una [contraseña de aplicación](https://myaccount.google.com/apppasswords) (no la contraseña normal). **Microsoft 365:** `smtp.office365.com`. También sirve el correo de tu hosting.
+- **SMS:** creá una cuenta en Twilio, comprá o verificá un número que pueda enviar SMS a Argentina y definí `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` y `TWILIO_FROM`. Los celulares se guardan en formato internacional (`+54 9 11 2345-6789`); se pueden escribir con o sin 0 y 15.
+
+Mientras un medio no esté configurado, los códigos de ese medio se escriben en la consola del servidor, para poder ponerlo en marcha.
+
 ### Modo demostración (sin servidor)
 
-Publicando esta carpeta en un servidor estático cualquiera (por ejemplo GitHub Pages) y abriendo `index.html`, el sistema funciona con datos de ejemplo guardados en el navegador y permite entrar con cada rol para ver qué muestra a cada área. El asistente de IA necesita el servidor.
+Publicando esta carpeta en un servidor estático cualquiera (por ejemplo GitHub Pages) y abriendo `index.html`, el sistema funciona con datos de ejemplo guardados en el navegador y permite entrar con cada rol para ver qué muestra a cada área (usuarios `direccion`, `contable`, `rrhh`, `comercial` o `consulta`, contraseña `demo1234`; el código de verificación se muestra en la pantalla). El asistente de IA necesita el servidor.
 
 ### Publicarlo en internet
 
@@ -104,7 +130,8 @@ La carpeta de datos está excluida del repositorio: ahí viven datos personales,
 
 ## Seguridad
 
-- Contraseñas cifradas con scrypt, sesión en cookie `HttpOnly` y `SameSite=Strict`, límite de intentos de ingreso.
+- **Verificación en 2 pasos** por email o SMS en cada ingreso, y recuperación de contraseña con código.
+- Contraseñas cifradas con scrypt, códigos guardados solo como hash, sesión en cookie `HttpOnly` y `SameSite=Strict`, límite de intentos de ingreso y de envíos de códigos.
 - Permisos por rol verificados en el servidor para datos, operaciones, archivos y herramientas del asistente.
 - Protección contra CSRF (mismo origen), política de seguridad de contenido (CSP) y encabezados de seguridad.
 - Solo se publican las páginas, estilos, scripts e imágenes de la aplicación: nunca la base, el servidor, las pruebas ni las dependencias.
@@ -133,8 +160,9 @@ Las tasas de aportes y contribuciones, las alícuotas de IVA de los planes y los
 
 ```
 salud/
-  index.html · panel.html       Ingreso y panel
+  index.html · panel.html       Ingreso (con verificación en 2 pasos) y panel
   css/base.css                  Tokens (colores, tipografía), botones, formularios, badges y avisos
+  css/acceso.css                Pantalla de ingreso
   css/panel.css                 Estructura del panel: menú, barra superior, tablas, ventanas, fichas
   css/salud.css                 Componentes del sistema: gráficos, matriz, CRM, legajo, asistente
   img/icono.svg                 Ícono de la aplicación
@@ -147,8 +175,10 @@ salud/
   js/core/datos.js              Datos, sesión y archivos en el navegador (servidor o demo)
   js/ayudantes.js · graficos.js Formatos, adjuntos, Markdown y gráficos SVG
   js/vistas/                    Pantallas (inicio, finanzas, personal, comercial, IA, configuración)
+  js/ingreso.js                 Ingreso, código de verificación y recuperación de contraseña
   js/app.js                     Enrutador y armazón
   server/server.js              Servidor (Node.js)
+  server/mensajeria.js          Envío de códigos por email (SMTP) y SMS (Twilio)
   server/agente.js              Asistente de IA: herramientas, bucle con streaming y lectura de facturas
   test/                         Pruebas (npm test)
 ```

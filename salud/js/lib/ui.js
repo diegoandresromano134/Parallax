@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Gestión Salud · Componentes de interfaz
+   Sistema de Gestión en Salud · Componentes de interfaz
    Ventanas (modal), confirmación, avisos, formularios y tablas declarativas,
    indicadores, pestañas, selector de período y tooltip de los gráficos.
    ========================================================================== */

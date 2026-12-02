@@ -1,0 +1,218 @@
+/* ==========================================================================
+   Sistema de Gestión en Salud · Pantalla de ingreso
+   Composición centrada: el nombre del sistema grande arriba y una tarjeta
+   de vidrio con los pasos (ingreso, código, alta del segundo paso y
+   recuperación). Fondo con auras suaves, puntos y una línea de pulso.
+   Los tokens (colores, radios, sombras) vienen de base.css.
+   ========================================================================== */
+
+.acceso {
+  --titulo: "Sora", "Exo 2", system-ui, sans-serif;
+  --vidrio: rgba(13, 19, 20, 0.72);
+  --vidrio-borde: rgba(255, 255, 255, 0.09);
+  --campo: rgba(4, 8, 9, 0.55);
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: #050809;
+  color: var(--text);
+  overflow-x: hidden;
+}
+
+/* ---------- Fondo ---------- */
+.acceso-fondo { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
+.aura { position: absolute; border-radius: 50%; filter: blur(70px); opacity: 0.55; will-change: transform; }
+.aura-1 { width: 620px; height: 620px; left: -160px; top: -200px; background: radial-gradient(circle, rgba(62, 230, 196, 0.55), rgba(62, 230, 196, 0) 70%); animation: deriva-1 26s ease-in-out infinite alternate; }
+.aura-2 { width: 560px; height: 560px; right: -180px; top: 8%; background: radial-gradient(circle, rgba(141, 155, 255, 0.5), rgba(141, 155, 255, 0) 70%); animation: deriva-2 32s ease-in-out infinite alternate; }
+.aura-3 { width: 520px; height: 520px; left: 30%; bottom: -260px; background: radial-gradient(circle, rgba(240, 113, 138, 0.32), rgba(240, 113, 138, 0) 70%); animation: deriva-3 38s ease-in-out infinite alternate; }
+@keyframes deriva-1 { to { transform: translate(120px, 90px) scale(1.08); } }
+@keyframes deriva-2 { to { transform: translate(-110px, 70px) scale(0.94); } }
+@keyframes deriva-3 { to { transform: translate(-90px, -60px) scale(1.1); } }
+.puntos {
+  position: absolute; inset: 0;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.11) 1px, transparent 1.2px);
+  background-size: 26px 26px;
+  -webkit-mask-image: radial-gradient(ellipse 70% 60% at 50% 30%, #000 20%, transparent 75%);
+  mask-image: radial-gradient(ellipse 70% 60% at 50% 30%, #000 20%, transparent 75%);
+}
+/* Línea de pulso: cruza la pantalla a la altura del centro del ícono (que la tapa) y late a su izquierda */
+.pulso { position: absolute; left: 50%; top: -27px; width: 100vw; max-width: none; height: 110px; transform: translateX(-50%); pointer-events: none; z-index: 0; }
+.pulso path { fill: none; stroke-width: 1.6; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
+.pulso-base { stroke: rgba(62, 230, 196, 0.12); }
+.pulso-luz { stroke: rgba(62, 230, 196, 0.75); stroke-dasharray: 160 1400; stroke-dashoffset: 1560; animation: latido 5.5s cubic-bezier(0.45, 0, 0.25, 1) infinite; filter: drop-shadow(0 0 6px rgba(62, 230, 196, 0.6)); }
+@keyframes latido { to { stroke-dashoffset: 0; } }
+
+/* ---------- Composición ---------- */
+.acceso-wrap {
+  position: relative;
+  z-index: 1;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(22px, 4vh, 40px);
+  padding-block: clamp(28px, 6vh, 72px);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+
+.acceso-marca { position: relative; display: flex; flex-direction: column; align-items: center; gap: 18px; text-align: center; max-width: 960px; }
+.acceso-titulo { position: relative; z-index: 1; }
+.acceso-logo { position: relative; z-index: 1; width: 56px; height: 56px; filter: drop-shadow(0 0 22px rgba(62, 230, 196, 0.45)); animation: aparecer 0.8s var(--ease) both; }
+.acceso-titulo {
+  font-family: var(--titulo);
+  font-weight: 600;
+  font-size: clamp(2.3rem, 6.4vw, 4.6rem);
+  line-height: 1.04;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+  color: #f2f7f6;
+  animation: aparecer 0.9s 0.05s var(--ease) both;
+}
+.acceso-titulo span {
+  display: block;
+  background: linear-gradient(100deg, #3ee6c4 10%, #8d9bff 60%, #b8a4ff 90%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+@keyframes aparecer { from { opacity: 0; transform: translateY(12px); } }
+
+/* ---------- Tarjeta de vidrio ---------- */
+.acceso-card {
+  position: relative;
+  width: min(440px, 100%);
+  padding: clamp(24px, 4vw, 34px);
+  border-radius: 26px;
+  background: var(--vidrio);
+  border: 1px solid var(--vidrio-borde);
+  box-shadow: 0 40px 90px -30px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  -webkit-backdrop-filter: blur(22px) saturate(140%);
+  backdrop-filter: blur(22px) saturate(140%);
+  animation: aparecer 0.9s 0.12s var(--ease) both;
+}
+.acceso-card::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(150deg, rgba(62, 230, 196, 0.55), rgba(255, 255, 255, 0.02) 38%, rgba(255, 255, 255, 0.02) 70%, rgba(141, 155, 255, 0.45));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+
+.paso { display: flex; flex-direction: column; gap: 16px; }
+.paso[hidden] { display: none; }
+.paso-titulo { font-family: var(--titulo); font-size: 1.35rem; font-weight: 600; letter-spacing: -0.01em; line-height: 1.25; }
+.paso-sub { color: var(--text-2); font-size: 0.95rem; line-height: 1.55; margin-top: -6px; }
+.paso-sub strong { color: var(--text); font-weight: 600; }
+.paso-icono {
+  display: grid; place-items: center; width: 48px; height: 48px; border-radius: 15px;
+  color: var(--cyan); background: rgba(62, 230, 196, 0.1); border: 1px solid rgba(62, 230, 196, 0.25);
+}
+.paso-icono .i { width: 24px; height: 24px; }
+.paso-icono.ok { color: #04110e; background: var(--cyan); border-color: transparent; box-shadow: 0 0 30px rgba(62, 230, 196, 0.45); }
+
+/* ---------- Campos ---------- */
+.campo { display: flex; flex-direction: column; gap: 7px; }
+.campo > label { font-size: 0.8rem; font-weight: 600; letter-spacing: 0.04em; color: var(--text-2); }
+.control { position: relative; display: flex; align-items: center; }
+.control > .i { position: absolute; left: 15px; color: var(--muted); pointer-events: none; transition: color 0.2s; }
+.control input {
+  width: 100%;
+  height: 52px;
+  padding: 0 48px 0 46px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: var(--campo);
+  color: var(--text);
+  font: inherit;
+  font-size: 1rem;
+  transition: border-color 0.2s, box-shadow 0.2s, background 0.2s;
+}
+.control input::placeholder { color: var(--faint); }
+.control input:hover { border-color: rgba(255, 255, 255, 0.2); }
+.control input:focus { outline: none; border-color: var(--cyan); background: rgba(4, 8, 9, 0.75); box-shadow: 0 0 0 4px rgba(62, 230, 196, 0.14); }
+.control:focus-within > .i { color: var(--cyan); }
+.control input[aria-invalid="true"] { border-color: var(--magenta); box-shadow: 0 0 0 4px rgba(240, 113, 138, 0.14); }
+.ver-clave {
+  position: absolute; right: 6px; width: 40px; height: 40px; border-radius: 11px;
+  display: grid; place-items: center; border: 0; background: transparent; color: var(--muted);
+}
+.ver-clave:hover { color: var(--text); background: rgba(255, 255, 255, 0.06); }
+.ver-clave[aria-pressed="true"] { color: var(--cyan); }
+.ayuda { font-size: 0.78rem; color: var(--muted); }
+
+.fuerza { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; margin-top: 2px; }
+.fuerza span { height: 4px; border-radius: 4px; background: rgba(255, 255, 255, 0.09); transition: background 0.25s; }
+.fuerza[data-nivel="1"] span:nth-child(-n + 1) { background: var(--magenta); }
+.fuerza[data-nivel="2"] span:nth-child(-n + 2) { background: var(--amber); }
+.fuerza[data-nivel="3"] span:nth-child(-n + 3) { background: #8fd8a8; }
+.fuerza[data-nivel="4"] span { background: var(--cyan); }
+
+/* Selector email / SMS */
+.selector { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 5px; border-radius: 15px; background: var(--campo); border: 1px solid rgba(255, 255, 255, 0.1); }
+.selector label { position: relative; cursor: pointer; }
+.selector input { position: absolute; opacity: 0; pointer-events: none; }
+.selector span { display: flex; align-items: center; justify-content: center; gap: 8px; height: 42px; border-radius: 11px; font-size: 0.9rem; font-weight: 600; color: var(--text-2); transition: background 0.2s, color 0.2s; }
+.selector input:checked + span { background: rgba(62, 230, 196, 0.14); color: var(--text); box-shadow: inset 0 0 0 1px rgba(62, 230, 196, 0.4); }
+.selector input:focus-visible + span { outline: 2px solid var(--cyan); outline-offset: 2px; }
+
+/* Código de 6 dígitos */
+.otp { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: clamp(6px, 2vw, 10px); }
+.otp input {
+  width: 100%;
+  height: clamp(52px, 14vw, 62px);
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: var(--campo);
+  color: #fff;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: clamp(1.35rem, 5vw, 1.7rem);
+  font-weight: 500;
+  caret-color: var(--cyan);
+  transition: border-color 0.2s, box-shadow 0.2s, transform 0.15s;
+}
+.otp input:focus { outline: none; border-color: var(--cyan); box-shadow: 0 0 0 4px rgba(62, 230, 196, 0.14); transform: translateY(-1px); }
+.otp input.lleno { border-color: rgba(62, 230, 196, 0.45); }
+.otp.con-error input { border-color: var(--magenta); animation: temblor 0.35s; }
+@keyframes temblor { 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
+
+/* ---------- Mensajes y enlaces ---------- */
+.error { padding: 11px 14px; border-radius: 12px; font-size: 0.9rem; color: #ffc2cd; background: rgba(240, 113, 138, 0.1); border: 1px solid rgba(240, 113, 138, 0.3); }
+.aviso { margin-bottom: 18px; padding: 11px 14px; border-radius: 12px; font-size: 0.9rem; color: var(--text-2); background: rgba(62, 230, 196, 0.07); border: 1px solid rgba(62, 230, 196, 0.25); }
+.nota-demo { padding: 10px 14px; border-radius: 12px; font-size: 0.88rem; color: #f6dba6; background: rgba(242, 192, 99, 0.08); border: 1px dashed rgba(242, 192, 99, 0.4); }
+.nota-demo strong { font-family: var(--font-mono); letter-spacing: 0.15em; color: #fff; }
+.enlace { border: 0; background: none; padding: 4px 2px; font: inherit; font-size: 0.9rem; font-weight: 600; color: var(--cyan); cursor: pointer; border-radius: 6px; }
+.enlace:hover { text-decoration: underline; text-underline-offset: 3px; }
+.enlace:disabled { color: var(--muted); cursor: default; text-decoration: none; }
+.enlace.centro { align-self: center; }
+.volver { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; border: 0; background: none; padding: 4px 6px 4px 0; color: var(--muted); font: inherit; font-size: 0.86rem; cursor: pointer; }
+.volver:hover { color: var(--text); }
+.acciones-codigo { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 18px; }
+.btn-lg { min-height: 54px; border-radius: 15px; font-size: 1rem; }
+.btn[aria-busy="true"] { opacity: 0.7; pointer-events: none; }
+.btn[aria-busy="true"]::after { content: ""; width: 16px; height: 16px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: girar 0.7s linear infinite; }
+@keyframes girar { to { transform: rotate(360deg); } }
+
+.acceso-pie { font-size: 0.82rem; line-height: 1.5; color: var(--muted); text-align: center; text-wrap: balance; }
+.acceso-pie .i { display: inline-block; vertical-align: -3px; margin-right: 6px; color: var(--cyan); }
+.acceso-demo { max-width: 440px; text-align: center; font-size: 0.82rem; line-height: 1.5; color: #f6dba6; }
+.acceso-demo strong { font-family: var(--font-mono); font-weight: 500; color: #fff; }
+
+/* ---------- Celular ---------- */
+@media (max-width: 520px) {
+  .acceso-card { border-radius: 22px; }
+  .acceso-logo { width: 46px; height: 46px; }
+  .aura { filter: blur(56px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aura, .pulso-luz, .acceso-logo, .acceso-titulo, .acceso-card { animation: none !important; }
+  .pulso-luz { stroke-dasharray: none; stroke: rgba(62, 230, 196, 0.3); }
+}

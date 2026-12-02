@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Gestión Salud · Vista: Agenda de vencimientos y tareas
+   Sistema de Gestión en Salud · Vista: Agenda de vencimientos y tareas
    Reúne todo lo que tiene fecha: pagos, cobros, matrículas, contratos de
    consultorios, seguimientos del CRM y tareas. Cada rol ve lo suyo.
    ========================================================================== */

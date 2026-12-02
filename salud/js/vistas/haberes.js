@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Gestión Salud · Vista: Recibos de haberes
+   Sistema de Gestión en Salud · Vista: Recibos de haberes
    · Carga de recibos por persona y período (bruto, aportes, neto,
      contribuciones y costo), con cálculo automático según las tasas.
    · PDF del recibo adjunto a cada uno; subida masiva que reconoce a cada

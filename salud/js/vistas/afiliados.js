@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Gestión Salud · Vista: Afiliados (padrón de socios)
+   Sistema de Gestión en Salud · Vista: Afiliados (padrón de socios)
    Titular, grupo familiar, plan, cuota por franja de edad, convenios
    corporativos, medio de pago, estado de cuenta, altas y bajas.
    ========================================================================== */
