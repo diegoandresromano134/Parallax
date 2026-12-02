@@ -1,0 +1,45 @@
+/* ==========================================================================
+   Sistema de Gestión en Salud · Firma del afiliado (página pública, celular primero)
+   ========================================================================== */
+body.firma { background: var(--bg, #050809); color: var(--text, #e8eef0); min-height: 100vh; }
+.firma-hoja { max-width: 620px; margin: 0 auto; padding: 22px max(16px, env(safe-area-inset-right, 0px)) 48px max(16px, env(safe-area-inset-left, 0px)); display: grid; gap: 18px; }
+.firma-cab { display: flex; align-items: center; gap: 12px; }
+.firma-cab small { color: var(--muted); font-size: 12px; }
+.firma-cab h1 { margin: 0; font-size: 22px; }
+.firma-intro { margin: 0; line-height: 1.55; }
+.firma-datos { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.firma-datos div { padding: 10px 12px; border-radius: 12px; background: var(--surface-2); }
+.firma-datos dt { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+.firma-datos dd { margin: 2px 0 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.firma-paso { display: grid; gap: 10px; padding: 16px; border-radius: 16px; border: 1px solid var(--border, rgba(255, 255, 255, 0.1)); }
+.firma-paso.is-bloqueado { opacity: 0.45; pointer-events: none; }
+.firma-paso h2 { margin: 0; font-size: 16px; display: flex; gap: 10px; align-items: center; }
+.firma-paso h2 span { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--cyan, #3ee6c4); color: #04110e; font-size: 13px; }
+.firma-docs { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.firma-docs li { display: grid; gap: 2px; }
+.firma-docs a { color: var(--cyan, #3ee6c4); font-weight: 600; }
+.firma-docs small { color: var(--muted); font-size: 11px; }
+.firma-ok { color: var(--cyan, #3ee6c4); font-size: 12px; }
+.firma-btn { border: 0; border-radius: 12px; padding: 13px 18px; background: var(--cyan, #3ee6c4); color: #04110e; font: 700 15px var(--font-ui, system-ui); cursor: pointer; }
+.firma-btn:disabled { opacity: 0.4; cursor: default; }
+.firma-btn-sec { border: 1px solid var(--border, rgba(255, 255, 255, 0.15)); border-radius: 12px; padding: 10px 14px; background: transparent; color: inherit; font: 600 13px var(--font-ui, system-ui); cursor: pointer; justify-self: start; }
+.firma-link { border: 0; background: none; color: var(--cyan, #3ee6c4); font: 600 13px var(--font-ui, system-ui); cursor: pointer; padding: 0; justify-self: start; }
+.firma-campo { display: grid; gap: 4px; font-size: 13px; }
+.firma-campo input { font: 600 22px var(--font-mono, monospace); letter-spacing: 0.3em; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border, rgba(255, 255, 255, 0.15)); background: var(--surface, rgba(255, 255, 255, 0.04)); color: inherit; max-width: 220px; }
+.firma-campo input::placeholder { font: 500 15px var(--font-ui, system-ui); letter-spacing: 0; }
+.firma-trazo { width: 100%; max-width: 100%; aspect-ratio: 640 / 220; border-radius: 14px; background: rgba(255, 255, 255, 0.04); border: 1px dashed rgba(62, 230, 196, 0.5); touch-action: none; cursor: crosshair; }
+.firma-fila { display: flex; justify-content: space-between; align-items: center; }
+.firma-extras { display: grid; gap: 8px; }
+.firma-extras video { width: 160px; border-radius: 12px; transform: scaleX(-1); }
+.firma-selfie { width: 120px; border-radius: 12px; }
+.firma-check { display: flex; gap: 10px; align-items: flex-start; font-size: 13px; line-height: 1.45; }
+.firma-check input { margin-top: 3px; accent-color: var(--cyan, #3ee6c4); width: 18px; height: 18px; flex: none; }
+.firma-nota { margin: 0; font-size: 12px; color: var(--muted); }
+.firma-aviso { margin: 0; padding: 10px 12px; border-radius: 12px; background: rgba(255, 93, 108, 0.12); border: 1px solid rgba(255, 93, 108, 0.35); font-size: 13px; }
+.firma-pie { font-size: 11.5px; color: var(--muted); line-height: 1.6; overflow-wrap: anywhere; }
+.firma-listo, .firma-error { display: grid; gap: 12px; justify-items: center; text-align: center; padding: 40px 0; }
+.firma-check-grande { display: grid; place-items: center; width: 72px; height: 72px; border-radius: 50%; background: var(--cyan, #3ee6c4); color: #04110e; font-size: 36px; font-weight: 700; }
+.firma-constancia { text-align: left; display: grid; gap: 4px; margin: 0; padding: 14px; border-radius: 12px; background: var(--surface-2); width: 100%; }
+.firma-constancia dt { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+.firma-constancia dd { margin: 0 0 8px; font-size: 12px; overflow-wrap: anywhere; }
+@media (max-width: 480px) { .firma-datos { grid-template-columns: 1fr; } }

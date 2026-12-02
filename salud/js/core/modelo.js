@@ -292,6 +292,8 @@
       else if (c === 'ausencias' && !salud) out[c] = list.map((a) => { const x = {}; AUSENCIA_BASICA.forEach((k) => { if (a[k] !== undefined) x[k] = a[k]; }); x.conCertificado = !!a.certificadoId; return x; });
       else out[c] = list;
     });
+    // El broker cotiza: recibe la lista de planes vigentes (sin el resto de Comercial)
+    if ((rolDe(rol) || {}).broker) out.planes = (Array.isArray(db.planes) ? db.planes : []).filter((p) => p.activo !== false);
     // Las firmas de sus liquidaciones las ve Prestacional, y las de sus compras, Finanzas
     if (!out.firmas && (puede(rol, 'prestacional') || puede(rol, 'finanzas'))) {
       out.firmas = (Array.isArray(db.firmas) ? db.firmas : []).filter((f) => (f.tipo === 'liquidacion' && puede(rol, 'prestacional')) || (f.tipo === 'compra' && puede(rol, 'finanzas'))).map(sinClave);

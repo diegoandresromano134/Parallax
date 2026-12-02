@@ -19,6 +19,7 @@
   <link rel="stylesheet" href="css/direccion.css">
   <link rel="stylesheet" href="css/legales.css">
   <link rel="stylesheet" href="css/atencion.css">
+  <link rel="stylesheet" href="css/ventas.css">
 </head>
 <body class="panel metal salud con-chat">
   <script src="js/lib/iconos.js"></script>
@@ -43,6 +44,7 @@
         <a class="side-link" href="#fijos" data-route="fijos" data-modulo="finanzas"><svg class="i" aria-hidden="true"><use href="#i-scale"/></svg> Fijos y variables</a>
         <a class="side-link" href="#cuentas" data-route="cuentas" data-modulo="finanzas"><svg class="i" aria-hidden="true"><use href="#i-bank"/></svg> Cajas y bancos</a>
         <a class="side-link" href="#proveedores" data-route="proveedores" data-modulo="finanzas"><svg class="i" aria-hidden="true"><use href="#i-truck"/></svg> Proveedores</a>
+        <a class="side-link" href="#comisiones" data-route="comisiones" data-modulo="finanzas"><svg class="i" aria-hidden="true"><use href="#i-percent"/></svg> Comisiones de brokers</a>
         <a class="side-link" href="#reportes" data-route="reportes" data-modulo="finanzas"><svg class="i" aria-hidden="true"><use href="#i-chart"/></svg> Reportes</a>
 
         <p class="side-label" data-modulo="personal">Recursos humanos</p>
@@ -66,6 +68,10 @@
 
         <p class="side-label" data-modulo="legal">Legales</p>
         <a class="side-link" href="#expedientes" data-route="expedientes" data-modulo="legal"><svg class="i" aria-hidden="true"><use href="#i-scale"/></svg> Expedientes y buzón <span class="count" id="count-legales" hidden></span></a>
+
+        <p class="side-label" data-modulo="ventas">Ventas</p>
+        <a class="side-link" href="#fichas" data-route="fichas" data-modulo="ventas"><svg class="i" aria-hidden="true"><use href="#i-file-check"/></svg> Fichas y auditoría <span class="count" id="count-fichas" hidden></span></a>
+        <a class="side-link" href="#fichas-normativa" data-route="fichas" data-sub="normativa" data-modulo="ventas" data-staff><svg class="i" aria-hidden="true"><use href="#i-scale"/></svg> Consulta normativa</a>
 
         <p class="side-label" data-modulo="comercial">Comercial</p>
         <a class="side-link" href="#crm" data-route="crm" data-modulo="comercial"><svg class="i" aria-hidden="true"><use href="#i-target"/></svg> CRM · Oportunidades <span class="count" id="count-crm" hidden></span></a>
@@ -126,6 +132,8 @@
   <script src="js/core/juridico.js"></script>
   <script src="js/core/atencion.js"></script>
   <script src="js/core/voz.js"></script>
+  <script src="js/core/ventas.js"></script>
+  <script src="js/core/normativa.js"></script>
   <script src="js/core/demo.js"></script>
   <script src="js/core/herramientas.js"></script>
   <script src="js/core/datos.js"></script>
@@ -135,6 +143,7 @@
   <script src="js/firmas-servicio.js"></script>
   <script src="js/voz-servicio.js"></script>
   <script src="js/atencion-servicio.js"></script>
+  <script src="js/fichas-servicio.js"></script>
   <script src="js/app-pantallas.js"></script>
   <script src="js/graficos.js"></script>
   <script src="js/vistas/inicio.js"></script>
@@ -158,6 +167,8 @@
   <script src="js/vistas/expedientes.js"></script>
   <script src="js/vistas/telemedicina.js"></script>
   <script src="js/vistas/autorizaciones.js"></script>
+  <script src="js/vistas/fichas.js"></script>
+  <script src="js/vistas/comisiones.js"></script>
   <script src="js/vistas/crm.js"></script>
   <script src="js/vistas/afiliados.js"></script>
   <script src="js/vistas/credenciales.js"></script>

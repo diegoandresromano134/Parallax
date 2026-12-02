@@ -26,6 +26,8 @@
     medico: { usuario: 'medico', nombre: 'Dra. Directora médica (demo)', rol: 'medico' },
     legales: { usuario: 'legales', nombre: 'Dra. Legales (demo)', rol: 'legales' },
     telemedico: { usuario: 'telemedicina', nombre: 'Dr. Guardia virtual (demo)', rol: 'telemedico' },
+    broker: { usuario: 'broker', nombre: 'Broker (demo)', rol: 'broker' },
+    auditor: { usuario: 'auditoria', nombre: 'Auditoría (demo)', rol: 'auditor', turno: 'manana' },
     consulta: { usuario: 'consulta', nombre: 'Solo lectura (demo)', rol: 'consulta' }
   };
 

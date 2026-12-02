@@ -77,7 +77,8 @@
     $('#page-crumb').textContent = actual.titulo;
     $('#crumb-modulo').textContent = actual.modulo ? modelo.MODULOS[actual.modulo].corto || modelo.MODULOS[actual.modulo].nombre : 'Gestión';
     doc.querySelectorAll('.side-link').forEach((a) => {
-      const on = a.dataset.route === ruta;
+      // Un enlace con data-sub marca solo esa sección; el principal, el resto de la ruta
+      const on = a.dataset.route === ruta && (a.dataset.sub ? a.dataset.sub === sub : !doc.querySelector(`.side-link[data-route="${ruta}"][data-sub="${sub}"]`));
       a.classList.toggle('is-active', on);
       if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     });
@@ -109,6 +110,12 @@
     if (db.notificacionesLegales && datos.puede('legal')) contar('#count-legales', db.notificacionesLegales.filter((n) => n.estado === 'nueva').length);
     if (db.autorizaciones && datos.puede('prestacional')) contar('#count-autorizaciones', db.autorizaciones.filter((x) => x.estado === 'pendiente').length);
     if (db.consultasTele && datos.puede('telemedicina')) contar('#count-tele', db.consultasTele.filter((x) => x.estado === 'en_espera').length);
+    if (db.fichas && datos.puede('ventas')) {
+      const broker = !!(SALUD.modelo.rolDe(datos.rol) || {}).broker;
+      contar('#count-fichas', broker ? db.fichas.filter((f) => f.estado === 'observada').length : db.fichas.filter((f) => f.estado === 'enviada' || (SALUD.modelo.firmaMedica(datos.rol) && ['auditoria_medica', 'firma_medico'].includes(f.estado))).length);
+      // La consulta normativa es del equipo de Auditoría: el broker no la ve
+      document.querySelectorAll('[data-staff]').forEach((a) => { a.hidden = broker; });
+    }
     if (db.liquidaciones) contar('#count-liquidaciones', db.liquidaciones.filter((q) => q.estado === 'Borrador' || q.estado === 'En revisión').length);
   }
 

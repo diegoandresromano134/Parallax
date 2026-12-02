@@ -34,6 +34,7 @@
   const dig = (s) => String(s || '').replace(/\D/g, '');
   const num = (n) => (Number.isFinite(Number(n)) ? Number(n) : 0);
   const r2 = (n) => Math.round(num(n) * 100) / 100;
+  const pesos = (n) => `$ ${Math.round(num(n)).toLocaleString('es-AR')}`;
   const norm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 
   /* ---------- Modalidades ---------- */
@@ -67,7 +68,7 @@
     const bolsillo = m.id === 'unico' ? 0 : m.id === 'hibrido' ? r2(Math.max(0, precio - aportes)) : precio;
     const avisos = [];
     if (m.aportes && !num((f.laboral || {}).aportePerCapita)) avisos.push('Falta el aporte per cápita.');
-    if (m.id === 'unico' && precio && aportes < precio) avisos.push(`Los aportes (${aportes}) no alcanzan el valor de referencia del plan (${precio}): conviene el Génesis Híbrido.`);
+    if (m.id === 'unico' && precio && aportes < precio) avisos.push(`Los aportes (${pesos(aportes)}) no alcanzan el valor de referencia del plan (${pesos(precio)}): conviene el Génesis Híbrido.`);
     if (plan && plan.modalidad && plan.modalidad !== m.id) avisos.push(`El plan «${plan.nombre}» es de otra modalidad.`);
     return { modalidad: m.id, plan: plan ? plan.nombre : '', detalle, capitas, precio, aportes, bolsillo, avisos };
   }
@@ -271,7 +272,7 @@
     if (ln.length) add('critica', 'LISTA_NEGRA', `Hay datos en la lista negra: ${ln.map((x) => `${x.tipo.toUpperCase()} ${x.valor} (${x.de})`).join(', ')}.`);
     const otras = L(db, 'fichas').filter((x) => x.id !== f.id && !['no_aprobada', 'desistida'].includes(x.estado) && identificadores(x).some((i) => identificadores(f).some((j) => j.tipo === i.tipo && j.valor === i.valor)));
     if (otras.length) add('alerta', 'DUPLICADA', `Hay otra Ficha abierta con los mismos datos: ${otras.map((x) => x.numero).join(', ')}.`);
-    if (L(db, 'afiliados').some((x) => x.estado !== 'baja' && dniNorm(x.dni) === dniNorm(t.dni))) add('alerta', 'YA_AFILIADO', 'El titular ya figura como afiliado activo.');
+    if (L(db, 'afiliados').some((x) => x.estado !== 'baja' && x.fichaId !== f.id && dniNorm(x.dni) === dniNorm(t.dni))) add('alerta', 'YA_AFILIADO', 'El titular ya figura como afiliado activo.');
     // Identidad
     if (t.cuit && !cuitValido(t.cuit)) add('critica', 'CUIT_INVALIDO', 'El CUIT del titular no es válido (dígito verificador).');
     else if (t.cuit && dniDeCuit(t.cuit) !== dniNorm(t.dni)) add('critica', 'CUIT_DNI', 'El CUIT del titular no contiene su DNI.');
@@ -301,7 +302,7 @@
         const prom = ult.reduce((s, p) => s + num(p.aporte_os) + num(p.contribucion_os), 0) / ult.length;
         const perCapita = prom / capitas;
         const declarado = num(lab.aportePerCapita);
-        if (declarado && Math.abs(perCapita - declarado) / declarado > tolerancia) add('alerta', 'APORTES', `La sábana no coincide con los aportes declarados: promedio de los últimos ${ult.length} meses ${r2(perCapita)} por cápita contra ${declarado} declarado.`, 'Sábana');
+        if (declarado && Math.abs(perCapita - declarado) / declarado > tolerancia) add('alerta', 'APORTES', `La sábana no coincide con los aportes declarados: promedio de los últimos ${ult.length} meses ${pesos(perCapita)} por cápita contra ${pesos(declarado)} declarado.`, 'Sábana');
         if (sab.empleador_cuit && lab.cuitEmpleador && dig(sab.empleador_cuit) !== dig(lab.cuitEmpleador)) add('alerta', 'SABANA_EMPLEADOR', 'El empleador de la sábana no es el declarado.', 'Sábana');
         // Meses sin aportes en el último año
         const pers = new Set(ps.map((p) => String(p.periodo).slice(0, 7)));
