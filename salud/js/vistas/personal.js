@@ -14,11 +14,14 @@
 
   const { ui, icon, util } = root.SALUD;
   const SALUD = root.SALUD;
-  const { datos, h, calculos: calc, modelo } = SALUD;
+  const { datos, h, calculos: calc, modelo, rrhh } = SALUD;
   const esc = h.esc;
   SALUD.forms = SALUD.forms || {};
   const L = modelo.LISTAS;
 
+  const MOTIVOS_EGRESO = ['', 'Renuncia', 'Despido sin causa', 'Despido con causa', 'Mutuo acuerdo', 'Fin de contrato', 'Fin del período de prueba', 'Abandono de trabajo', 'Jubilación', 'Fallecimiento', 'Otro'];
+  const SECTORES = ['Dirección', 'Administración', 'Recepción', 'Enfermería', 'Atención al afiliado', 'Comercial', 'Control de prestaciones', 'Sistemas', 'Maestranza'];
+  const opcionesConvenio = () => rrhh.convenios(datos.db).map((c) => ({ value: c.id, label: c.nombre })).concat(rrhh.SIN_CONVENIO.map((c) => ({ value: c.id, label: c.nombre })));
   const PROVINCIAS = ['', 'CABA', 'Buenos Aires', 'Catamarca', 'Chaco', 'Chubut', 'Córdoba', 'Corrientes', 'Entre Ríos', 'Formosa', 'Jujuy', 'La Pampa', 'La Rioja', 'Mendoza', 'Misiones', 'Neuquén', 'Río Negro', 'Salta', 'San Juan', 'San Luis', 'Santa Cruz', 'Santa Fe', 'Santiago del Estero', 'Tierra del Fuego', 'Tucumán'];
   const DIAS_SEMANA = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
 
@@ -57,6 +60,7 @@
     personales: 'Datos personales',
     contacto: 'Contacto y domicilio',
     ingreso: 'Selección e ingreso',
+    fechas: 'Fechas de ingreso y egreso',
     contratacion: 'Contratación',
     remuneracion: 'Remuneración y cobro',
     formacion: 'Formación y matrícula',
@@ -95,17 +99,23 @@
         { name: 'ent__referido', label: 'Referido por' },
         { name: 'ent__notas', label: 'Notas de la entrevista', type: 'textarea', span: 2, hint: 'El currículum que trajo se adjunta en esta misma sección del legajo.' }
       ];
-      case 'contratacion': return [
-        { name: 'puesto', label: 'Puesto', required: true },
-        { name: 'area', label: 'Área / unidad de negocio', type: 'select', options: h.op.unidades() },
-        { name: 'modalidad', label: 'Modalidad de contratación', type: 'select', options: L.modalidades },
-        { name: 'convenio', label: 'Convenio colectivo', type: 'select', options: L.convenios },
-        { name: 'categoria', label: 'Categoría' },
-        { name: 'cargaHoraria', label: 'Carga horaria semanal (h)', type: 'number', min: 1, max: 60 },
+      case 'fechas': return [
         { name: 'ingreso', label: 'Fecha de ingreso', type: 'date', required: true },
-        { name: 'egreso', label: 'Fecha de egreso', type: 'date', hint: 'Completar solo si dejó de trabajar en la empresa.' },
-        { name: 'motivoEgreso', label: 'Motivo del egreso', type: 'select', options: ['', 'Renuncia', 'Despido sin causa', 'Despido con causa', 'Mutuo acuerdo', 'Fin de contrato', 'Jubilación', 'Fallecimiento', 'Otro'] }
+        { name: 'egreso', label: 'Fecha de egreso (día de la partida)', type: 'date', hint: 'Solo si dejó de trabajar en la empresa.' },
+        { name: 'motivoEgreso', label: 'Motivo del egreso', type: 'select', options: MOTIVOS_EGRESO }
       ];
+      case 'contratacion': {
+        const sectores = Array.from(new Set(datos.all('personal').map((x) => x.sector).filter(Boolean).concat(SECTORES))).sort((a, b) => a.localeCompare(b, 'es'));
+        return [
+          { name: 'puesto', label: 'Puesto', required: true },
+          { name: 'sector', label: 'Sector', attrs: 'list="dl-sectores" autocomplete="off"', hint: `Las vacaciones no se superponen dentro del mismo sector.<datalist id="dl-sectores">${sectores.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>` },
+          { name: 'area', label: 'Unidad de negocio', type: 'select', options: h.op.unidades() },
+          { name: 'modalidad', label: 'Modalidad de contratación', type: 'select', options: L.modalidades },
+          { name: 'convenio', label: 'Convenio colectivo', type: 'select', options: opcionesConvenio() },
+          { name: 'categoria', label: 'Categoría', attrs: 'list="dl-categorias" autocomplete="off"', hint: '<datalist id="dl-categorias"></datalist>' },
+          { name: 'cargaHoraria', label: 'Carga horaria semanal (h)', type: 'number', min: 1, max: 60 }
+        ];
+      }
       case 'remuneracion': return [
         { name: 'basico', label: 'Remuneración bruta mensual ($)', type: 'number', step: '0.01', min: 0, hint: 'Para prestadores: honorario mensual.' },
         { name: 'noRemunerativo', label: 'Sumas no remunerativas ($)', type: 'number', step: '0.01', min: 0 },
@@ -145,6 +155,8 @@
   }
   const aplanar = (p) => {
     const v = Object.assign({}, p);
+    const c = rrhh.convenioDe(datos.db, p);
+    v.convenio = c ? c.id : '';
     Object.entries(p.salud || {}).forEach(([k, x]) => (v[`sal__${k}`] = x));
     Object.entries(p.entrevista || {}).forEach(([k, x]) => (v[`ent__${k}`] = x));
     return v;
@@ -169,8 +181,8 @@
   SALUD.forms.legajo = function (id, seccion) {
     if (!editaLegajo()) return ui.toast('Solo Recursos humanos puede modificar los legajos.', 'warn');
     const p = id ? datos.get('personal', id) : null;
-    const v = Object.assign({ legajo: proximoLegajo(), nacionalidad: 'Argentina', estadoCivil: 'Soltero/a', sexo: 'F', area: 'general', modalidad: L.modalidades[0], convenio: L.convenios[0], cargaHoraria: 40, ingreso: h.hoy(), provincia: 'CABA' }, p ? aplanar(p) : {});
-    const orden = seccion ? [seccion] : ['personales', 'contacto', 'contratacion', 'remuneracion', 'formacion', 'ingreso', 'salud', 'notas'];
+    const v = Object.assign({ legajo: proximoLegajo(), nacionalidad: 'Argentina', estadoCivil: 'Soltero/a', sexo: 'F', area: 'general', modalidad: L.modalidades[0], convenio: 'sanidad-108-75', cargaHoraria: 40, ingreso: h.hoy(), provincia: 'CABA' }, p ? aplanar(p) : {});
+    const orden = seccion ? [seccion] : ['personales', 'contacto', 'fechas', 'contratacion', 'remuneracion', 'formacion', 'ingreso', 'salud', 'notas'];
     const lista = [];
     orden.forEach((s) => {
       if (!seccion) lista.push({ type: 'section', label: SECCIONES[s] });
@@ -182,8 +194,18 @@
       sub: seccion === 'salud' ? 'Datos sensibles: solo los ven Recursos humanos y Dirección.' : p ? '' : 'Después podés sumar la foto, más contactos de emergencia, el currículum y la documentación.',
       size: 'wide',
       body: ui.form(lista, v),
+      onMount(d, form) {
+        // Categorías del convenio elegido
+        const sel = form.querySelector('[name=convenio]');
+        const dl = form.querySelector('#dl-categorias');
+        if (!sel || !dl) return;
+        const llenar = () => { const c = rrhh.convenios(datos.db).find((x) => x.id === sel.value); dl.innerHTML = ((c && c.categorias) || []).map((x) => `<option value="${esc(x.nombre)}">`).join(''); };
+        sel.addEventListener('change', llenar);
+        llenar();
+      },
       onSubmit(val) {
         const todos = datos.all('personal');
+        if (val.egreso && val.ingreso && val.egreso < val.ingreso) { ui.toast('La fecha de egreso es anterior al ingreso.', 'warn'); return false; }
         if ('legajo' in val && todos.some((x) => x.id !== (p && p.id) && x.legajo === val.legajo)) { ui.toast('Ese número de legajo ya existe.', 'warn'); return false; }
         if (val.dni && todos.some((x) => x.id !== (p && p.id) && x.dni && x.dni.replace(/\D/g, '') === val.dni.replace(/\D/g, ''))) { ui.toast('Ya hay un legajo con ese DNI.', 'warn'); return false; }
         const rec = armar(val, p);
@@ -240,10 +262,31 @@
       { name: 'convive', label: 'Vive con la persona', type: 'switch', span: 2 },
       { name: 'notas', label: 'Notas', span: 2, placeholder: 'Horarios para llamar, dirección, otra información útil' }
     ],
-    licencias: [{ name: 'tipo', label: 'Tipo', type: 'select', options: L.tiposLicencia }, { name: 'desde', label: 'Desde', type: 'date', required: true }, { name: 'hasta', label: 'Hasta', type: 'date' }, { name: 'dias', label: 'Días (se calcula solo)', type: 'number', min: 0 }, { name: 'nota', label: 'Observaciones', span: 2 }],
+    licencias: [{ name: 'tipo', label: 'Tipo', type: 'select', options: L.tiposLicencia.filter((t) => t !== 'Vacaciones') }, { name: 'desde', label: 'Desde', type: 'date', required: true }, { name: 'hasta', label: 'Hasta', type: 'date' }, { name: 'dias', label: 'Días (se calcula solo)', type: 'number', min: 0 }, { name: 'nota', label: 'Observaciones', span: 2 }],
     novedades: [{ name: 'fecha', label: 'Fecha', type: 'date', required: true }, { name: 'tipo', label: 'Tipo', type: 'select', options: L.tiposNovedad }, { name: 'detalle', label: 'Detalle', type: 'textarea', span: 2, required: true }]
   };
   const listaDe = (p, campo) => (campo === 'contactos' ? contactosDe(p) : p[campo] || []);
+
+  /* ---------- Egreso (día de la partida) ---------- */
+  function registrarEgreso(pid) {
+    const p = datos.get('personal', pid);
+    ui.modal({
+      title: `Registrar egreso · ${p.apellido}, ${p.nombre}`,
+      sub: 'El legajo queda en el padrón de bajas con toda su historia.',
+      body: ui.form([
+        { name: 'egreso', label: 'Día de la partida (último día trabajado)', type: 'date', required: true },
+        { name: 'motivoEgreso', label: 'Motivo', type: 'select', options: MOTIVOS_EGRESO.filter(Boolean), required: true },
+        { name: 'preaviso', label: 'Preaviso', type: 'select', options: ['', 'Otorgado (trabajó el preaviso)', 'No otorgado (se paga la indemnización sustitutiva)', 'No corresponde'] },
+        { name: 'notasEgreso', label: 'Observaciones', type: 'textarea', span: 2, placeholder: 'Por ejemplo: renuncia por telegrama del 10/11, entrega de uniforme y llaves, certificado de trabajo (art. 80 LCT)…' }
+      ], { egreso: h.hoy(), motivoEgreso: 'Renuncia' }),
+      onSubmit(val) {
+        if (val.egreso < p.ingreso) { ui.toast('La fecha de egreso es anterior al ingreso.', 'warn'); return false; }
+        datos.update('personal', pid, Object.assign({}, val, { novedades: (p.novedades || []).concat({ fecha: val.egreso, tipo: 'Baja', detalle: val.motivoEgreso }) }));
+        ui.toast('Egreso registrado. Recordá la liquidación final, el certificado de trabajo (art. 80 LCT) y la baja en ARCA.');
+        return undefined;
+      }
+    });
+  }
 
   /* ---------- Foto del legajo ---------- */
   async function cambiarFoto(pid) {
@@ -515,8 +558,13 @@
     const aus = ausenteHoy(p, hoy);
     const tasas = datos.config().haberes || {};
     const costo = esPrestador(p) ? null : calc.calcularHaberes({ bruto: p.basico, noRemunerativo: p.noRemunerativo }, tasas);
-    const vac = calc.diasVacaciones(p.ingreso, anio);
-    const tomadas = calc.diasTomados(p, anio);
+    const conv = rrhh.convenioDe(datos.db, p);
+    const periodoVac = Number(hoy.slice(5, 7)) <= 4 ? anio - 1 : anio;
+    const vac = rrhh.diasVacaciones(datos.db, p, periodoVac);
+    const tomadas = calc.diasTomados(p, periodoVac);
+    const finPrueba = esPrestador(p) ? null : rrhh.finPrueba(datos.db, p);
+    const contratos = datos.documentosDe('personal', p.id).filter((d) => d.categoria === 'Contrato');
+    const contratosGen = datos.where('legales', (r) => r.personalId === p.id && r.clase === 'contrato');
     const recibos = datos.where('recibos', (r) => r.personalId === p.id).sort((a, b) => b.periodo.localeCompare(a.periodo) || String(a.tipo).localeCompare(String(b.tipo)));
     const puede = editaLegajo();
     const puedeR = datos.escribe('recibos');
@@ -585,6 +633,21 @@
       ausencias: () => planillaAusencias(p, st),
       contratacion: () => `
         <div class="ficha">
+          <div class="ficha-sec">${cabecera('calendar', 'Fechas del vínculo', 'fechas')}
+            <div class="fechas-vinculo">
+              <div class="fv"><span>Ingreso</span><strong>${h.fecha(p.ingreso) || '—'}</strong><em>${esc(ant.texto)} de antigüedad</em></div>
+              <div class="fv${finPrueba && finPrueba >= hoy && !p.egreso ? ' is-prueba' : ''}"><span>Período de prueba</span><strong>${finPrueba ? `hasta ${h.fecha(finPrueba)}` : '—'}</strong><em>${!finPrueba ? 'No corresponde' : p.egreso ? '' : finPrueba >= hoy ? `En curso · faltan ${calc.fechas.dias(hoy, finPrueba)} días (${rrhh.mesesPrueba(datos.db, p)} meses, art. 92 bis LCT)` : 'Cumplido'}</em></div>
+              <div class="fv${p.egreso ? ' is-baja' : ''}"><span>Egreso · día de la partida</span><strong>${p.egreso ? h.fecha(p.egreso) : 'Sigue en la empresa'}</strong><em>${p.egreso ? esc([p.motivoEgreso, p.preaviso].filter(Boolean).join(' · ')) : ''}</em></div>
+            </div>
+            ${p.notasEgreso ? `<p class="small mt">${esc(p.notasEgreso)}</p>` : ''}
+            ${puede ? `<div class="row mt" style="gap:8px">${p.egreso ? `<button class="btn btn-sm" data-action="deshacer-egreso">${icon('refresh', 'i-sm')} Anular el egreso</button>` : `<button class="btn btn-sm" data-action="registrar-egreso">${icon('logout', 'i-sm')} Registrar egreso</button>`}</div>` : ''}
+          </div>
+          <div class="ficha-sec">${cabecera('contract', 'Contrato de trabajo', null, puede ? `<button class="btn btn-xs" data-action="generar-contrato">${icon('sparkles', 'i-sm')} Generar con plantilla</button><label class="btn btn-xs">${icon('upload', 'i-sm')} Subir contrato firmado<input type="file" hidden data-contrato accept=".pdf,image/*,.doc,.docx"></label>` : '')}
+            <div class="grid ficha-grid">
+              ${dato('Modalidad', esc(p.modalidad))}${dato('Convenio', conv ? `${esc(conv.nombre)}${conv.sinConvenio ? '' : ` <a class="link small" href="#convenios-${esc(conv.id)}">ver</a>`}` : '')}${dato('Categoría', esc(p.categoria))}${(() => { const cat = conv && (conv.categorias || []).find((x) => x.nombre === p.categoria); return dato('Básico de convenio', cat && cat.basico ? h.plata(cat.basico) : '<span class="muted small">Cargalo en Convenios</span>'); })()}
+            </div>
+            <div class="contratos mt">${contratos.map((d) => `<div class="contrato-fila">${icon('contract', 'i-sm')}<span class="grow"><strong class="small">${esc(d.nombre)}</strong><span class="muted tiny"> · subido ${util.fmtDateTime(d.subidoEn)}</span></span><button type="button" class="btn btn-xs" data-doc="ver" data-doc-id="${d.id}">${icon('eye', 'i-sm')} Ver</button></div>`).join('')}${contratosGen.map((r) => `<div class="contrato-fila">${icon('sparkles', 'i-sm')}<span class="grow"><strong class="small">Contrato generado el ${h.fecha(r.fecha)}</strong><span class="muted tiny"> · ${esc(r.firma || 'Pendiente')} de firma</span></span><button type="button" class="btn btn-xs" data-action="legal-ver" data-id="${r.id}">${icon('printer', 'i-sm')} Ver e imprimir</button></div>`).join('')}${!contratos.length && !contratosGen.length ? '<p class="muted small">Todavía no hay contrato cargado. Generalo con la plantilla o subí el firmado.</p>' : ''}</div>
+          </div>
           <div class="ficha-sec">${cabecera('user-check', 'Selección e ingreso', 'ingreso')}<div class="grid ficha-grid">
             ${dato('Entrevista', ent.fecha ? h.fecha(ent.fecha) : '')}${dato('Entrevistó', esc(ent.entrevistador))}${dato('Cómo llegó', esc([ent.fuente, ent.referido ? `por ${ent.referido}` : ''].filter(Boolean).join(' ')))}${dato('Ingreso', h.fecha(p.ingreso))}
           </div>
@@ -592,10 +655,8 @@
             <div class="cv-fila mt">${cvs.length ? cvs.map((d) => `<button type="button" class="btn btn-sm" data-doc="ver" data-doc-id="${d.id}">${icon('contract', 'i-sm')} Ver currículum <span class="muted small">· ${util.fmtDateTime(d.subidoEn)}</span></button>`).join('') : '<span class="muted small">Sin currículum cargado.</span>'}
               ${puede ? `<label class="btn btn-sm">${icon('upload', 'i-sm')} ${cvs.length ? 'Subir otra versión' : 'Subir el currículum'}<input type="file" hidden data-cv accept=".pdf,.doc,.docx,image/*"></label>` : ''}</div>
           </div>
-          <div class="ficha-sec">${cabecera('briefcase', 'Contratación', 'contratacion')}<div class="grid ficha-grid">
-            ${dato('Puesto', esc(p.puesto))}${dato('Área', esc(h.nombre.unidad(p.area)))}${dato('Modalidad', esc(p.modalidad))}${dato('Convenio', esc(p.convenio))}
-            ${dato('Categoría', esc(p.categoria))}${dato('Carga horaria', p.cargaHoraria ? `${p.cargaHoraria} h semanales` : '')}${dato('Ingreso', h.fecha(p.ingreso))}${dato('Antigüedad', esc(ant.texto))}
-            ${p.egreso ? dato('Egreso', `${h.fecha(p.egreso)}${p.motivoEgreso ? ` · ${esc(p.motivoEgreso)}` : ''}`) : ''}
+          <div class="ficha-sec">${cabecera('briefcase', 'Puesto y sector', 'contratacion')}<div class="grid ficha-grid">
+            ${dato('Puesto', esc(p.puesto))}${dato('Sector', esc(calc.sectorDe(datos.db, p)))}${dato('Unidad de negocio', esc(h.nombre.unidad(p.area)))}${dato('Carga horaria', p.cargaHoraria ? `${p.cargaHoraria} h semanales` : '')}
           </div></div>
           <div class="ficha-sec">${cabecera('wallet', 'Remuneración y costo mensual', 'remuneracion')}
             ${costo ? `<div class="grid ficha-grid">
@@ -627,23 +688,25 @@
         })}`,
       licencias: () => `
         <div class="grid grid-kpi">
-          ${ui.kpi({ label: `Vacaciones ${anio}`, value: vac == null ? '—' : `${vac} días`, hint: vac == null ? 'Menos de 6 meses: 1 día cada 20 trabajados (LCT, art. 153)' : 'Según antigüedad al 31/12 (LCT, art. 150)', ic: 'calendar' })}
-          ${ui.kpi({ label: 'Tomadas', value: `${tomadas} días`, hint: vac ? `Restan ${Math.max(0, vac - tomadas)} días` : '', ic: 'check-circle' })}
+          ${ui.kpi({ label: `Vacaciones ${periodoVac}`, value: vac == null ? '—' : `${vac} días`, hint: vac == null ? 'Menos de 6 meses: 1 día cada 20 trabajados (LCT, art. 153)' : `Según antigüedad al 31/12 · ${conv ? esc(conv.nombre) : 'LCT'}`, ic: 'calendar' })}
+          ${ui.kpi({ label: 'Programadas o tomadas', value: `${tomadas} días`, hint: vac ? `Le quedan ${Math.max(0, vac - tomadas)} días` : '', ic: 'check-circle' })}
           ${ui.kpi({ label: 'Otras licencias en el año', value: `${util.sum((p.licencias || []).filter((l) => l.tipo !== 'Vacaciones' && String(l.desde).startsWith(String(anio))), (l) => l.dias)} días`, ic: 'clock' })}
         </div>
-        <div class="toolbar"><span class="muted small">Las faltas por enfermedad se registran en <a class="link" href="#" data-action="ir-ausencias">Ausencias</a>, con su certificado.</span><span class="grow"></span>${puede ? `<button class="btn btn-sm" data-action="sub" data-campo="licencias">${icon('plus', 'i-sm')} Registrar licencia</button>` : ''}</div>
+        <div class="toolbar"><span class="muted small">Las vacaciones se programan en el <a class="link" href="#vacaciones">calendario</a> (sin superponerse en el sector). Las faltas por enfermedad van en <a class="link" href="#" data-action="ir-ausencias">Ausencias</a>.</span><span class="grow"></span>${puede ? `<button class="btn btn-sm btn-primary" data-action="programar-vacaciones">${icon('calendar', 'i-sm')} Programar vacaciones</button><button class="btn btn-sm" data-action="sub" data-campo="licencias">${icon('plus', 'i-sm')} Registrar otra licencia</button>` : ''}</div>
         ${ui.table({
           cols: [
             { label: 'Tipo', primary: true, cell: (l) => `${esc(l.tipo)}${l.nota ? `<span class="sub-line">${esc(l.nota)}</span>` : ''}` },
             { label: 'Desde', cell: (l) => h.fecha(l.desde) },
             { label: 'Hasta', cell: (l) => h.fecha(l.hasta || l.desde) },
             { label: 'Días', cls: 'num', cell: (l) => l.dias },
-            { label: '', cls: 'right', mlabel: '', cell: (l) => (puede ? `<span class="tiny-btns">${ui.iconBtn('sub', 'edit', 'Editar', `data-campo="licencias" data-i="${l._i}"`)}${ui.iconBtn('sub-borrar', 'trash', 'Quitar', `data-campo="licencias" data-i="${l._i}"`)}</span>` : '') }
+            { label: '', cls: 'right', mlabel: '', cell: (l) => (puede ? `<span class="tiny-btns">${l.tipo === 'Vacaciones' ? ui.iconBtn('editar-vacaciones', 'edit', 'Editar', `data-i="${l._i}"`) : ui.iconBtn('sub', 'edit', 'Editar', `data-campo="licencias" data-i="${l._i}"`)}${ui.iconBtn('sub-borrar', 'trash', 'Quitar', `data-campo="licencias" data-i="${l._i}"`)}</span>` : '') }
           ],
           rows: (p.licencias || []).map((l, i) => Object.assign({ _i: i }, l)).reverse(),
           empty: 'Sin licencias registradas.',
           emptyIcon: 'calendar'
-        })}`,
+        })}
+        ${conv && !conv.sinConvenio && (conv.licencias || []).length ? `<div class="ficha-sec mt"><h3 class="ficha-title">${icon('contract', 'i-sm')} Licencias especiales · ${esc(conv.nombre)}</h3><ul class="mini-list">${conv.licencias.map((l) => `<li><span>${esc(l.tipo)}<span class="sub-line">${esc(l.nota || '')}</span></span><strong>${l.dias} ${Number(l.dias) === 1 ? 'día' : 'días'}</strong></li>`).join('')}</ul></div>` : ''}`,
+      legales: () => SALUD.legales.seccion(p),
       documentos: () => `${h.adjuntos({ entidad: 'personal', id: p.id, titulo: 'Documentación del legajo', vacio: 'Sin documentos. Adjuntá DNI, CUIL, título, matrícula, contrato, alta temprana, estudios médicos, etc.' })}
         <p class="muted small mt">${icon('info', 'i-sm')} Los certificados médicos se suben en <a class="link" href="#" data-action="ir-ausencias">Ausencias</a>: la IA los lee y quedan registrados solos.</p>`
     };
@@ -653,10 +716,11 @@
       { id: 'emergencias', label: 'Emergencias y salud' },
       { id: 'ausencias', label: 'Ausencias', n: ausAnio.ausencias || null },
       { id: 'contratacion', label: 'Ingreso y contratación' },
+      salud ? { id: 'legales', label: 'Legales', n: datos.where('legales', (r) => r.personalId === p.id).length || null } : null,
       { id: 'recibos', label: 'Recibos de haberes', n: recibos.length },
       { id: 'licencias', label: 'Licencias y vacaciones' },
       { id: 'documentos', label: 'Documentación', n: datos.documentosDe('personal', p.id).filter((d) => d.categoria !== 'Foto del legajo').length }
-    ].map((t) => Object.assign(t, { href: `#personal-${p.id}` }));
+    ].filter(Boolean).map((t) => Object.assign(t, { href: `#personal-${p.id}` }));
     st._tabs = tabs.map((t) => t.id);
     const tab = st._tabs.includes(st.tabLegajo) ? st.tabLegajo : 'datos';
 
@@ -772,13 +836,28 @@
           if (tipo === 'drop' && e.dataTransfer.files.length && !leyendo) procesarCertificados(ctx.sub, Array.from(e.dataTransfer.files), ctx.state);
         }));
       }
+      SALUD.legales.montar(ctx);
+      const contrato = document.querySelector('#view input[data-contrato]');
+      if (contrato) contrato.addEventListener('change', async () => {
+        if (!contrato.files.length) return;
+        try { await datos.subirArchivo(contrato.files[0], { entidad: 'personal', entidadId: ctx.sub, categoria: 'Contrato' }); ui.toast('Contrato guardado en el legajo.'); } catch (e) { ui.toast(e.message, 'warn'); }
+      });
       const cv = document.querySelector('#view input[data-cv]');
       if (cv) cv.addEventListener('change', async () => {
         if (!cv.files.length) return;
         try { await datos.subirArchivo(cv.files[0], { entidad: 'personal', entidadId: ctx.sub, categoria: 'CV' }); ui.toast('Currículum guardado en el legajo.'); } catch (e) { ui.toast(e.message, 'warn'); }
       });
     },
-    acciones: {
+    acciones: Object.assign({}, SALUD.legales.acciones, {
+      'registrar-egreso': (el, e, ctx) => registrarEgreso(ctx.sub),
+      'deshacer-egreso': async (el, e, ctx) => {
+        const p = datos.get('personal', ctx.sub);
+        if (!(await ui.confirm({ title: 'Anular el egreso', message: `Se quitará el egreso del ${h.fecha(p.egreso)} y ${p.nombre} vuelve a figurar como activo/a.`, confirmLabel: 'Anular' }))) return;
+        datos.update('personal', p.id, { egreso: '', motivoEgreso: '', preaviso: '', notasEgreso: '', novedades: (p.novedades || []).concat({ fecha: h.hoy(), tipo: 'Otra', detalle: `Se anuló el egreso registrado para el ${h.fecha(p.egreso)}` }) });
+      },
+      'generar-contrato': (el, e, ctx) => SALUD.legales.generar(ctx.sub, 'contrato'),
+      'programar-vacaciones': (el, e, ctx) => SALUD.forms.vacaciones(ctx.sub),
+      'editar-vacaciones': (el, e, ctx) => SALUD.forms.vacaciones(ctx.sub, Number(el.dataset.i)),
       nuevo: () => SALUD.forms.legajo(),
       editar: (el) => SALUD.forms.legajo(el.dataset.id),
       'editar-seccion': (el, e, ctx) => SALUD.forms.legajo(ctx.sub, el.dataset.seccion),
@@ -800,7 +879,7 @@
         const i = el.dataset.i != null ? Number(el.dataset.i) : null;
         const campo = el.dataset.campo;
         const p = datos.get('personal', ctx.sub);
-        editarLista(ctx.sub, campo, i, listaDe(p, campo), CAMPOS[campo], { familia: 'familiar', contactos: 'contacto de emergencia', licencias: 'licencia', novedades: 'novedad' }[campo], campo === 'novedades' ? { fecha: h.hoy() } : campo === 'licencias' ? { desde: h.hoy(), tipo: 'Vacaciones' } : campo === 'contactos' ? { vinculo: 'Cónyuge' } : {});
+        editarLista(ctx.sub, campo, i, listaDe(p, campo), CAMPOS[campo], { familia: 'familiar', contactos: 'contacto de emergencia', licencias: 'licencia', novedades: 'novedad' }[campo], campo === 'novedades' ? { fecha: h.hoy() } : campo === 'licencias' ? { desde: h.hoy(), tipo: 'Enfermedad' } : campo === 'contactos' ? { vinculo: 'Cónyuge' } : {});
       },
       'sub-borrar': async (el, e, ctx) => {
         if (!(await ui.confirm({ title: 'Quitar registro', message: 'Se quitará este registro del legajo.', confirmLabel: 'Quitar', danger: true }))) return;
@@ -840,11 +919,11 @@
         const aus = datos.all('ausencias');
         h.csv('padron-del-personal.csv', [['Legajo', 'Apellido', 'Nombre', 'DNI', 'CUIL', 'Nacimiento', 'Puesto', 'Área', 'Modalidad', 'Convenio', 'Categoría', 'Ingreso', 'Egreso', 'Antigüedad', 'Remuneración bruta', 'Costo mensual estimado', 'Matrícula', 'Vence', 'Celular', 'Email', 'Domicilio', 'Localidad', `Días de ausencia ${anio}`, `Ausencias sin justificar ${anio}`]].concat(datos.all('personal').map((p) => {
           const r = calc.resumenAusencias(aus.filter((a) => a.personalId === p.id), anio);
-          return [p.legajo, p.apellido, p.nombre, p.dni || '', util.fmtCuit(p.cuil || ''), p.nacimiento ? h.fecha(p.nacimiento) : '', p.puesto || '', h.nombre.unidad(p.area), p.modalidad || '', p.convenio || '', p.categoria || '', h.fecha(p.ingreso), p.egreso ? h.fecha(p.egreso) : '', calc.antiguedad(p.ingreso, p.egreso || h.hoy()).texto, h.csvNum(p.basico), h.csvNum(esPrestador(p) ? p.basico : calc.calcularHaberes({ bruto: p.basico, noRemunerativo: p.noRemunerativo }, tasas).costoTotal), p.matricula || '', p.matriculaVence ? h.fecha(p.matriculaVence) : '', p.celular || p.telefono || '', p.email || '', [p.domicilio, p.pisoDepto].filter(Boolean).join(', '), p.localidad || '', r.dias, r.sinJustificar];
+          return [p.legajo, p.apellido, p.nombre, p.dni || '', util.fmtCuit(p.cuil || ''), p.nacimiento ? h.fecha(p.nacimiento) : '', p.puesto || '', h.nombre.unidad(p.area), p.modalidad || '', (rrhh.convenioDe(datos.db, p) || {}).nombre || '', p.categoria || '', h.fecha(p.ingreso), p.egreso ? h.fecha(p.egreso) : '', calc.antiguedad(p.ingreso, p.egreso || h.hoy()).texto, h.csvNum(p.basico), h.csvNum(esPrestador(p) ? p.basico : calc.calcularHaberes({ bruto: p.basico, noRemunerativo: p.noRemunerativo }, tasas).costoTotal), p.matricula || '', p.matriculaVence ? h.fecha(p.matriculaVence) : '', p.celular || p.telefono || '', p.email || '', [p.domicilio, p.pisoDepto].filter(Boolean).join(', '), p.localidad || '', r.dias, r.sinJustificar];
         })));
       }
-    },
-    cambios: {
+    }),
+    cambios: Object.assign({}, SALUD.legales.cambios, {
       area: (el, e, ctx) => { ctx.state.area = el.value; ctx.render(); },
       modalidad: (el, e, ctx) => { ctx.state.modalidad = el.value; ctx.render(); },
       bajas: (el, e, ctx) => { ctx.state.bajas = el.checked; ctx.render(); },
@@ -852,7 +931,7 @@
       justificada: (el) => datos.update('ausencias', el.dataset.id, { justificada: el.checked }),
       'aus-anio': (el, e, ctx) => { ctx.state.ausAnio = el.value; ctx.render(); },
       'aus-filtro': (el, e, ctx) => { ctx.state.ausFiltro = el.value; ctx.render(); }
-    },
+    }),
     entradas: { buscar: (el, e, ctx) => { ctx.state.q = el.value; ctx.render(); } }
   };
 })(window);

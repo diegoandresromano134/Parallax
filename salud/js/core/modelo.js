@@ -31,7 +31,7 @@
     personal: {
       nombre: 'Recursos humanos',
       corto: 'RR. HH.',
-      colecciones: ['personal', 'ausencias', 'recibos']
+      colecciones: ['personal', 'ausencias', 'legales', 'recibos', 'convenios', 'plantillas', 'ajustes']
     },
     comercial: {
       nombre: 'Comercial, CRM y afiliados',
@@ -45,7 +45,9 @@
   const moduloDe = (col) => Object.keys(MODULOS).find((m) => MODULOS[m].colecciones.includes(col)) || null;
 
   /** Colecciones del legajo: solo las modifica Recursos humanos. */
-  const LEGAJO = ['personal', 'ausencias'];
+  const LEGAJO = ['personal', 'ausencias', 'legales'];
+  /** Convenios, plantillas legales y ajustes de RR. HH.: los modifican Recursos humanos y Dirección. */
+  const AJUSTES_RRHH = ['convenios', 'plantillas', 'ajustes'];
   /** Documentos con datos de salud: solo los ven los roles con acceso a la salud del personal. */
   const DOC_SALUD = ['Certificado médico', 'Estudio médico', 'Apto médico (preocupacional)'];
 
@@ -53,6 +55,7 @@
   const ENTIDADES_DOC = {
     personal: 'personal',
     ausencia: 'personal',
+    legal: 'personal',
     recibo: 'personal',
     gasto: 'finanzas',
     movimiento: 'finanzas',
@@ -121,11 +124,13 @@
     if (!r || !r.escritura) return false;
     if (GENERALES.includes(col)) return true;
     if (LEGAJO.includes(col)) return editaLegajos(rol);
+    if (AJUSTES_RRHH.includes(col)) return editaLegajos(rol) || !!r.configuracion;
     const m = moduloDe(col);
     return !!m && r.modulos.includes(m);
   };
   const coleccionesDe = (rol) => COLECCIONES.filter((c) => GENERALES.includes(c) || puede(rol, moduloDe(c)));
-  const esDocSalud = (doc) => !!doc && (doc.entidad === 'ausencia' || DOC_SALUD.includes(doc.categoria));
+  /** Documentos sensibles: certificados y estudios médicos, y la documentación legal (telegramas, sanciones). */
+  const esDocSalud = (doc) => !!doc && (doc.entidad === 'ausencia' || doc.entidad === 'legal' || DOC_SALUD.includes(doc.categoria));
   const puedeVerDocumento = (rol, doc) => {
     if (!doc) return false;
     const m = ENTIDADES_DOC[doc.entidad];
@@ -138,7 +143,7 @@
     if (!r || !r.escritura || !(entidad in ENTIDADES_DOC)) return false;
     if (entidad === 'empresa') return rol === 'admin';
     if (entidad === 'personal' && /^Recibo de haberes/.test(categoria)) return puedeEscribir(rol, 'recibos');
-    if (entidad === 'personal' || entidad === 'ausencia') return editaLegajos(rol);
+    if (entidad === 'personal' || entidad === 'ausencia' || entidad === 'legal') return editaLegajos(rol);
     const m = ENTIDADES_DOC[entidad];
     return !m || r.modulos.includes(m);
   };
@@ -153,6 +158,7 @@
       const list = Array.isArray(db[c]) ? db[c] : [];
       if (c === 'documentos') out[c] = list.filter((d) => puedeVerDocumento(rol, d));
       else if (c === 'personal' && !salud) out[c] = list.map((p) => { const x = Object.assign({}, p); delete x.salud; return x; });
+      else if (c === 'legales' && !salud) out[c] = [];
       else if (c === 'ausencias' && !salud) out[c] = list.map((a) => { const x = {}; AUSENCIA_BASICA.forEach((k) => { if (a[k] !== undefined) x[k] = a[k]; }); x.conCertificado = !!a.certificadoId; return x; });
       else out[c] = list;
     });
@@ -251,6 +257,7 @@
     categoriasDoc: {
       personal: ['CV', 'DNI', 'CUIL', 'Título', 'Matrícula profesional', 'Contrato', 'Alta temprana', 'Estudio médico', 'Apto médico (preocupacional)', 'Seguro / ART', 'Constancia de domicilio', 'Otro'],
       ausencia: ['Certificado médico'],
+      legal: ['Telegrama', 'Carta documento', 'Notificación firmada', 'Contrato firmado', 'Otro'],
       gasto: ['Factura', 'Comprobante de pago', 'Otro'],
       afiliado: ['DNI', 'Declaración jurada de salud', 'Solicitud de ingreso', 'Otro'],
       profesional: ['Contrato', 'Matrícula', 'Seguro de mala praxis', 'Otro'],
@@ -320,6 +327,7 @@
     COLECCIONES,
     ENTIDADES_DOC,
     LEGAJO,
+    AJUSTES_RRHH,
     DOC_SALUD,
     ROLES,
     ETAPAS,

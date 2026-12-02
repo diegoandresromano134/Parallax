@@ -103,6 +103,54 @@
     agregar(personal[5], { desde: habil(fechas.sumarDias(hoy, -26)), dias: 2, tipo: 'Enfermedad', conCert: true, justificada: true, revisar: 'No se lee con claridad la matrícula del profesional.' });
     agregar(personal[7], { desde: habil(fechas.sumarDias(hoy, -20)), dias: 3, tipo: 'Enfermedad', conCert: true, justificada: true, diag: 'lumbalgia aguda' });
 
+    /* Sectores, convenio, vacaciones programadas y legales */
+    const SECTOR = ['Dirección', 'Administración', 'Administración', 'Recepción', 'Enfermería', 'Comercial', 'Comercial', 'Atención al afiliado', 'Control de prestaciones', 'Comercial'];
+    const CONV = (v) => (/108\/75/.test(v) ? 'sanidad-108-75' : /122\/75/.test(v) ? 'sanidad-122-75' : /130\/75/.test(v) ? 'comercio-130-75' : /fuera/i.test(v) ? 'fuera' : 'no-aplica');
+    const lunes = (d) => { let x = d; while (new Date(`${x}T12:00:00`).getDay() !== 1) x = fechas.sumarDias(x, 1); return x; };
+    const periodoVac = (d) => (Number(d.slice(5, 7)) <= 4 ? String(Number(d.slice(0, 4)) - 1) : d.slice(0, 4));
+    personal.forEach((p, i) => {
+      p.sector = SECTOR[i] || 'Administración';
+      p.convenio = CONV(p.convenio);
+      p.categoria = String(p.categoria || '').replace(/^Administrativo de/, 'Administrativo/a de');
+    });
+    const vacaciones = (p, desdeEn, dias) => {
+      const desde = lunes(fechas.sumarDias(hoy, desdeEn));
+      const v = { tipo: 'Vacaciones', desde, hasta: fechas.sumarDias(desde, dias - 1), dias, periodo: periodoVac(desde), nota: '', notificacionId: null };
+      p.licencias = (p.licencias || []).concat(v).sort((x, y) => x.desde.localeCompare(y.desde));
+      return v;
+    };
+    const vMartin = vacaciones(personal[5], 20, 14);
+    vacaciones(personal[4], 30, 21);
+    vacaciones(personal[2], 40, 14);
+    vacaciones(personal[7], 55, 21);
+    vacaciones(personal[1], 70, 21);
+    vacaciones(personal[3], 90, 14);
+    db.legales = db.legales || [];
+    const legal = (o) => { const r = Object.assign({ id: id('leg'), archivoId: null, creadoEn: ts }, o); db.legales.push(r); return r; };
+    const notif = legal({ personalId: personal[5].id, clase: 'notificacion', tipo: 'Notificación de vacaciones', plantillaId: 'vacaciones', fecha: fechas.sumarDias(vMartin.desde, -46), valores: { fecha: fechas.sumarDias(vMartin.desde, -46), lugar: 'Ciudad Autónoma de Buenos Aires', periodo: vMartin.periodo, dias: vMartin.dias, desde: vMartin.desde }, motivo: '', dias: vMartin.dias, desde: vMartin.desde, hasta: vMartin.hasta, firma: 'Firmada', notificada: fechas.sumarDias(vMartin.desde, -45) });
+    vMartin.notificacionId = notif.id;
+    // Gustavo: apercibimiento por una falta sin aviso
+    const faltaGustavo = db.ausencias.find((a) => a.personalId === personal[2].id && !a.justificada);
+    const fG = faltaGustavo ? faltaGustavo.desde : fechas.sumarDias(hoy, -90);
+    legal({ personalId: personal[2].id, clase: 'medida', tipo: 'Apercibimiento', plantillaId: 'apercibimiento', fecha: fechas.sumarDias(fG, 2), valores: { fecha: fechas.sumarDias(fG, 2), lugar: 'Ciudad Autónoma de Buenos Aires', fecha_hechos: fG, hechos: 'Inasistencia sin aviso previo ni justificación posterior, que obligó a reorganizar las tareas del sector' }, motivo: 'Inasistencia sin aviso previo ni justificación posterior', firma: 'Firmada', notificada: fechas.sumarDias(fG, 2) });
+    personal[2].novedades.push({ fecha: fechas.sumarDias(fG, 2), tipo: 'Apercibimiento', detalle: 'Apercibimiento: inasistencia sin aviso' });
+    // Hernán: llamado de atención (se negó a firmar)
+    legal({ personalId: personal[7].id, clase: 'medida', tipo: 'Llamado de atención', plantillaId: 'llamado-atencion', fecha: fechas.sumarDias(hoy, -150), valores: { fecha: fechas.sumarDias(hoy, -150), lugar: 'Ciudad Autónoma de Buenos Aires', hechos: 'Respuestas fuera de los plazos establecidos a reclamos de afiliados durante la última semana' }, motivo: 'Respuestas fuera de plazo a reclamos de afiliados', firma: 'Se negó a firmar', notificada: fechas.sumarDias(hoy, -150) });
+    // Martín: intercambio de telegramas y una suspensión
+    const fM = fechas.sumarDias(hoy, -64);
+    const cd = legal({ personalId: personal[5].id, clase: 'comunicacion', fecha: fM, sentido: 'enviado', medio: 'Carta documento', numero: 'CD 912345678', asunto: 'Intimación', estado: 'Entregado', plazo: fechas.sumarDias(fM, 2), resumen: `Atento a su inasistencia del día ${fechas.sumarDias(fM, -3).split('-').reverse().join('/')} sin aviso, lo intimamos para que en el plazo de 48 horas justifique la misma y se reintegre a sus tareas, bajo apercibimiento de ley.` });
+    const tl = legal({ personalId: personal[5].id, clase: 'comunicacion', fecha: fechas.sumarDias(fM, 1), sentido: 'recibido', medio: 'Telegrama laboral (Ley 23.789)', numero: 'TL 55120098', asunto: 'Respuesta o rechazo', estado: 'Recibido', respondeA: cd.id, resumen: 'Rechazo carta documento por improcedente. Mi inasistencia obedeció a un cuadro febril, conforme certificado médico que presentaré en la empresa. Me reintegro a mis tareas en el día de la fecha.' });
+    legal({ personalId: personal[5].id, clase: 'comunicacion', fecha: fechas.sumarDias(fM, 3), sentido: 'enviado', medio: 'Nota entregada en mano', asunto: 'Otro', estado: 'Respondido', respondeA: tl.id, resumen: 'Se toma conocimiento del certificado médico presentado y se deja sin efecto la intimación cursada.' });
+    cd.estado = 'Respondido';
+    legal({ personalId: personal[5].id, clase: 'medida', tipo: 'Suspensión', plantillaId: 'suspension', fecha: fechas.sumarDias(hoy, -130), valores: { fecha: fechas.sumarDias(hoy, -130), lugar: 'Ciudad Autónoma de Buenos Aires', fecha_hechos: fechas.sumarDias(hoy, -133), hechos: 'Se retiró de su puesto dos horas antes del fin del turno sin autorización ni aviso, dejando citas comerciales sin atender', dias: 1, desde: fechas.sumarDias(hoy, -128) }, motivo: 'Retiro anticipado sin autorización', dias: 1, desde: fechas.sumarDias(hoy, -128), hasta: fechas.sumarDias(hoy, -128), firma: 'Firmada', notificada: fechas.sumarDias(hoy, -130) });
+    personal[5].novedades.push({ fecha: fechas.sumarDias(hoy, -130), tipo: 'Suspensión', detalle: 'Suspensión de 1 día: retiro anticipado sin autorización' });
+    // Sergio: renuncia por telegrama
+    const sergio = personal[9];
+    if (sergio.egreso) {
+      legal({ personalId: sergio.id, clase: 'comunicacion', fecha: fechas.sumarDias(sergio.egreso, -1), sentido: 'recibido', medio: 'Telegrama laboral (Ley 23.789)', numero: 'TL 55098871', asunto: 'Renuncia', estado: 'Recibido', resumen: `Renuncio a mi puesto de trabajo a partir del ${sergio.egreso.split('-').reverse().join('/')}. Solicito liquidación final y certificado de trabajo (art. 80 LCT).` });
+      Object.assign(sergio, { preaviso: 'No corresponde', notasEgreso: 'Renuncia por telegrama laboral. Entregó uniforme y credencial.' });
+    }
+
     function agregar(p, { desde, dias, tipo, conCert, justificada, diag, revisar }) {
       const hasta = fechas.sumarDias(desde, dias - 1);
       const [medico, matricula, especialidad] = tipo === 'Enfermedad de un familiar' ? MEDICOS[4] : tipo === 'Consulta o estudio médico' ? pick([MEDICOS[2], MEDICOS[3]]) : pick(MEDICOS.slice(0, 3));

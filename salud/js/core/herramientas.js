@@ -8,12 +8,12 @@
    se ofrece a los roles que pueden verlo.
    ========================================================================== */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./modelo.js'), require('./calculos.js'));
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./modelo.js'), require('./calculos.js'), require('./rrhh.js'));
   else {
     root.SALUD = root.SALUD || {};
-    root.SALUD.herramientas = factory(root.SALUD.modelo, root.SALUD.calculos);
+    root.SALUD.herramientas = factory(root.SALUD.modelo, root.SALUD.calculos, root.SALUD.rrhh);
   }
-})(typeof self !== 'undefined' ? self : this, function (modelo, calc) {
+})(typeof self !== 'undefined' ? self : this, function (modelo, calc, rrhh) {
   'use strict';
 
   const { fechas, r2 } = calc;
@@ -340,10 +340,10 @@ Formato de respuesta:
         return {
           encontrados: lista.length,
           legajos: lista.map((p) => ({
-            legajo: p.legajo, nombre: `${p.nombre} ${p.apellido}`, puesto: p.puesto, area: calc.unidadNombre(db, p.area), modalidad: p.modalidad, convenio: p.convenio, categoria: p.categoria,
+            legajo: p.legajo, nombre: `${p.nombre} ${p.apellido}`, puesto: p.puesto, sector: calc.sectorDe(db, p), area: calc.unidadNombre(db, p.area), modalidad: p.modalidad, convenio: (rrhh.convenioDe(db, p) || {}).nombre || null, categoria: p.categoria,
             ingreso: p.ingreso, egreso: p.egreso || null, antiguedad: calc.antiguedad(p.ingreso, p.egreso || ctx.hoy).texto, carga_horaria_semanal: p.cargaHoraria,
             remuneracion_basica: p.basico, edad: fechas.edad(p.nacimiento, ctx.hoy), matricula: p.matricula || null, matricula_vence: p.matriculaVence || null,
-            vacaciones_anio: { corresponden: calc.diasVacaciones(p.ingreso, anio), tomadas: calc.diasTomados(p, anio) },
+            vacaciones_anio: { corresponden: rrhh.diasVacaciones(db, p, anio), programadas_o_tomadas: calc.diasTomados(p, anio), proximas: calc.vacacionesDe(p).filter((v) => (v.hasta || v.desde) >= ctx.hoy).map((v) => ({ desde: v.desde, hasta: v.hasta, dias: v.dias })) },
             licencias_recientes: (p.licencias || []).slice(-5), novedades: (p.novedades || []).slice(-5),
             ultimos_recibos: L(db, 'recibos').filter((r) => r.personalId === p.id).sort((a, b) => b.periodo.localeCompare(a.periodo)).slice(0, 4).map((r) => ({ periodo: r.periodo, tipo: r.tipo, bruto: r.bruto, neto: r.neto, costo_total: r.costoTotal, firmado: !!r.firmado }))
           }))

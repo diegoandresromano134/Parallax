@@ -190,3 +190,65 @@ test('certificados: el nombre del paciente se compara con el legajo', () => {
   assert.equal(agente.mismoPaciente('Juan Pérez', p), false);
   assert.equal(agente.mismoPaciente('', p), null);
 });
+
+const rrhh = require('../js/core/rrhh.js');
+
+test('vacaciones: escala del convenio, período y superposición por sector', () => {
+  assert.equal(calc.diasVacaciones('2016-02-01', 2026), 28);
+  assert.equal(calc.diasVacaciones('2023-05-02', 2026, [{ desdeAnios: 0, dias: 20 }, { desdeAnios: 5, dias: 25 }]), 20);
+  assert.equal(calc.periodoVacaciones({ desde: '2027-01-11' }), '2026');
+  assert.equal(calc.periodoVacaciones({ desde: '2026-12-28' }), '2026');
+  const db = base();
+  const per = (id, sector, licencias = []) => ({ id, nombre: id, apellido: id, sector, ingreso: '2018-01-01', licencias });
+  db.personal = [
+    per('a', 'Enfermería', [{ tipo: 'Vacaciones', desde: '2027-01-04', hasta: '2027-01-17', dias: 14 }]),
+    per('b', 'Enfermería'),
+    per('c', 'Recepción')
+  ];
+  const choque = calc.choquesVacaciones(db, { personalId: 'b', desde: '2027-01-11', hasta: '2027-01-24' });
+  assert.equal(choque.choca, true);
+  assert.deepEqual(choque.con.map((x) => x.personalId), ['a']);
+  assert.equal(choque.dias[0], '2027-01-11');
+  assert.equal(calc.choquesVacaciones(db, { personalId: 'b', desde: '2027-01-18', hasta: '2027-01-31' }).choca, false);
+  assert.equal(calc.choquesVacaciones(db, { personalId: 'c', desde: '2027-01-11', hasta: '2027-01-24' }).choca, false);
+  assert.equal(calc.choquesVacaciones(db, { personalId: 'b', desde: '2027-01-11', hasta: '2027-01-24' }, 2).choca, false);
+  db.ajustes = [{ id: 'vacaciones', maxPorSector: { Enfermería: 2 } }];
+  assert.equal(rrhh.maxPorSector(db, 'Enfermería'), 2);
+  assert.equal(rrhh.maxPorSector(db, 'Recepción'), 1);
+});
+
+test('convenios y plantillas: Sanidad editable y documentos completos', () => {
+  const db = demo.generar({ hoy: '2026-12-01' });
+  assert.ok(rrhh.convenios(db).some((c) => c.codigo === 'CCT 122/75' && c.sindicato === 'FATSA'));
+  assert.equal(rrhh.convenioDe(db, { convenio: 'CCT 108/75 · FATSA (clínicas y sanatorios)' }).id, 'sanidad-108-75');
+  // Un cambio guardado pisa el valor base
+  db.convenios = [{ id: 'sanidad-108-75', vacaciones: [{ desdeAnios: 0, dias: 20 }] }];
+  const p = Object.assign({}, db.personal[3], { convenio: 'sanidad-108-75' });
+  assert.equal(rrhh.diasVacaciones(db, p, 2026), 20);
+  assert.equal(rrhh.convenios(db).find((c) => c.id === 'sanidad-108-75').categorias.length > 0, true);
+  // Suspensión: fechas de cumplimiento y reintegro, sin campos vacíos
+  const doc = rrhh.completar(rrhh.plantilla(db, 'suspension'), rrhh.contexto(db, p, { fecha: '2026-12-02', fecha_hechos: '2026-11-28', hechos: 'Se retiró sin aviso', dias: 2, desde: '2026-12-03' }));
+  const texto = doc.parrafos.join(' ');
+  assert.match(texto, /2 \(dos\) días/);
+  assert.match(texto, /desde el 3 de diciembre de 2026 hasta el 4 de diciembre de 2026/);
+  assert.match(texto, /reintegrarse a sus tareas el 5 de diciembre de 2026/);
+  assert.ok(!texto.includes('______'));
+  assert.match(texto, / y en el convenio colectivo aplicable \(Sanidad/);
+  // Período de prueba de 6 meses
+  assert.equal(rrhh.finPrueba(db, { ingreso: '2026-08-31', convenio: 'sanidad-108-75' }), '2027-02-27');
+});
+
+test('legales: solo RR. HH. los modifica; Contabilidad no los ve', () => {
+  assert.equal(modelo.puedeEscribir('rrhh', 'legales'), true);
+  assert.equal(modelo.puedeEscribir('admin', 'legales'), false);
+  assert.equal(modelo.puedeEscribir('admin', 'convenios'), true);
+  assert.equal(modelo.puedeEscribir('rrhh', 'plantillas'), true);
+  assert.equal(modelo.puedeEscribir('contable', 'convenios'), false);
+  const db = demo.generar({ hoy: '2026-12-01' });
+  assert.ok(db.legales.length >= 5);
+  assert.equal(modelo.filtrar(db, 'contable').legales.length, 0);
+  assert.equal(modelo.filtrar(db, 'admin').legales.length, db.legales.length);
+  assert.equal(modelo.puedeVerDocumento('contable', { entidad: 'legal', categoria: 'Telegrama' }), false);
+  assert.equal(modelo.puedeAdjuntar('rrhh', 'legal', 'Telegrama'), true);
+  assert.equal(modelo.puedeAdjuntar('admin', 'legal', 'Telegrama'), false);
+});

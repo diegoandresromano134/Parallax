@@ -41,7 +41,9 @@
 
         <p class="side-label" data-modulo="personal">Recursos humanos</p>
         <a class="side-link" href="#personal" data-route="personal" data-modulo="personal"><svg class="i" aria-hidden="true"><use href="#i-users"/></svg> Legajos del personal</a>
+        <a class="side-link" href="#vacaciones" data-route="vacaciones" data-modulo="personal"><svg class="i" aria-hidden="true"><use href="#i-calendar"/></svg> Vacaciones</a>
         <a class="side-link" href="#haberes" data-route="haberes" data-modulo="personal"><svg class="i" aria-hidden="true"><use href="#i-file-check"/></svg> Recibos de haberes</a>
+        <a class="side-link" href="#convenios" data-route="convenios" data-modulo="personal"><svg class="i" aria-hidden="true"><use href="#i-contract"/></svg> Convenios y plantillas</a>
 
         <p class="side-label" data-modulo="comercial">Comercial</p>
         <a class="side-link" href="#crm" data-route="crm" data-modulo="comercial"><svg class="i" aria-hidden="true"><use href="#i-target"/></svg> CRM · Oportunidades <span class="count" id="count-crm" hidden></span></a>
@@ -85,11 +87,13 @@
   <dialog class="modal" id="modal" aria-labelledby="modal-title"></dialog>
   <div class="toast-stack" id="toasts" aria-live="polite"></div>
   <input type="file" id="file-picker" hidden>
+  <div id="print-area" aria-hidden="true"></div>
 
   <script src="js/lib/util.js"></script>
   <script src="js/lib/ui.js"></script>
   <script src="js/core/modelo.js"></script>
   <script src="js/core/calculos.js"></script>
+  <script src="js/core/rrhh.js"></script>
   <script src="js/core/demo.js"></script>
   <script src="js/core/herramientas.js"></script>
   <script src="js/core/datos.js"></script>
@@ -104,8 +108,11 @@
   <script src="js/vistas/cuentas.js"></script>
   <script src="js/vistas/proveedores.js"></script>
   <script src="js/vistas/reportes.js"></script>
+  <script src="js/vistas/legales.js"></script>
   <script src="js/vistas/personal.js"></script>
+  <script src="js/vistas/vacaciones.js"></script>
   <script src="js/vistas/haberes.js"></script>
+  <script src="js/vistas/convenios.js"></script>
   <script src="js/vistas/crm.js"></script>
   <script src="js/vistas/afiliados.js"></script>
   <script src="js/vistas/planes.js"></script>

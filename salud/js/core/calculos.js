@@ -417,18 +417,48 @@
   }
 
   /** Días de vacaciones del año según la antigüedad al 31/12 (LCT, art. 150). */
-  function diasVacaciones(ingreso, anio) {
+  /** Días de vacaciones del año según la antigüedad al 31/12 (escala del convenio o la de la LCT, art. 150). */
+  function diasVacaciones(ingreso, anio, escala) {
     if (!ingreso) return 0;
     const ant = antiguedad(ingreso, `${anio}-12-31`);
     if (ant.meses < 6) return null; // menos de 6 meses: 1 día cada 20 trabajados (art. 153)
-    if (ant.anios < 5) return 14;
-    if (ant.anios < 10) return 21;
-    if (ant.anios < 20) return 28;
-    return 35;
+    const tramos = (escala && escala.length ? escala : [{ desdeAnios: 0, dias: 14 }, { desdeAnios: 5, dias: 21 }, { desdeAnios: 10, dias: 28 }, { desdeAnios: 20, dias: 35 }])
+      .slice().sort((a, b) => num(b.desdeAnios) - num(a.desdeAnios));
+    const t = tramos.find((x) => ant.anios >= num(x.desdeAnios));
+    return t ? num(t.dias) : num(tramos[tramos.length - 1].dias);
   }
 
+  /* ---------- Vacaciones por sector ---------- */
+  const sectorDe = (db, p) => (p && p.sector) || unidadNombre(db, p && p.area);
+  const vacacionesDe = (p) => (p.licencias || []).map((l, i) => Object.assign({ _i: i }, l)).filter((l) => l.tipo === 'Vacaciones');
+  /**
+   * ¿Las vacaciones propuestas se superponen con las de otras personas del mismo sector?
+   * Hay choque si algún día ya hay «max» personas del sector de vacaciones.
+   */
+  function choquesVacaciones(db, { personalId, desde, hasta }, max = 1) {
+    const p = L(db, 'personal').find((x) => x.id === personalId);
+    if (!p || !desde) return { sector: '', choca: false, dias: [], con: [] };
+    hasta = hasta || desde;
+    const sector = sectorDe(db, p);
+    const solapadas = [];
+    L(db, 'personal').filter((o) => o.id !== personalId && sectorDe(db, o) === sector && (!o.egreso || o.egreso >= desde)).forEach((o) => {
+      vacacionesDe(o).forEach((v) => {
+        const vh = v.hasta || v.desde;
+        if (v.desde <= hasta && vh >= desde) solapadas.push({ personalId: o.id, nombre: `${o.nombre} ${o.apellido}`, desde: v.desde, hasta: vh });
+      });
+    });
+    const dias = [];
+    for (let d = desde, n = 0; d <= hasta && n < 400; d = fechas.sumarDias(d, 1), n++) {
+      if (solapadas.filter((s) => s.desde <= d && s.hasta >= d).length >= max) dias.push(d);
+    }
+    const con = solapadas.filter((s) => dias.some((d) => s.desde <= d && s.hasta >= d));
+    return { sector, max, choca: dias.length > 0, dias, con };
+  }
+
+  /** Período vacacional de una licencia: las de enero a abril corresponden al año anterior (LCT, art. 154). */
+  const periodoVacaciones = (l) => (l.periodo ? String(l.periodo) : (Number(String(l.desde || '').slice(5, 7)) <= 4 ? String(Number(String(l.desde).slice(0, 4)) - 1) : String(l.desde || '').slice(0, 4)));
   function diasTomados(p, anio, tipo = 'Vacaciones') {
-    return sum((p.licencias || []).filter((l) => l.tipo === tipo && String(l.desde || '').slice(0, 4) === String(anio)), (l) => l.dias);
+    return sum((p.licencias || []).filter((l) => l.tipo === tipo && (tipo === 'Vacaciones' ? periodoVacaciones(l) : String(l.desde || '').slice(0, 4)) === String(anio)), (l) => l.dias);
   }
 
   /* ---------- Ausencias del personal ---------- */
@@ -770,6 +800,10 @@
     antiguedad,
     diasVacaciones,
     diasTomados,
+    periodoVacaciones,
+    sectorDe,
+    vacacionesDe,
+    choquesVacaciones,
     calcularHaberes,
     diasAusencia,
     resumenAusencias,
