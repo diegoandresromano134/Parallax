@@ -182,14 +182,56 @@
       conv.actualizadoEn = m.fecha;
       return m;
     }
+    /** Archivos de ejemplo (una foto y un PDF), generados en el navegador y guardados como data URL. */
+    function archivosEjemplo() {
+      const out = {};
+      try {
+        const cv = doc.createElement('canvas'); cv.width = 520; cv.height = 320;
+        const g = cv.getContext('2d');
+        const fondo = g.createLinearGradient(0, 0, 520, 320); fondo.addColorStop(0, '#0f3d36'); fondo.addColorStop(1, '#12a58b');
+        g.fillStyle = fondo; g.beginPath(); g.roundRect(10, 10, 500, 300, 22); g.fill();
+        g.fillStyle = 'rgba(255,255,255,0.12)'; g.beginPath(); g.arc(470, 40, 120, 0, Math.PI * 2); g.fill();
+        g.fillStyle = '#e9fff9'; g.font = '600 20px sans-serif'; g.fillText('Mi empresa de salud', 40, 62);
+        g.font = '500 15px sans-serif'; g.fillStyle = '#bff3e6'; g.fillText('PLAN ORO · CREDENCIAL DE AFILIADO', 40, 92);
+        g.fillStyle = '#ffffff'; g.font = '700 30px sans-serif'; g.fillText('GARCÍA, JUAN', 40, 170);
+        g.font = '500 18px monospace'; g.fillText('N° 004512/01', 40, 205);
+        g.font = '400 15px sans-serif'; g.fillStyle = '#d6fbf2'; g.fillText('DNI 30.123.456 · Vence 12/2027', 40, 240);
+        g.fillStyle = '#f2c063'; g.beginPath(); g.roundRect(40, 262, 64, 30, 6); g.fill();
+        out.foto = { nombre: 'credencial-garcia-juan.jpg', mime: 'image/jpeg', clase: 'imagen', dataUrl: cv.toDataURL('image/jpeg', 0.86) };
+      } catch (e) { /* sin lienzo */ }
+      try {
+        const lineas = ['ORDEN MEDICA - Ejemplo del simulador', '', 'Afiliada: Perez, Maria   N. 004873/02', 'Plan: Oro', 'Practica: Resonancia magnetica de rodilla derecha', 'Codigo: 18.01.07', 'Caracter: URGENTE', '', 'Dr. Andres Molina - Traumatologia'];
+        const texto = `BT /F1 13 Tf 56 770 Td ${lineas.map((l, i) => `${i ? '0 -22 Td ' : ''}(${l.replace(/[()\\]/g, '\\$&')}) Tj`).join(' ')} ET`;
+        const objs = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>', '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>', `<< /Length ${texto.length} >>\nstream\n${texto}\nendstream`, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];
+        let pdf = '%PDF-1.4\n'; const offs = [];
+        objs.forEach((o, i) => { offs.push(pdf.length); pdf += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+        const xref = pdf.length;
+        pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offs.map((n) => `${String(n).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+        out.pdf = { nombre: 'orden-resonancia-perez.pdf', mime: 'application/pdf', clase: 'archivo', dataUrl: `data:application/pdf;base64,${root.btoa(pdf)}` };
+      } catch (e) { /* sin PDF */ }
+      Object.values(out).forEach((a) => { a.tamano = Math.round((a.dataUrl.length - a.dataUrl.indexOf(',') - 1) * 0.75); });
+      return out;
+    }
     function sembrar() {
       const db = { version: 1, convs: {}, mensajes: {}, lecturas: {}, prefs: {}, adjuntos: {} };
+      const ej = archivosEjemplo();
+      const adj = (clave, autor) => {
+        const a = ej[clave];
+        if (!a) return null;
+        const id = `adj_demo_${clave}`;
+        db.adjuntos[id] = Object.assign({ id, subidoPor: autor, subidoEn: iso(200), duracion: null }, a);
+        return { id, nombre: a.nombre, mime: a.mime, clase: a.clase, tamano: a.tamano, duracion: null };
+      };
       const todosRoles = rolesDemo.map((r) => ({ userId: idRol(r), rol: r === 'consulta' ? 'lector' : 'miembro' }));
       const grupo = (g, fict, guion) => {
         const conv = Object.assign({ id: `grp_demo_${g.icono}`, tipo: 'grupo', seq: 0, creadoEn: iso(60 * 24 * 20), creadoPor: idRol('admin') }, g, { miembros: todosRoles.concat(fict.map((f) => ({ userId: f, rol: 'miembro' }))) });
         db.convs[conv.id] = conv;
         agregar(db, conv, { autor: idRol('admin'), tipo: 'sistema', texto: `Dirección (demo) creó el grupo «${conv.nombre}»` }, iso(60 * 24 * 20));
-        guion.forEach(([autor, texto, min]) => agregar(db, conv, { autor, tipo: 'texto', texto }, iso(min)));
+        guion.forEach(([autor, texto, min, clave]) => {
+          const a = clave ? adj(clave, autor) : null;
+          if (a) db.adjuntos[a.id].conv = conv.id;
+          agregar(db, conv, { autor, tipo: a ? a.clase : 'texto', texto, adjunto: a }, iso(min));
+        });
         // Cada rol leyó todo menos los últimos mensajes: así se ven los «sin leer»
         rolesDemo.forEach((r) => { (db.lecturas[idRol(r)] = db.lecturas[idRol(r)] || {})[conv.id] = Math.max(1, conv.seq - (guion.length > 2 ? 2 : 1)); });
         fict.forEach((f) => { (db.lecturas[f] = db.lecturas[f] || {})[conv.id] = conv.seq; });
@@ -198,10 +240,12 @@
       grupo(S[0], ['demo-emp-lucia', 'demo-emp-valeria'], [
         ['demo-emp-lucia', 'Buen día. Hoy salen 14 credenciales nuevas del plan Oro.', 190],
         ['demo-emp-valeria', 'Ya están impresas las de Construcciones del Sur. Las llevo a Recepción.', 150],
+        ['demo-emp-valeria', 'Así quedan las nuevas del plan Oro.', 149, 'foto'],
         ['demo-emp-lucia', 'Ojo con el afiliado García, Juan: cambió el DNI en el padrón, hay que reimprimir la credencial.', 22]
       ]);
       grupo(S[1], ['demo-emp-martin', 'demo-emp-carla', 'demo-emp-pablo'], [
         ['demo-emp-martin', 'Entró una orden de resonancia de rodilla con carácter urgente.', 95],
+        ['demo-emp-martin', '', 94, 'pdf'],
         ['demo-emp-pablo', 'La vi: corresponde. Autoricen con el código 18.01.07.', 80],
         ['demo-emp-carla', 'Autorizada. Le avisé al afiliado por WhatsApp.', 12]
       ]);
@@ -443,13 +487,26 @@
         const a = d.adjuntos[id];
         return { id, nombre: a.nombre, mime: a.mime, clase: a.clase, tamano: a.tamano, duracion: a.duracion };
       },
-      urlSync: (id) => urls.get(id) || null,
-      async url(id) {
-        if (urls.has(id)) return urls.get(id);
+      urlSync: (id) => urls.get(id) || ((leer() || {}).adjuntos || {})[id]?.dataUrl || null,
+      async blob(id) {
         let b = blobs.get(id);
         if (!b) { try { b = await datos.archivosLocales.leer(`chat-${id}`); } catch (e) { b = null; } }
+        const du = !b && (((leer() || {}).adjuntos || {})[id] || {}).dataUrl;
+        if (du) {
+          const bin = root.atob(du.slice(du.indexOf(',') + 1));
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          b = new root.Blob([bytes], { type: du.slice(5, du.indexOf(';')) });
+        }
         if (!b) throw new Error('El archivo quedó en el navegador de quien lo envió.');
-        const u = root.URL.createObjectURL(b);
+        blobs.set(id, b);
+        return b;
+      },
+      async url(id) {
+        if (urls.has(id)) return urls.get(id);
+        const du = (((leer() || {}).adjuntos || {})[id] || {}).dataUrl;
+        if (du && !blobs.has(id)) return du;
+        const u = root.URL.createObjectURL(await this.blob(id));
         urls.set(id, u);
         return u;
       },
@@ -1153,10 +1210,11 @@
   /* ---------- Notas de voz ---------- */
   let grab = null;
   async function iniciarGrabacion() {
-    if (!root.navigator.mediaDevices || !root.navigator.mediaDevices.getUserMedia || !root.MediaRecorder) { ui.toast('Este navegador no permite grabar notas de voz.', 'warn'); return; }
+    const sinMicSimulador = 'En el simulador, el visor no deja usar el micrófono. Las notas de voz se graban en el sistema instalado; acá podés enviar texto, fotos y documentos.';
+    if (!root.navigator.mediaDevices || !root.navigator.mediaDevices.getUserMedia || !root.MediaRecorder) { ui.toast(datos.simulador ? sinMicSimulador : 'Este navegador no permite grabar notas de voz.', 'warn'); return; }
     let stream;
     try { stream = await root.navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); } catch (e) {
-      ui.toast(e && e.name === 'NotAllowedError' ? 'Para grabar notas de voz, permití el uso del micrófono en el navegador.' : 'No se encontró un micrófono disponible.', 'warn');
+      ui.toast(datos.simulador ? sinMicSimulador : e && e.name === 'NotAllowedError' ? 'Para grabar notas de voz, permití el uso del micrófono en el navegador.' : 'No se encontró un micrófono disponible.', 'warn');
       return;
     }
     const tipos = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4', 'audio/webm'];
@@ -1231,16 +1289,23 @@
     const a = E.adjuntos.get(id) || { nombre: 'imagen' };
     let url;
     try { url = await E.t.url(id); } catch (e) { ui.toast(e.message, 'warn'); return; }
-    R.visor.innerHTML = `<div class="chat-visor-barra"><span>${esc(a.nombre)}</span><a class="chat-ib" href="${esc(url)}" download="${esc(a.nombre)}" title="Descargar" aria-label="Descargar">${icon('download')}</a><button type="button" class="chat-ib" data-c="cerrar-visor" title="Cerrar (Esc)" aria-label="Cerrar">${icon('x')}</button></div><img src="${esc(url)}" alt="${esc(a.nombre)}">`;
+    R.visor.innerHTML = `<div class="chat-visor-barra"><span>${esc(a.nombre)}</span><button type="button" class="chat-ib" data-c="bajar-visor" data-adj="${esc(id)}" title="Descargar" aria-label="Descargar">${icon('download')}</button><button type="button" class="chat-ib" data-c="cerrar-visor" title="Cerrar (Esc)" aria-label="Cerrar">${icon('x')}</button></div><img src="${esc(url)}" alt="${esc(a.nombre)}">`;
     R.visor.hidden = false;
     R.visor.querySelector('[data-c="cerrar-visor"]').focus();
   }
   async function bajar(id, abrir) {
     const a = E.adjuntos.get(id) || { nombre: 'archivo' };
+    // En el simulador de claude.ai, el visor guarda el archivo (la página no puede descargar directo)
+    if (SALUD.descargas && E.t.blob) {
+      try { await SALUD.descargas.save({ filename: a.nombre, data: await E.t.blob(id) }); } catch (e) {
+        if (!e || e.code !== 'declined') ui.toast(e && e.code === 'rejected_extension' ? 'Este visor no permite descargar ese tipo de archivo; en el sistema instalado se descarga sin problema.' : (e && e.message) || 'No se pudo descargar el archivo.', 'warn');
+      }
+      return;
+    }
     let url;
     try { url = await E.t.url(id); } catch (e) { ui.toast(e.message, 'warn'); return; }
     const link = doc.createElement('a');
-    link.href = abrir || url.startsWith('blob:') ? url : `${url}?descargar=1`;
+    link.href = abrir || !url.startsWith('/api/') ? url : `${url}?descargar=1`;
     if (abrir) { link.target = '_blank'; link.rel = 'noopener'; } else link.download = a.nombre;
     doc.body.appendChild(link); link.click(); link.remove();
   }
@@ -1421,14 +1486,18 @@
       else if (c === 'play') reproducir(b.dataset.adj);
       else if (c === 'ver-img') verImagen(b.dataset.adj);
       else if (c === 'bajar') bajar(b.dataset.adj, false);
-      else if (c === 'abrir-adj') bajar(b.dataset.adj, true);
+      else if (c === 'abrir-adj') bajar(b.dataset.adj, !SALUD.descargas);
       else if (c === 'reintentar') reintentar(b.dataset.tmp);
       else if (c === 'borrar') {
         if (!b.classList.contains('is-confirmar')) { b.classList.add('is-confirmar'); b.title = 'Hacé clic otra vez para eliminarlo para todos'; setTimeout(() => b.classList.remove('is-confirmar'), 3500); return; }
         E.t.enviar({ t: 'borrar', conv: E.convId, id: b.dataset.id });
       }
     });
-    R.visor.addEventListener('click', (e) => { if (e.target === R.visor || e.target.closest('[data-c="cerrar-visor"]')) R.visor.hidden = true; });
+    R.visor.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-c="bajar-visor"]');
+      if (b) { bajar(b.dataset.adj, false); return; }
+      if (e.target === R.visor || e.target.closest('[data-c="cerrar-visor"]')) R.visor.hidden = true;
+    });
     R.buscar.addEventListener('input', () => { E.busqueda = R.buscar.value; pintarLista(); });
     let ultEscribiendo = 0;
     R.texto.addEventListener('input', () => {
