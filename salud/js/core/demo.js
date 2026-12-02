@@ -7,16 +7,16 @@
    semilla → mismos datos). Todos los nombres son inventados.
    ========================================================================== */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./modelo.js'), require('./calculos.js'), require('./prestacional.js'), require('./credenciales.js'), require('./firmas.js'), require('./juridico.js'));
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./modelo.js'), require('./calculos.js'), require('./prestacional.js'), require('./credenciales.js'), require('./firmas.js'), require('./juridico.js'), require('./voz.js'));
   else {
     root.SALUD = root.SALUD || {};
-    root.SALUD.demo = factory(root.SALUD.modelo, root.SALUD.calculos, root.SALUD.prestacional, root.SALUD.credenciales, root.SALUD.firmas, root.SALUD.juridico);
+    root.SALUD.demo = factory(root.SALUD.modelo, root.SALUD.calculos, root.SALUD.prestacional, root.SALUD.credenciales, root.SALUD.firmas, root.SALUD.juridico, root.SALUD.voz);
   }
-})(typeof self !== 'undefined' ? self : this, function (modelo, calc, prest, cred, firmas, juridico) {
+})(typeof self !== 'undefined' ? self : this, function (modelo, calc, prest, cred, firmas, juridico, voz) {
   'use strict';
 
   /** Versión de los datos de ejemplo: si cambia, la demostración regenera los guardados en el navegador. */
-  const VERSION = 5; // 2: legajos, vacaciones, legales y prestacional · 3: credenciales digitales · 4: firmas de la Dirección médica · 5: expedientes y buzón de Legales
+  const VERSION = 6; // 2: legajos, vacaciones, legales y prestacional · 3: credenciales digitales · 4: firmas de la Dirección médica · 5: expedientes y buzón de Legales · 6: asistente telefónico, autorizaciones y telemedicina
 
   const { fechas, r2 } = calc;
 
@@ -690,6 +690,7 @@
     if (cred) credencialesDemo(db, { hoy, semilla, id, ts });
     if (firmas && cred) firmasDemo(db, { hoy, id });
     if (juridico) juridicoDemo(db, { hoy, id, ts });
+    if (voz && cred) atencionDemo(db, { hoy, id, ts, semilla });
     return db;
   }
 
@@ -800,6 +801,97 @@
     if (clinica.cuit) notif({ origen: 'carta_documento', numero: 'CD 887120045', remitente: clinica.razonSocial || clinica.nombreFantasia, asunto: 'Carta documento · facturas impagas', texto: `${clinica.razonSocial || clinica.nombreFantasia}, CUIT ${clinica.cuit.replace(/^(\d{2})(\d{8})(\d)$/, '$1-$2-$3')}. Intimamos a ${emp} al pago de las facturas de internación adeudadas dentro del plazo de 10 días, bajo apercibimiento de suspender las prestaciones a sus afiliados.` }, 1, '09:15');
     notif({ origen: 'email', remitente: 'novedades@boletin-juridico.com.ar', asunto: 'Novedades de jurisprudencia de la semana', texto: 'Resumen semanal de fallos de salud.' }, 6, '08:00', { estado: 'archivada' });
     void laboral;
+  }
+
+  /* ---------- Atención al afiliado: datos de contacto, autorizaciones y llamadas del asistente ---------- */
+  function atencionDemo(db, { hoy, id, ts, semilla }) {
+    const rnd = rng(semilla + 7);
+    const pick = (arr) => arr[Math.floor(rnd() * arr.length)];
+    const ent = (a, b) => a + Math.floor(rnd() * (b - a + 1));
+    const d = (n) => fechas.sumarDias(hoy, n);
+    const hora = (dia, h, m) => `${dia}T${String(h + 3).padStart(2, '0')}:${String(m).padStart(2, '0')}:00.000Z`; // hora de Buenos Aires (UTC−3)
+    const sinTildes = (x) => String(x).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z]/g, '');
+    Object.assign(db.config.empresa, { domicilio: db.config.empresa.domicilio || 'Av. Corrientes 1850', localidad: db.config.empresa.localidad || 'Balvanera', provincia: db.config.empresa.provincia || 'CABA' });
+    db.config.telemedicina = Object.assign({ medicosConectados: 3, veterinariosConectados: 1 }, db.config.telemedicina || {});
+
+    // Domicilio y email de los afiliados individuales que no los tenían (la verificación del asistente los lee)
+    const CALLES = ['Av. Cabildo', 'Av. Santa Fe', 'Av. Rivadavia', 'Thames', 'Gurruchaga', 'Av. Corrientes', 'Juramento', 'Av. Directorio', 'Bonpland', 'Av. Maipú', 'Av. San Martín', 'Lavalleja', 'Av. Belgrano', 'Av. Mitre'];
+    const DOMINIOS = ['gmail.com', 'hotmail.com', 'yahoo.com.ar', 'outlook.com'];
+    const individuales = db.afiliados.filter((a) => !a.empresa && a.nombre !== 'Convenio');
+    individuales.forEach((a, i) => {
+      if (!a.domicilio) a.domicilio = `${pick(CALLES)} ${ent(2, 58) * 100 + ent(0, 99)}`;
+      if (!a.email && i % 9 !== 4) a.email = `${sinTildes(a.nombre)}.${sinTildes(a.apellido)}${i % 3 === 0 ? ent(70, 99) : ''}@${pick(DOMINIOS)}`;
+    });
+
+    // Autorizaciones de los últimos 75 días
+    const PRACTICAS = [
+      ['Resonancia magnética de rodilla', '340301'], ['Tomografía de abdomen y pelvis', '340204'], ['Ecografía abdominal', '180104'], ['Videocolonoscopía', '200302'],
+      ['Cirugía de cataratas', '030204'], ['Kinesiología (10 sesiones)', '250101'], ['Prótesis de cadera', '120501'], ['Holter de 24 horas', '170103'],
+      ['Ergometría', '170105'], ['Polisomnografía', '330201'], ['Audífonos', '700110'], ['Medicamento de alto costo (oncológico)', 'MED-AC']
+    ];
+    const OBS = ['Falta la orden médica firmada y sellada.', 'Falta el informe de la radiografía previa.', 'La orden tiene más de 30 días: pedí una nueva.'];
+    const RECH = ['La práctica no está cubierta por el plan.', 'Superó el tope anual de sesiones del plan.'];
+    const ORIG = ['app', 'app', 'app', 'mostrador', 'prestador', 'telefono'];
+    const prestadores = db.prestadores.filter((p) => p.tipo !== 'Red de Farmacia');
+    const conAut = individuales.filter((a) => a.estado === 'activo').slice(0, 70);
+    let n = 0;
+    conAut.forEach((a, i) => {
+      const cuantas = i < 12 ? ent(1, 3) : (rnd() < 0.45 ? 1 : 0);
+      for (let k = 0; k < cuantas; k++) {
+        const dias = ent(0, 75);
+        const [practica, codigo] = pick(PRACTICAS);
+        const integrantes = a.integrantes || [];
+        const quien = integrantes.length && rnd() < 0.3 ? integrantes[ent(0, integrantes.length - 1)] : null;
+        const estado = dias <= 3 ? pick(['pendiente', 'en_auditoria', 'en_auditoria', 'observada']) : dias <= 10 ? pick(['en_auditoria', 'aprobada', 'aprobada', 'observada', 'rechazada']) : pick(['aprobada', 'aprobada', 'aprobada', 'aprobada', 'rechazada']);
+        const solicitadaEn = hora(d(-dias), ent(8, 19), ent(0, 59));
+        const resuelta = ['aprobada', 'rechazada'].includes(estado) ? d(-Math.max(0, dias - ent(1, 3))) : estado === 'observada' ? d(-Math.max(0, dias - 1)) : null;
+        db.autorizaciones.push({
+          id: id('aut'), numero: `AUT-${String(++n).padStart(6, '0')}`, afiliadoId: a.id, miembroId: quien ? quien.id : a.id, beneficiario: quien ? quien.nombre : `${a.nombre} ${a.apellido}`,
+          practica, codigo, prestadorId: pick(prestadores).id, origen: pick(ORIG), urgente: rnd() < 0.08, estado, solicitadaEn, resueltaEn: resuelta ? `${resuelta}T15:00:00.000Z` : null,
+          vence: estado === 'aprobada' ? fechas.sumarDias(resuelta, 60) : null, observacion: estado === 'observada' ? pick(OBS) : estado === 'rechazada' ? pick(RECH) : '', observacionAfiliado: '', adjuntos: [],
+          historial: [{ estado: 'pendiente', en: solicitadaEn, por: 'App del afiliado' }].concat(resuelta ? [{ estado, en: `${resuelta}T15:00:00.000Z`, por: 'Auditoría médica' }] : []), creadoEn: ts
+        });
+      }
+    });
+
+    // Llamadas del asistente telefónico (últimos 20 días)
+    const llamables = individuales.filter((a) => a.estado === 'activo' && a.telefono);
+    const MOTIVOS = [
+      ['consultar_autorizaciones', null], ['estado_credencial', null], ['buscar_cartilla', { especialidad: 'cardiólogo', zona: 'Palermo' }], ['consultar_autorizaciones', null],
+      ['buscar_cartilla', { especialidad: 'ecografía', zona: 'Belgrano' }], ['derivar_humano', null], ['actualizar', null], ['derivar_legales', null], ['sin_verificar', null]
+    ];
+    let lid = 0;
+    for (let i = 0; i < 34; i++) {
+      const dia = d(-ent(0, 19));
+      const inicio = hora(dia, ent(8, 20), ent(0, 59));
+      const a = pick(llamables);
+      const [motivo, args] = MOTIVOS[i % MOTIVOS.length];
+      const nuevoId = (p) => (p === 'lla' ? `lla_d${(++lid).toString(36)}` : id(p));
+      const ll = voz.nuevaLlamada(db, { proveedor: i % 4 === 3 ? 'retell' : 'vapi', callId: `demo-${i}`, desde: a.telefono, agente: voz.agenteDeTurno(i), nuevoId, ahora: inicio, hoy: dia });
+      const op = { hoy: dia, ahora: inicio, nuevoId };
+      const lineas = [`${voz.AGENTES[ll.agente].nombre}: ${voz.variables(db, ll, { empresa: db.config.empresa.nombre, hoy: dia }).primer_mensaje}`];
+      if (motivo === 'sin_verificar') {
+        voz.ejecutar(db, ll, 'confirmar_datos_contacto', { domicilio_correcto: false, email_correcto: false }, op);
+        voz.ejecutar(db, ll, 'identificar_por_dni', { dni: '11222333' }, op);
+        voz.ejecutar(db, ll, 'derivar_llamada', { destino: 'humano', motivo: 'No se pudo verificar la identidad', resumen: 'No recordaba el DNI del titular.' }, op);
+        lineas.push('Afiliado: No, eso no es así. Llamo por mi papá.');
+      } else if (motivo === 'actualizar') {
+        voz.ejecutar(db, ll, 'confirmar_datos_contacto', { domicilio_correcto: false, email_correcto: true }, op);
+        voz.ejecutar(db, ll, 'identificar_por_dni', { dni: a.dni }, op);
+        const r = voz.ejecutar(db, ll, 'actualizar_datos_contacto', { domicilio: `${pick(CALLES)} ${ent(10, 59) * 100}`, localidad: pick(['Palermo', 'Belgrano', 'Caballito', 'Villa Urquiza', 'Almagro']) }, op);
+        lineas.push('Afiliado: Me mudé el mes pasado.', `${voz.AGENTES[ll.agente].nombre}: ${r.texto.split('.')[0]}.`);
+      } else {
+        voz.ejecutar(db, ll, 'confirmar_datos_contacto', { domicilio_correcto: true, email_correcto: true }, op);
+        lineas.push('Afiliado: Sí, todo igual.');
+        if (motivo === 'derivar_humano') voz.ejecutar(db, ll, 'derivar_llamada', { destino: 'humano', motivo: 'Quiere cambiar la forma de pago', resumen: 'Pide pasar del débito automático a la tarjeta de crédito.' }, op);
+        else if (motivo === 'derivar_legales') voz.ejecutar(db, ll, 'derivar_llamada', { destino: 'legales', motivo: 'Reclamo por demora en una autorización: amenaza con un amparo', resumen: 'Dice que su abogada va a presentar un amparo si no le autorizan la cirugía esta semana.' }, op);
+        else { const r = voz.ejecutar(db, ll, motivo, args || {}, op); lineas.push(`${voz.AGENTES[ll.agente].nombre}: ${r.texto}`); }
+      }
+      const dur = ent(70, 420);
+      voz.cerrar(ll, { motivo: ll.derivacion ? 'assistant-forwarded-call' : 'customer-ended-call', resumen: ll.derivacion ? `Derivada: ${ll.derivacion.motivo}.` : `Consulta resuelta (${motivo.replace(/_/g, ' ')}).`, transcript: lineas.join('\n'), duracionSeg: dur, ahora: new Date(Date.parse(inicio) + dur * 1000).toISOString() });
+      db.llamadas.push(ll);
+    }
+    db.llamadas.sort((x, y) => String(x.inicio).localeCompare(String(y.inicio)));
   }
 
   /* ---------- Dirección médica: firmas de liquidaciones y compras ----------

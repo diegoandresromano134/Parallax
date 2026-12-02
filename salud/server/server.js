@@ -41,6 +41,7 @@ const { crearChat } = require('./chat.js');
 const { crearCredenciales } = require('./credenciales.js');
 const { crearFirmas } = require('./firmas.js');
 const { crearJuridico } = require('./juridico.js');
+const { crearVoz } = require('./voz.js');
 const juridicoCore = require('../js/core/juridico.js');
 
 const APP = path.resolve(__dirname, '..');           // carpeta de la aplicación
@@ -354,6 +355,9 @@ function guardarArchivo(buf, meta) {
 }
 const juridico = crearJuridico({ db: () => db, guardar: saveDb, registrar, uid, limitado: limited, guardarArchivo, http: { json, fail, readJsonBody } });
 
+/* ---------- Asistente telefónico con IA (Vapi o Retell) ---------- */
+const voz = crearVoz({ db: () => db, guardar: saveDb, registrar, uid, limitado: limited, mensajeria, empresa: () => ((db.config || {}).empresa || {}).nombre, http: { json, fail, readBody } });
+
 /* ---------- Archivos estáticos ---------- */
 // Solo se publican las páginas y sus estilos, scripts e imágenes; nunca datos, servidor, pruebas ni dependencias.
 const PUBLICOS = [
@@ -597,6 +601,7 @@ async function handleApi(req, res, url) {
     if (await credenciales.apiPublica(req, res, url, p, ip)) return undefined;
   }
   if (p === 'legales/buzon' && await juridico.apiPublica(req, res, url, p)) return undefined;
+  if (p.startsWith('voz/') && await voz.apiPublica(req, res, url, p)) return undefined;
 
   if (p === 'salir' && req.method === 'POST') {
     const token = parseCookies(req)[COOKIE];
@@ -614,6 +619,9 @@ async function handleApi(req, res, url) {
   /* ----- Credenciales digitales (Comercial; la validación también para Prestacional) ----- */
   /* ----- Firmas de la Dirección médica ----- */
   if (p.startsWith('firmas/')) return firmas.api(req, res, url, p.slice('firmas/'.length), user);
+
+  /* ----- Asistente telefónico: configuración y probador del flujo (Comercial y Dirección) ----- */
+  if (p.startsWith('voz/')) return voz.apiPanel(req, res, url, p.slice('voz/'.length), user, { ver: modelo.puede(user.rol, 'comercial'), operar: modelo.puedeEscribir(user.rol, 'afiliados') });
 
   if (p.startsWith('credenciales/')) {
     const comercial = modelo.puede(user.rol, 'comercial');
@@ -921,7 +929,7 @@ const server = http.createServer(async (req, res) => {
   try {
     if (url.pathname.startsWith('/api/')) {
       // CSRF: las escrituras deben venir del mismo origen (salvo las APIs con token propio, que no usan cookies)
-      const sinCookie = /^\/api\/(app|validacion|webhooks|voz)\/|^\/api\/legales\/buzon$/.test(url.pathname);
+      const sinCookie = /^\/api\/(app|validacion|webhooks)\/|^\/api\/voz\/(vapi$|retell\/)|^\/api\/legales\/buzon$/.test(url.pathname);
       if (req.method !== 'GET' && req.headers.origin && !sinCookie) {
         const host = req.headers['x-forwarded-host'] || req.headers.host;
         let origen = '';
@@ -952,4 +960,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { server, chat, credenciales, firmas, juridico, _db: () => db }; // _db: solo para las pruebas
+module.exports = { server, chat, credenciales, firmas, juridico, voz, _db: () => db }; // _db: solo para las pruebas

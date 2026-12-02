@@ -1,0 +1,53 @@
+/* ==========================================================================
+   Sistema de Gestión en Salud · Atención al afiliado
+   Asistente telefónico con IA (registro, probador, configuración) y telemedicina.
+   ========================================================================== */
+.mt-sm { margin-top: 8px; }
+.input.sm { height: 34px; font-size: 13px; }
+
+/* ---------- Probador del flujo ---------- */
+.voz-sim { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+.voz-llamada { display: flex; flex-direction: column; min-height: 520px; }
+.voz-conversacion { display: flex; flex-direction: column; gap: 10px; max-height: 520px; overflow-y: auto; }
+.voz-conversacion > * { flex-shrink: 0; }
+.voz-msg { max-width: 86%; padding: 10px 13px; border-radius: 14px; font-size: 14px; line-height: 1.5; }
+.voz-msg.is-bot { align-self: flex-start; background: var(--surface-2); border-bottom-left-radius: 4px; }
+.voz-msg.is-yo { align-self: flex-end; background: var(--cyan-a10); border: 1px solid rgba(62, 230, 196, 0.22); border-bottom-right-radius: 4px; }
+.voz-quien { display: block; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); margin-bottom: 3px; }
+.voz-tool { align-self: stretch; margin: 0 6%; border: 1px dashed var(--surface-3); border-radius: 10px; font-size: 12.5px; overflow: hidden; }
+.voz-tool-cab { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; background: var(--surface); overflow-wrap: anywhere; }
+.voz-tool-res { padding: 7px 10px; color: var(--text-2, inherit); line-height: 1.45; }
+.voz-tool.is-rechazo { border-color: rgba(240, 113, 138, 0.45); }
+.voz-acciones { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; padding: 14px 18px; border-top: 1px solid var(--surface-3); }
+.voz-acciones .field { flex: 1 1 220px; margin: 0; }
+.voz-acciones .grid { flex: 1 1 100%; }
+.voz-dice { white-space: normal; text-align: left; height: auto; min-height: 32px; }
+.voz-cartilla { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; flex: 1 1 100%; }
+.voz-cartilla .input { flex: 1 1 140px; }
+.voz-lado { display: grid; gap: 14px; }
+.voz-json, .voz-transcripcion {
+  margin: 0;
+  max-height: 320px;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.32);
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.voz-transcripcion { font-family: inherit; font-size: 13px; }
+.voz-reglas, .voz-estado { list-style: none; margin: 0; padding: 0; display: grid; gap: 9px; font-size: 13.5px; }
+.voz-reglas li, .voz-estado li { display: flex; gap: 8px; align-items: flex-start; line-height: 1.45; }
+.voz-reglas .i, .voz-estado .i { flex: none; margin-top: 2px; color: var(--cyan); }
+.voz-estado .i-alert, .voz-estado li:has(use[href="#i-alert"]) .i { color: var(--magenta); }
+.voz-pasos { margin: 0; padding-left: 20px; display: grid; gap: 6px; font-size: 13px; }
+.voz-pasos li.is-rechazo code { color: var(--magenta); }
+details > summary { cursor: pointer; }
+
+@media (max-width: 980px) {
+  .voz-sim { grid-template-columns: 1fr; }
+  .voz-llamada { min-height: 0; }
+}

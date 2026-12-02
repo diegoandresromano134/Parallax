@@ -36,7 +36,7 @@
     prestacional: {
       nombre: 'Prestacional',
       corto: 'Prestacional',
-      colecciones: ['prestadores', 'habilitaciones', 'contratosPrest', 'listasValores', 'legalesPrest', 'auditorias', 'liquidaciones', 'catalogos']
+      colecciones: ['prestadores', 'habilitaciones', 'contratosPrest', 'listasValores', 'legalesPrest', 'auditorias', 'liquidaciones', 'catalogos', 'autorizaciones']
     },
     legal: {
       nombre: 'Legales',
@@ -48,11 +48,17 @@
       corto: 'Dir. médica',
       colecciones: ['firmas']
     },
+    telemedicina: {
+      nombre: 'Telemedicina',
+      corto: 'Telemedicina',
+      colecciones: ['consultasTele', 'registrosSalud']
+    },
     comercial: {
       nombre: 'Comercial, CRM y afiliados',
       corto: 'Comercial',
       colecciones: ['oportunidades', 'afiliados', 'planes', 'profesionales', 'consultorios',
-        'credenciales', 'renovacionesCredencial', 'tokensCredencial', 'validacionesCredencial', 'avisosCredencial']
+        'credenciales', 'renovacionesCredencial', 'tokensCredencial', 'validacionesCredencial', 'avisosCredencial',
+        'mascotas', 'llamadas']
     }
   };
   const GENERALES = ['tareas', 'documentos'];
@@ -65,7 +71,9 @@
    * validaciones y avisos), así nadie puede extender un vencimiento ni reactivar una credencial
    * salteando la validación de datos.
    */
-  const SOLO_SERVIDOR = ['credenciales', 'renovacionesCredencial', 'tokensCredencial', 'validacionesCredencial', 'avisosCredencial', 'firmas'];
+  const SOLO_SERVIDOR = ['credenciales', 'renovacionesCredencial', 'tokensCredencial', 'validacionesCredencial', 'avisosCredencial', 'firmas',
+    // Registro de llamadas del asistente telefónico y registros de salud del afiliado (con su consentimiento)
+    'llamadas', 'registrosSalud'];
 
   /** Colecciones del legajo: solo las modifica Recursos humanos. */
   const LEGAJO = ['personal', 'ausencias', 'legales'];
@@ -88,6 +96,9 @@
     prestador: 'prestacional',
     expediente: 'legal',
     notificacionLegal: 'legal',
+    autorizacion: 'prestacional',
+    consultaTele: 'telemedicina',
+    registroSalud: 'telemedicina',
     profesional: 'comercial',
     oportunidad: 'comercial',
     empresa: null // documentación general: la ven todos los roles con acceso
@@ -98,7 +109,7 @@
     admin: {
       nombre: 'Dirección y administración',
       descripcion: 'Acceso total: finanzas, recursos humanos, prestacional, comercial, usuarios y configuración. Ve los legajos completos; los modifica Recursos humanos. Ve las firmas médicas, pero firma solo el Director médico.',
-      modulos: ['finanzas', 'personal', 'prestacional', 'comercial', 'direccionMedica', 'legal'],
+      modulos: ['finanzas', 'personal', 'prestacional', 'comercial', 'direccionMedica', 'legal', 'telemedicina'],
       escritura: true,
       configuracion: true,
       legajos: 'ver',
@@ -144,11 +155,19 @@
     medico: {
       nombre: 'Dirección médica',
       descripcion: 'Director médico: único rol que firma (firma hash) las liquidaciones de prestadores y las compras de medicamentos, insumos y prestaciones; sin su firma no se pueden pagar. Ve estadísticas, liquidaciones, autorizaciones, auditorías y compras. No modifica datos.',
-      modulos: ['direccionMedica', 'prestacional', 'finanzas', 'comercial'],
-      lectura: ['prestacional', 'finanzas', 'comercial'],
+      modulos: ['direccionMedica', 'prestacional', 'finanzas', 'comercial', 'telemedicina'],
+      lectura: ['prestacional', 'finanzas', 'comercial', 'telemedicina'],
       escritura: true,
       configuracion: false,
       firmaMedica: true
+    },
+    telemedico: {
+      nombre: 'Telemedicina (médicos y veterinarios)',
+      descripcion: 'Profesionales de la guardia virtual: atienden la cola de telemedicina (personas y mascotas) con el triage del afiliado y su historia de consultas. Ven los registros de salud solo del paciente que atienden y si el afiliado dio su consentimiento. No ven finanzas, recursos humanos ni el resto del padrón.',
+      modulos: ['telemedicina'],
+      escritura: true,
+      configuracion: false,
+      salud: false
     },
     comercial: {
       nombre: 'Comercial y ventas',
