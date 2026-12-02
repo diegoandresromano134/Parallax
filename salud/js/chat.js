@@ -1560,6 +1560,8 @@
   function iniciar() {
     if (E.t || !datos.usuario || !N) return;
     if (!R.raiz) montar();
+    // Las pantallas con barras o menús abajo a la derecha dejan lugar a la burbuja
+    root.document.body.classList.add('con-chat');
     E.yo = datos.usuario.id;
     E.conexion = 'conectando';
     ubicarBurbuja();
