@@ -424,7 +424,7 @@
     delete x.preDictamen; delete x.lecturas;
     if (x.auditoria) x.auditoria = { observacion: x.auditoria.observacion || '' };
     if (x.telefonica) x.telefonica = { fecha: x.telefonica.fecha, medio: x.telefonica.medio };
-    x.documentos = (x.documentos || []).filter((d) => !(TIPOS_DOC[d.tipo] || {}).interno).map((d) => { const y = Object.assign({}, d); delete y.lectura; return y; });
+    x.documentos = (x.documentos || []).filter((d) => !(TIPOS_DOC[d.tipo] || {}).interno && !/^evidencia/.test(d.tipo)).map((d) => { const y = Object.assign({}, d); delete y.lectura; return y; });
     if (x.estado === 'no_aprobada') x.motivoCierre = 'No aprobada por Auditoría.';
     return x;
   }

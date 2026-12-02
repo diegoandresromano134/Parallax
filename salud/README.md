@@ -14,6 +14,7 @@ Es una aplicación **independiente**: tiene su propio servidor, su propia base d
 | **Legajo completo** del personal con sus **recibos de haberes** adjuntos | *Legajos del personal* y *Recibos de haberes* |
 | Asistente de **IA** para consultas, estadísticas, cuentas y consejos | *Asistente IA* (y botones «Analizar con IA» en cada reporte) |
 | **CRM** | *CRM · Oportunidades*: embudo por etapas, actividades, seguimiento, conversión a afiliado |
+| **Altas de afiliados** (Fichas) con auditoría, firmas y lista negra | *Ventas → Fichas y auditoría*: portal del broker, auditoría por fases, firmas encadenadas y aprobación que da el alta, la credencial y la comisión |
 | Contabilizar **facturas de gastos**, **entradas y salidas** de dinero | *Facturas de gastos* (con lectura automática de la factura por IA), *Ingresos y egresos*, *Cajas y bancos* |
 | Funcionar **por internet** | Servidor Node.js con usuarios, roles, sesiones seguras y datos compartidos |
 
@@ -29,6 +30,7 @@ Tablero que se adapta al rol: ingresos, egresos, resultado, **siniestralidad**, 
 - **Ventas y cobranzas.** Cuotas de afiliados y planes corporativos, cargos de consultorios y otros ingresos; **generación mensual de cuotas** según plan y edades; cobros (individuales o masivos, por ejemplo una acreditación de débito automático); deudores con antigüedad de saldos y **aviso de deuda por WhatsApp**; **libro IVA Ventas**.
 - **Fijos y variables.** Matriz de gastos por categoría y mes con mapa de calor, presupuesto mensual contra real, **gastos recurrentes** (alquiler, servicios, seguros, honorarios…) que se registran cada mes con un clic, y **punto de equilibrio**: margen de contribución, cobertura de fijos, cápitas necesarias para cubrir la estructura y simulador «qué pasaría si».
 - **Cajas y bancos.** Saldo de cada cuenta, saldo conciliado y evolución del saldo total.
+- **Comisiones de brokers.** Las genera la aprobación de cada Ficha. Se liquidan por broker y quedan como factura en *Facturas de gastos*.
 - **Proveedores.** Padrón con CUIT, condición frente al IVA, datos bancarios y cuenta corriente.
 - **Reportes.** Estado de resultados mensual (devengado) con apertura por categoría, resultado por unidad de negocio, flujo de fondos percibido y proyectado por semana, e indicadores (siniestralidad, margen, rentabilidad, morosidad). Todo exportable.
 
@@ -108,6 +110,29 @@ Tablero que se adapta al rol: ingresos, egresos, resultado, **siniestralidad**, 
   - **Panel.** Registro de llamadas, probador del flujo y configuración lista para cada plataforma: [docs/asistente-telefonico.md](docs/asistente-telefonico.md).
 - **Consultorios.** Consultorios y profesionales: alquiler mensual, por módulos o porcentaje; horarios; contratos y vencimientos; ingresos y deuda de cada profesional.
 
+### Ventas y Auditoría de Fichas
+La **Ficha** es la solicitud de alta que carga el broker. El módulo funciona como el CRM del alta.
+- **Tres modalidades** con cotizador por franja de edad:
+  - **Plan Único:** PMO vía RENAS, solo aportes.
+  - **Génesis Híbrido:** RENAS + prepago; el aporte per cápita más la diferencia de bolsillo.
+  - **Génesis Directo:** 100 % de bolsillo.
+- **Portal del broker:**
+  - Ficha con titular (CUIT validado), grupo familiar, datos laborales y DDJJ de salud por persona.
+  - Documentos: DNI, partidas, CODEM, sábana, CDIL, certificación negativa, y el consentimiento en audio o video de hasta 600 MB.
+  - **Stepper** del embudo. Una vez enviada, **no se edita**; solo se completa si Auditoría la observa.
+- **Auditoría por fases:**
+  - **Fase 1:** documental y médica, por **turno** mañana o tarde. Con patologías, pasa al **Médico Auditor**.
+  - **Fase 2:** llamada o videollamada con guion y grabación. Solo Único e Híbrido; el Directo la saltea.
+  - **Fase 3:** firmas encadenadas por hash. Afiliado desde el celular (contrato y DDJJ, código, trazo y evidencia; en el Único no hay contrato), después la auditora y por último el Médico Auditor, que es el bloqueo final.
+  - **Fase 4:** traspaso con formulario y QR verificable. Solo Único e Híbrido.
+  - **Fase 5:** aprobación.
+- **Lista Negra permanente:** una Ficha «No aprobada» bloquea para siempre el CUIT del titular y el DNI de todo el grupo. Cualquier Ficha futura con esos datos se frena al cargarla.
+- **IA:**
+  - **Pre-dictamen:** Claude lee el CODEM, la sábana, la DDJJ y el DNI, y los cruza con lo declarado (por ejemplo, «La sábana no coincide con los aportes declarados»), con un semáforo.
+  - **Consulta normativa (RAG):** responde sobre leyes de la SSS y manuales con citas a la fuente.
+- **Aprobación:** dispara el alta en el **padrón**, la **credencial** digital y la **comisión** del broker. También envía un **webhook** firmado a otros sistemas.
+- Detalle técnico (base de datos, middleware, firmas y webhooks): [docs/ventas-fichas.md](docs/ventas-fichas.md).
+
 ### Chat interno (en todas las pantallas)
 - **Burbuja flotante** abajo a la derecha. Se arrastra a cualquier parte de la pantalla (con el mouse, el dedo o las flechas del teclado) y recuerda dónde la dejó cada persona. Un clic abre el panel. Muestra los mensajes sin leer, y el título de la pestaña también.
 - **Personas y Grupos de trabajo** en secciones separadas. Todos los usuarios del sistema aparecen con su área y un **puntito de estado en tiempo real**:
@@ -143,6 +168,8 @@ Tablero que se adapta al rol: ingresos, egresos, resultado, **siniestralidad**, 
 | **Legales** | — | Solo ve (sin salud) | Solo ve | Solo ve | Expedientes y buzón | — |
 | **Telemedicina** (médicos y veterinarios) | — | — | — | — | Atiende la guardia virtual | — |
 | Comercial y ventas | — | — | — | ✔ | ✔ | — |
+| **Broker / asesor** | — | — | — | Solo sus Fichas | Carga sus Fichas | — |
+| **Auditoría de Fichas** | — | — | — | Solo ve | Audita, firma y aprueba Fichas | — |
 | Solo lectura | ✔ | — | Solo ve | ✔ | — | — |
 
 El servidor envía a cada usuario solo los datos de sus módulos y rechaza cualquier cambio fuera de ellos. Los archivos adjuntos siguen el mismo permiso (un recibo de haberes solo lo descarga quien ve Personal).
@@ -150,6 +177,13 @@ El servidor envía a cada usuario solo los datos de sus módulos y rechaza cualq
 Solo **Dirección médica** firma liquidaciones y compras médicas: Dirección (admin) ve las firmas pero no firma por el médico. Las **credenciales digitales** son de Comercial; las valida también Prestacional.
 
 Los **expedientes y el buzón legal** los ven Legales y Dirección; las demás áreas, la App y el asistente telefónico solo saben *que* el afiliado tiene un caso (alerta o medida cautelar), sin los detalles. Los **registros de salud** del afiliado no viajan con los datos del panel: el profesional de telemedicina los ve solo durante la consulta y con el consentimiento del afiliado.
+
+En **Ventas**:
+- El broker ve solo sus Fichas, sin el pre-dictamen, las notas internas, las grabaciones ni la evidencia de las firmas.
+- Auditoría trabaja la bandeja de su turno.
+- El Médico Auditor dictamina y valida.
+- Comercial ve el embudo sin cargar Fichas.
+- La Lista Negra no se puede borrar.
 
 En el **chat interno** participan todos los roles. Solo Dirección (el Administrador Principal) crea, edita y elimina los grupos de trabajo.
 
@@ -204,6 +238,10 @@ Entrá a `http://localhost:3100`. Si no definís `SALUD_ADMIN_PASSWORD`, el serv
 | `SALUD_VOZ_URL_PUBLICA` | URL pública del servidor para las herramientas del asistente | la del pedido |
 | `SALUD_VOZ_DNI_PARA_ACTUALIZAR` | `0` permite cambiar datos por teléfono sin pedir el DNI (no recomendado) | `1` |
 | `LIVEKIT_URL` / `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` | Videollamadas de telemedicina (LiveKit Cloud o propio) | demostración |
+| `SALUD_URL_PUBLICA` | Ventas: URL pública para los enlaces de firma del afiliado y el QR del traspaso | la del pedido |
+| `SALUD_WEBHOOKS_URLS` | Ventas: URLs (separadas por coma) que reciben `ficha.aprobada` | — |
+| `SALUD_WEBHOOKS_SECRETO` | Ventas: secreto del HMAC con que se firman los webhooks (obligatorio si hay URLs) | — |
+| `VOYAGE_API_KEY` / `SALUD_EMBEDDINGS_MODELO` | Consulta normativa: embeddings para la búsqueda vectorial (sin clave, búsqueda por palabras) | — / `voyage-3.5` |
 
 ### Verificación en 2 pasos (email o SMS)
 
@@ -223,7 +261,7 @@ Mientras un medio no esté configurado, los códigos de ese medio se escriben en
 
 ### Modo demostración (sin servidor)
 
-Publicando esta carpeta en un servidor estático cualquiera (por ejemplo GitHub Pages) y abriendo `index.html`, el sistema funciona con datos de ejemplo guardados en el navegador y permite entrar con cada rol para ver qué muestra a cada área (usuarios `direccion`, `contable`, `rrhh`, `prestaciones`, `medico`, `legales`, `telemedicina`, `comercial` o `consulta`, contraseña `demo1234`; el código de verificación se muestra en la pantalla). El asistente de IA necesita el servidor.
+Publicando esta carpeta en un servidor estático cualquiera (por ejemplo GitHub Pages) y abriendo `index.html`, el sistema funciona con datos de ejemplo guardados en el navegador y permite entrar con cada rol para ver qué muestra a cada área (usuarios `direccion`, `contable`, `rrhh`, `prestaciones`, `medico`, `legales`, `telemedicina`, `comercial`, `broker`, `auditoria` o `consulta`, contraseña `demo1234`; el código de verificación se muestra en la pantalla). El asistente de IA necesita el servidor.
 
 ### Publicarlo en internet
 
@@ -302,6 +340,8 @@ salud/
   css/direccion.css             Dirección médica: recuadro de firma, revisión y sello
   css/legales.css               Legales: buzón, plazos
   css/atencion.css              App del afiliado, telemedicina y asistente telefónico
+  css/ventas.css · firma.css    Ventas: stepper, semáforo, cadena de firmas; firma del afiliado en el celular
+  firma.html                    Página pública de firma del afiliado (enlace por WhatsApp o email)
   img/icono.svg                 Ícono de la aplicación
   js/lib/util.js                Formatos es-AR, fechas, CSV, validación de CUIT
   js/lib/iconos.js              Íconos SVG
@@ -316,6 +356,8 @@ salud/
   js/core/juridico.js           Legales: detección en el texto, estado legal del afiliado (alerta o bloqueo), plazos
   js/core/atencion.js           Cartilla, autorizaciones, triage, fila de telemedicina, consentimiento y registros
   js/core/voz.js                Asistente telefónico: agentes, prompt, herramientas y verificación obligatoria
+  js/core/ventas.js             Fichas: modalidades, cotizador, embudo, lista negra, pre-dictamen, cadena de firmas, comisión
+  js/core/normativa.js          Consulta normativa: fragmentos, BM25 en español y base inicial
   js/lib/qrcode.js              Generador de QR (qrcode-generator, MIT)
   js/core/demo.js               Datos de demostración (12 meses, empresa ficticia)
   js/core/datos.js              Datos, sesión y archivos en el navegador (servidor o demo)
@@ -329,6 +371,8 @@ salud/
   js/atencion-servicio.js       App del afiliado y guardia virtual: servidor o demostración
   js/app-pantallas.js           App: inicio, cartilla, trámites, salud y telemedicina (triage, sala de espera, video)
   js/voz-servicio.js            Asistente telefónico: configuración y probador del flujo
+  js/fichas-servicio.js         Fichas: servidor o demostración (subida con progreso, acciones, normativa)
+  js/firma-afiliado.js          Firma del afiliado: documentos, código, trazo, selfie y constancia
   js/app.js                     Enrutador y armazón
   server/server.js              Servidor (Node.js)
   server/mensajeria.js          Envío de códigos por email (SMTP) y SMS (Twilio)
@@ -339,6 +383,10 @@ salud/
   server/juridico.js            Legales: webhook del buzón de correo
   server/atencion.js            App del afiliado (API) y telemedicina: fila, video LiveKit, historia con consentimiento
   server/voz.js                 Asistente telefónico: webhooks de Vapi y Retell, verificación y registro de llamadas
+  server/fichas.js              Ventas: middleware del embudo, archivos pesados, lectura con IA, firmas, traspaso y aprobación
+  server/eventos.js             Eventos y webhooks firmados (outbox con reintentos)
+  server/normativa.js           Consulta normativa: búsqueda híbrida y respuesta con citas
+  server/pdf.js                 PDF sin dependencias (contrato, DDJJ, formulario con QR)
   server/ia-prestacional.js     Lectura con IA de habilitaciones, contratos, planillas de valores y facturas
   server/planillas.js           Lectura de Excel (.xlsx) y CSV sin dependencias
   docs/                         Documentación técnica de los módulos

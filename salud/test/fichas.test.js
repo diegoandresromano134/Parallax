@@ -231,6 +231,9 @@ test('servidor: Génesis Híbrido de punta a punta, No aprobada con lista negra 
   const fa = await pedir(null, `/api/firma-afiliado/${token}/firmar`, { json: { codigo: ultimoCodigo, acepto: true, trazo, dispositivo: disp }, sinOrigen: true, headers: { 'User-Agent': 'Mozilla/5.0 (iPhone)' } });
   assert.equal(fa.status, 200, JSON.stringify(fa.data));
   assert.equal((await pedir(null, `/api/firma-afiliado/${token}`, { sinOrigen: true })).status, 410, 'el enlace se usa una sola vez');
+  const vistaB = (await pedir(bro1, `/api/fichas/${id}`)).data.ficha;
+  assert.equal(vistaB.documentos.some((d) => /^evidencia/.test(d.tipo) || d.tipo === 'grabacion_auditoria'), false, 'el broker no ve la evidencia de la firma ni la grabación');
+  assert.equal((await pedir(aud, `/api/fichas/${id}`)).data.ficha.documentos.some((d) => d.tipo === 'evidencia_trazo'), true);
   const fr0 = _db().firmasFicha[0];
   assert.equal(fr0.evidencia.dispositivo.plataforma, 'iPhone');
   assert.equal(fr0.evidencia.biometria.puntos, 40);

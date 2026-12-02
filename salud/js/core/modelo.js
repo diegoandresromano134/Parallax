@@ -263,7 +263,7 @@
     delete x.preDictamen; delete x.lecturas; delete x.historialInterno;
     if (x.auditoria) x.auditoria = { observacion: x.auditoria.observacion || '' };
     if (x.telefonica) x.telefonica = { fecha: x.telefonica.fecha, medio: x.telefonica.medio };
-    x.documentos = (x.documentos || []).filter((d) => d.tipo !== 'grabacion_auditoria').map((d) => { const y = Object.assign({}, d); delete y.lectura; return y; });
+    x.documentos = (x.documentos || []).filter((d) => d.tipo !== 'grabacion_auditoria' && !/^evidencia/.test(d.tipo)).map((d) => { const y = Object.assign({}, d); delete y.lectura; return y; });
     return x;
   }
   /**
