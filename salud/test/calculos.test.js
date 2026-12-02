@@ -130,3 +130,63 @@ test('los datos de demostración son coherentes', () => {
   const ids = new Set(db.gastos.map((g) => g.id));
   assert.ok(db.movimientos.filter((m) => m.gastoId).every((m) => ids.has(m.gastoId)));
 });
+
+test('ausencias: días, justificadas y vigencia', () => {
+  const lista = [
+    { personalId: 'p1', desde: '2026-03-02', hasta: '2026-03-04', tipo: 'Enfermedad', justificada: true, certificadoId: 'd1' },
+    { personalId: 'p1', desde: '2026-05-10', tipo: 'Sin aviso', justificada: false },
+    { personalId: 'p1', desde: '2025-12-01', dias: 2, tipo: 'Enfermedad', justificada: true }
+  ];
+  const r = calc.resumenAusencias(lista, 2026);
+  assert.equal(r.ausencias, 2);
+  assert.equal(r.dias, 4);
+  assert.equal(r.diasJustificados, 3);
+  assert.equal(r.sinJustificar, 1);
+  assert.equal(r.conCertificado, 1);
+  assert.equal(calc.resumenAusencias(lista).dias, 6);
+  assert.ok(calc.ausenteEn(lista, 'p1', '2026-03-03'));
+  assert.equal(calc.ausenteEn(lista, 'p1', '2026-03-05'), null);
+});
+
+test('legajos: solo Recursos humanos los modifica y la salud la ven RR. HH. y Dirección', () => {
+  assert.equal(modelo.puedeEscribir('rrhh', 'personal'), true);
+  assert.equal(modelo.puedeEscribir('rrhh', 'ausencias'), true);
+  ['admin', 'contable', 'comercial', 'consulta'].forEach((r) => {
+    assert.equal(modelo.puedeEscribir(r, 'personal'), false, r);
+    assert.equal(modelo.puedeEscribir(r, 'ausencias'), false, r);
+    assert.equal(modelo.puedeAdjuntar(r, 'personal', 'CV'), false, r);
+    assert.equal(modelo.puedeAdjuntar(r, 'ausencia', 'Certificado médico'), false, r);
+  });
+  // Contabilidad sigue cargando recibos de haberes
+  assert.equal(modelo.puedeEscribir('contable', 'recibos'), true);
+  assert.equal(modelo.puedeAdjuntar('contable', 'personal', 'Recibo de haberes 2026-10'), true);
+  const cert = { entidad: 'ausencia', categoria: 'Certificado médico' };
+  assert.equal(modelo.puedeVerDocumento('rrhh', cert), true);
+  assert.equal(modelo.puedeVerDocumento('admin', cert), true);
+  assert.equal(modelo.puedeVerDocumento('contable', cert), false);
+  assert.equal(modelo.puedeVerDocumento('contable', { entidad: 'personal', categoria: 'Estudio médico' }), false);
+  assert.equal(modelo.puedeVerDocumento('contable', { entidad: 'personal', categoria: 'CV' }), true);
+});
+
+test('demo y filtro: Contabilidad ve las ausencias sin datos médicos', () => {
+  const db = demo.generar({ hoy: '2026-12-01' });
+  assert.ok(db.ausencias.length > 5);
+  assert.ok(db.ausencias.every((a) => !a.certificadoId || db.documentos.some((d) => d.id === a.certificadoId)));
+  const c = modelo.filtrar(db, 'contable');
+  assert.ok(c.personal.every((p) => !('salud' in p)));
+  assert.ok(c.ausencias.every((a) => !('diagnostico' in a) && !('medico' in a) && !('certificadoId' in a)));
+  assert.ok(c.ausencias.some((a) => a.conCertificado));
+  assert.ok(!c.documentos.some((d) => d.entidad === 'ausencia'));
+  const r = modelo.filtrar(db, 'rrhh');
+  assert.ok(r.personal.some((p) => p.salud && p.salud.grupo));
+  assert.ok(r.documentos.some((d) => d.entidad === 'ausencia'));
+  assert.ok(!('ausencias' in modelo.filtrar(db, 'comercial')));
+});
+
+test('certificados: el nombre del paciente se compara con el legajo', () => {
+  const p = { nombre: 'Rocío', apellido: 'Villalba' };
+  assert.equal(agente.mismoPaciente('VILLALBA ROCIO B.', p), true);
+  assert.equal(agente.mismoPaciente('Sra. Rocío Villalba', p), true);
+  assert.equal(agente.mismoPaciente('Juan Pérez', p), false);
+  assert.equal(agente.mismoPaciente('', p), null);
+});

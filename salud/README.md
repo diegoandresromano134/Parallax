@@ -32,8 +32,14 @@ Tablero que se adapta al rol: ingresos, egresos, resultado, **siniestralidad**, 
 - **Proveedores.** Padrón con CUIT, condición frente al IVA, datos bancarios y cuenta corriente.
 - **Reportes.** Estado de resultados mensual (devengado) con apertura por categoría, resultado por unidad de negocio, flujo de fondos percibido y proyectado por semana, e indicadores (siniestralidad, margen, rentabilidad, morosidad). Todo exportable.
 
-### Personal
-- **Legajos.** Datos personales, contacto de emergencia, grupo familiar, contratación (modalidad, convenio, categoría, carga horaria, ingreso, egreso), remuneración y **costo total para la empresa**, formación y **matrícula profesional con vencimiento**, licencias, **vacaciones según antigüedad (LCT, art. 150)**, historial de novedades (altas, aumentos, cambios de puesto) y documentación adjunta.
+### Recursos humanos
+- **Legajos.** Solo **Recursos humanos** los crea y modifica; Dirección los ve completos y Contabilidad los ve sin datos de salud. Cada legajo tiene:
+  - **Foto** (desde la computadora o la cámara del celular).
+  - **Datos personales**, **contacto y domicilio** completo (con entre calles, para encontrar la casa en una emergencia) y grupo familiar.
+  - **Emergencias y salud:** varios **contactos de emergencia** con la **persona de confianza** marcada, **cobertura médica** (obra social o prepaga, plan, n.º de afiliado, teléfono de emergencias), grupo sanguíneo, alergias, condiciones y medicación a tener en cuenta, examen preocupacional y vacunas. Botón **Ficha de emergencia**: todo lo necesario en una pantalla, con los teléfonos listos para llamar, la ART y el servicio de emergencias de la empresa.
+  - **Planilla de ausencias:** cada falta con fecha, días, motivo, si **trajo justificativo** y la **foto del certificado** (se abre con un clic). Se sube la foto o el PDF del certificado y **la IA lo lee y registra la ausencia sola** (fechas, días de reposo, profesional, matrícula, centro médico); si la falta ya estaba cargada, le adjunta el certificado. Lo dudoso queda marcado «Revisar». Filtros por año, justificadas, sin justificar, con o sin foto, y exportación.
+  - **Selección e ingreso:** entrevista (fecha, quién entrevistó, cómo llegó, notas) y el **currículum** que trajo.
+  - Contratación (modalidad, convenio, categoría, carga horaria, ingreso, egreso), remuneración y **costo total para la empresa**, formación y **matrícula profesional con vencimiento**, licencias, **vacaciones según antigüedad (LCT, art. 150)**, historial de novedades y documentación adjunta.
 - **Recibos de haberes.** Un recibo por persona y período (mensual, SAC, vacaciones, liquidación final) con bruto, aportes, neto, contribuciones y costo, calculados con las tasas configuradas y corregibles con el recibo real. **PDF adjunto** a cada recibo; **subida masiva** de PDFs que reconoce a cada persona por DNI, CUIL, legajo o apellido en el nombre del archivo; control de firma; y **contabilización** del mes en gastos (haberes netos y cargas sociales F.931) para que el costo entre en el resultado y en el flujo de fondos.
 
 ### Comercial
@@ -49,18 +55,18 @@ Tablero que se adapta al rol: ingresos, egresos, resultado, **siniestralidad**, 
 ## Asistente de IA (Claude)
 
 - **Qué hace:** responde preguntas en lenguaje natural sobre la empresa, compara meses, calcula promedios, márgenes y punto de equilibrio, proyecta la caja, simula escenarios (aumento de cuotas, baja de siniestralidad, nueva contratación) y da recomendaciones priorizadas por impacto en pesos.
-- **Cómo:** usa 18 herramientas de **solo lectura** sobre la base (resultado del mes, evolución, fijos y variables, presupuesto, comprobantes, movimientos, deudas, flujo proyectado, proveedores, simulador, personal, legajos, haberes, comercial, afiliados, CRM, consultorios y alertas). Las cifras salen del mismo motor de cálculo que las pantallas.
+- **Cómo:** usa 19 herramientas de **solo lectura** sobre la base (resultado del mes, evolución, fijos y variables, presupuesto, comprobantes, movimientos, deudas, flujo proyectado, proveedores, simulador, personal, legajos, ausencias, haberes, comercial, afiliados, CRM, consultorios y alertas). Las ausencias se informan por cantidad y días, nunca con diagnósticos. Las cifras salen del mismo motor de cálculo que las pantallas.
 - **Permisos:** cada usuario solo puede consultar los módulos de su rol (por ejemplo, Comercial no ve haberes). El servidor lo verifica aunque el modelo pida otra herramienta.
 - **Privacidad:** la clave de la API queda en el servidor. A la API se envían la pregunta y los resultados de las herramientas que se usan, no la base completa. El bucle del agente corre en tu servidor y las conversaciones se guardan ahí (cada usuario puede borrarlas).
 - **Modelo:** `claude-opus-5-5` por defecto, con respuestas en tiempo real (streaming), caché de instrucciones y reintento automático en otro modelo si el principal declina una consulta.
 
 ## Roles
 
-| Rol | Finanzas | Personal | Comercial | Modifica | Usuarios y configuración |
+| Rol | Finanzas | Recursos humanos | Comercial | Modifica | Usuarios y configuración |
 |---|---|---|---|---|---|
-| Dirección y administración | ✔ | ✔ | ✔ | ✔ | ✔ |
-| Contabilidad y finanzas | ✔ | ✔ | ✔ | ✔ | — |
-| Recursos humanos | — | ✔ | — | ✔ | — |
+| Dirección y administración | ✔ | Ve los legajos completos (no los modifica) | ✔ | ✔ | ✔ |
+| Contabilidad y finanzas | ✔ | Ve los legajos sin datos de salud; carga recibos | ✔ | ✔ | — |
+| Recursos humanos | — | **Crea y modifica los legajos**, salud y certificados | — | ✔ | — |
 | Comercial y ventas | — | — | ✔ | ✔ | — |
 | Solo lectura | ✔ | — | ✔ | — | — |
 
@@ -135,7 +141,8 @@ La carpeta de datos está excluida del repositorio: ahí viven datos personales,
 - Permisos por rol verificados en el servidor para datos, operaciones, archivos y herramientas del asistente.
 - Protección contra CSRF (mismo origen), política de seguridad de contenido (CSP) y encabezados de seguridad.
 - Solo se publican las páginas, estilos, scripts e imágenes de la aplicación: nunca la base, el servidor, las pruebas ni las dependencias.
-- **Registro de actividad** de ingresos, altas, modificaciones, bajas, descargas de archivos y consultas al asistente.
+- **Datos de salud del personal** (cobertura, datos para emergencias, certificados y diagnósticos) visibles solo para Recursos humanos y Dirección: el servidor no se los envía a los demás roles y los certificados no se pueden abrir ni por dirección directa. Al leer un certificado con IA se envía solo la imagen: el nombre del legajo se compara en el servidor.
+- **Registro de actividad** de ingresos, altas, modificaciones, bajas, descargas de archivos, consultas de certificados médicos y consultas al asistente.
 
 ## Criterios contables
 

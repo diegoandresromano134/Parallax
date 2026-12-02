@@ -134,7 +134,6 @@
 
 /* ---------- Legajo ---------- */
 .legajo-head { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; margin-bottom: 18px; }
-.legajo-avatar { width: 68px; height: 68px; border-radius: 20px; display: grid; place-items: center; font-family: var(--font-display); font-size: 20px; color: #06110f; background: var(--grad); flex: none; }
 .legajo-name { font-size: 22px; font-weight: 700; line-height: 1.2; }
 .legajo-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--text-2); font-size: 13.5px; margin-top: 4px; }
 .ficha-grid .dato { display: grid; gap: 2px; }
@@ -255,3 +254,81 @@
 .medio { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .medio .i { color: var(--cyan); }
 .elegir-canal { display: grid; gap: 8px; justify-items: start; }
+
+/* ---------- Legajo: foto, emergencias, ausencias y certificados ---------- */
+.avatar { position: relative; display: inline-grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: 12px; overflow: hidden; background: var(--grad); color: #06110f; font-family: var(--font-display); font-size: 13px; }
+.avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #0b1112; }
+.avatar img:not([src]), .avatar.sin-imagen img { display: none; }
+.avatar.is-sm { width: 34px; height: 34px; border-radius: 10px; font-size: 12px; }
+.avatar.is-md { width: 64px; height: 64px; border-radius: 18px; font-size: 19px; }
+.avatar.is-lg { width: 92px; height: 92px; border-radius: 24px; font-size: 26px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); }
+.legajo-foto { position: relative; flex: none; }
+.foto-btn { position: absolute; right: -6px; bottom: -6px; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; border: 2px solid #0b1112; background: var(--cyan); color: #04070a; cursor: pointer; transition: transform 0.15s; }
+.foto-btn:hover { transform: scale(1.08); }
+.foto-btn:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+.persona { display: inline-flex; align-items: center; gap: 10px; color: inherit; text-decoration: none; }
+.persona .sub-line { display: block; }
+.n-chip { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: rgba(240, 113, 138, 0.18); color: #ffc2cf; font-size: 11.5px; font-weight: 700; }
+.btn-primary .n-chip { background: rgba(0, 0, 0, 0.18); color: inherit; }
+.tel { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; margin-right: 10px; }
+.mt-s { margin-top: 8px; }
+
+/* Contactos de emergencia */
+.contactos { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+.contacto { position: relative; display: grid; gap: 6px; padding: 14px; border: 1px solid var(--border); border-radius: 14px; background: rgba(255, 255, 255, 0.02); }
+.contacto-tels { display: flex; flex-wrap: wrap; gap: 4px; }
+.contacto .tiny-btns { position: absolute; top: 10px; right: 10px; }
+
+/* Ficha de emergencia */
+.em-head { display: flex; align-items: center; gap: 16px; margin-bottom: 16px; }
+.em-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
+.em-caja { display: grid; gap: 4px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border); background: rgba(255, 255, 255, 0.025); }
+.em-caja span { font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.em-caja strong { font-weight: 600; }
+.em-caja.is-rojo { border-color: rgba(240, 113, 138, 0.45); background: rgba(240, 113, 138, 0.08); }
+.em-caja.is-rojo strong { font-size: 22px; color: #ffc2cf; }
+.em-contactos { display: grid; gap: 8px; }
+.em-contactos li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border-radius: 12px; background: rgba(255, 255, 255, 0.03); }
+.em-tels { display: flex; flex-wrap: wrap; gap: 4px; font-size: 15px; }
+
+/* Ausencias: carga del certificado con IA */
+.cert-zona { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 16px 18px; margin-bottom: 14px; border: 1.5px dashed rgba(62, 230, 196, 0.45); border-radius: 16px; background: linear-gradient(120deg, rgba(62, 230, 196, 0.07), rgba(141, 155, 255, 0.06)); cursor: pointer; transition: border-color 0.15s, background 0.15s; }
+.cert-zona:hover, .cert-zona.is-drag { border-color: var(--cyan); background: linear-gradient(120deg, rgba(62, 230, 196, 0.13), rgba(141, 155, 255, 0.1)); }
+.cert-zona .grow { display: grid; gap: 3px; min-width: 220px; }
+.cert-zona-ico { width: 44px; height: 44px; border-radius: 14px; display: grid; place-items: center; background: var(--grad); color: #04070a; flex: none; }
+.cert-zona.is-leyendo { cursor: progress; }
+.cert-zona .spinner { width: 20px; height: 20px; border-radius: 50%; border: 2.5px solid rgba(4, 7, 10, 0.25); border-top-color: #04070a; animation: girar 0.8s linear infinite; }
+@keyframes girar { to { transform: rotate(360deg); } }
+.foto-chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px; border-radius: 999px; border: 1px solid rgba(62, 230, 196, 0.45); background: rgba(62, 230, 196, 0.1); color: var(--cyan); font: inherit; font-size: 12.5px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.foto-chip:hover { background: rgba(62, 230, 196, 0.2); }
+.foto-chip.is-off { border-color: var(--border); background: transparent; color: var(--muted); cursor: default; font-weight: 500; }
+.ia-tag { display: inline-flex; align-items: center; gap: 3px; margin-left: 4px; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 700; color: #c9cfff; background: rgba(141, 155, 255, 0.14); vertical-align: 1px; }
+.ia-tag .i { width: 12px; height: 12px; }
+.switch.just span:last-child { font-size: 13px; min-width: 18px; }
+
+/* Visor de certificados y currículums */
+.visor { display: grid; gap: 18px; }
+.visor.con-detalle { grid-template-columns: minmax(0, 1.5fr) minmax(240px, 1fr); align-items: start; }
+.visor-img { margin: 0; border-radius: 14px; overflow: hidden; background: #0b1112; border: 1px solid var(--border); }
+.visor-img img { display: block; width: 100%; max-height: 72vh; object-fit: contain; }
+.visor-detalle { display: grid; gap: 8px; }
+.cert-adjunto { display: flex; align-items: center; gap: 12px; padding: 10px; border: 1px solid var(--border); border-radius: 12px; }
+.cert-adjunto img { width: 64px; height: 84px; object-fit: cover; border-radius: 8px; cursor: zoom-in; background: #0b1112; transition: width 0.2s, height 0.2s; }
+.cert-adjunto.is-grande { flex-wrap: wrap; }
+.cert-adjunto.is-grande img { width: 100%; height: auto; max-height: 70vh; object-fit: contain; cursor: zoom-out; }
+.cert-ico { width: 48px; height: 48px; display: grid; place-items: center; border-radius: 10px; background: var(--surface-2); }
+.cv-fila { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+@media (max-width: 720px) {
+  .visor.con-detalle { grid-template-columns: minmax(0, 1fr); }
+  .avatar.is-lg { width: 76px; height: 76px; border-radius: 20px; }
+  .legajo-head .page-actions { width: 100%; }
+}
+.contacto-cab { display: grid; gap: 2px; padding-right: 64px; }
+.contacto-badges { display: flex; flex-wrap: wrap; gap: 6px; }
+.avatar.is-xl { width: 220px; height: 220px; border-radius: 32px; font-size: 56px; }
+.foto-grande { display: grid; place-items: center; padding-top: 6px; }
+.toolbar .segs { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.toolbar .segs::-webkit-scrollbar { display: none; }
+.visor-detalle p .i { display: inline-block; vertical-align: -2px; margin-right: 4px; }
+.contacto { align-content: start; }

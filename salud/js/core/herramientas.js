@@ -24,7 +24,7 @@
   const SISTEMA = `Sos el asistente de gestión de una empresa de salud argentina que trabaja en medicina prepaga, administración de consultorios médicos y venta de planes de salud. Trabajás exclusivamente dentro de su sistema de gestión contable, administrativa y comercial.
 
 Para qué estás:
-- Responder consultas sobre los datos del sistema: ingresos y egresos, gastos fijos y variables, facturas, cobranzas, saldos de cajas y bancos, flujo de fondos, personal y haberes, afiliados, planes, CRM y consultorios.
+- Responder consultas sobre los datos del sistema: ingresos y egresos, gastos fijos y variables, facturas, cobranzas, saldos de cajas y bancos, flujo de fondos, recursos humanos (legajos, haberes y ausencias), afiliados, planes, CRM y consultorios.
 - Armar estadísticas y hacer cuentas: comparaciones entre meses, variaciones, promedios, proyecciones, punto de equilibrio, márgenes y escenarios.
 - Dar consejos financieros y de gestión concretos y accionables, basados en los números de la empresa.
 
@@ -34,7 +34,7 @@ Cómo trabajás:
 - Si el usuario no indica el período, usá el último mes cerrado y aclaralo. El mes en curso está incompleto: no lo compares como si fuera un mes entero.
 - Las herramientas que ves dependen del rol del usuario. Si pide algo de un módulo al que no tiene acceso, explicá que su usuario no tiene permiso y que lo consulte con la administración.
 - Solo leés datos: no podés crear, modificar ni borrar registros. Si te piden cargar algo, indicá en qué pantalla del sistema se hace.
-- Respetá la privacidad: no muestres datos personales (DNI, CBU, domicilios, datos de salud) salvo que la consulta lo necesite.
+- Respetá la privacidad: no muestres datos personales (DNI, CBU, domicilios, datos de salud) salvo que la consulta lo necesite. Las ausencias se informan por cantidad, días y si fueron justificadas: nunca opines sobre diagnósticos ni sobre la salud de una persona.
 
 Conceptos que usa el sistema:
 - Resultado devengado: ventas menos gastos imputados al período. Si la empresa es Responsable Inscripta, los importes van sin IVA ni percepciones.
@@ -351,6 +351,28 @@ Formato de respuesta:
       }
     },
     {
+      name: 'ausencias_personal',
+      modulo: 'personal',
+      etiqueta: 'Revisando las ausencias del personal',
+      description: 'Ausencias del personal en un año: por persona, cantidad de ausencias y días, cuántas fueron justificadas (con justificativo o certificado médico) y cuántas no, y totales por motivo. No incluye diagnósticos.',
+      input_schema: { type: 'object', properties: { anio: { type: 'integer', description: 'Año, por ejemplo 2026. Por defecto, el año actual.' }, texto: { type: 'string', description: 'Opcional: nombre, apellido o legajo para ver una sola persona' } }, additionalProperties: false },
+      run(db, i, ctx) {
+        const anio = i.anio || Number(ctx.hoy.slice(0, 4));
+        const personas = L(db, 'personal').filter((p) => !i.texto || coincide(i.texto, p.nombre, p.apellido, `${p.nombre} ${p.apellido}`, p.legajo));
+        const aus = L(db, 'ausencias');
+        const filas = personas.map((p) => {
+          const propias = aus.filter((a) => a.personalId === p.id);
+          const r = calc.resumenAusencias(propias, anio);
+          return {
+            persona: `${p.nombre} ${p.apellido}`, legajo: p.legajo, area: calc.unidadNombre(db, p.area), ausencias: r.ausencias, dias: r.dias,
+            justificadas: r.justificadas, sin_justificar: r.sinJustificar, dias_sin_justificar: r.diasSinJustificar, con_certificado: r.conCertificado,
+            ultimas: propias.filter((a) => String(a.desde).startsWith(String(anio))).sort((a, b) => b.desde.localeCompare(a.desde)).slice(0, 5).map((a) => ({ desde: a.desde, hasta: a.hasta || a.desde, dias: calc.diasAusencia(a), motivo: a.tipo, justificada: !!a.justificada }))
+          };
+        }).filter((f) => f.ausencias || i.texto).sort((a, b) => b.dias - a.dias);
+        return { anio, total: calc.resumenAusencias(aus.filter((a) => personas.some((p) => p.id === a.personalId)), anio), por_persona: filas.slice(0, 40) };
+      }
+    },
+    {
       name: 'costo_haberes',
       modulo: 'personal',
       etiqueta: 'Calculando el costo de haberes',
@@ -527,6 +549,38 @@ Formato de respuesta:
     additionalProperties: false
   };
 
+  /* ---------- Certificados médicos ---------- */
+  const ESQUEMA_CERTIFICADO = {
+    type: 'object',
+    properties: {
+      es_certificado: { type: 'boolean', description: 'false si el archivo no es un certificado médico, constancia de atención o justificativo' },
+      paciente_nombre: { type: 'string', description: 'Nombre y apellido del paciente como figura' },
+      fecha_emision: { type: 'string', description: 'AAAA-MM-DD o vacío' },
+      desde: { type: 'string', description: 'Primer día de reposo o de ausencia justificada, AAAA-MM-DD' },
+      hasta: { type: 'string', description: 'Último día de reposo, AAAA-MM-DD (igual a desde si es un solo día)' },
+      dias: { type: 'integer', description: 'Días corridos de reposo o ausencia justificada (1 si es una constancia de atención)' },
+      tipo: { type: 'string', enum: ['Enfermedad', 'Accidente de trabajo', 'Accidente fuera del trabajo', 'Enfermedad de un familiar', 'Consulta o estudio médico', 'Otra'] },
+      medico: { type: 'string', description: 'Nombre del profesional que firma' },
+      matricula: { type: 'string', description: 'Matrícula del profesional (MN, MP) o vacío' },
+      institucion: { type: 'string', description: 'Centro médico, clínica, hospital o consultorio, o vacío' },
+      diagnostico: { type: 'string', description: 'Diagnóstico o motivo tal como figura, o vacío si no figura' },
+      confianza: { type: 'string', enum: ['alta', 'media', 'baja'] },
+      observaciones: { type: 'string', description: 'Datos dudosos, ilegibles o que falten (firma, sello, fechas)' }
+    },
+    required: ['es_certificado', 'paciente_nombre', 'fecha_emision', 'desde', 'hasta', 'dias', 'tipo', 'medico', 'matricula', 'institucion', 'diagnostico', 'confianza', 'observaciones'],
+    additionalProperties: false
+  };
+  /** Instrucciones para leer un certificado médico (PDF o foto). */
+  function instruccionesCertificado(hoy) {
+    return `Extraé los datos de este certificado médico o justificativo presentado en una empresa argentina para justificar una ausencia. Hoy es ${hoy}.
+- Fechas en formato AAAA-MM-DD. En Argentina las fechas se escriben día/mes/año. Si falta el año, usá el más cercano anterior a hoy.
+- Si indica reposo («reposo por 48 hs», «3 días de reposo a partir del…»), desde es el primer día de reposo (si no lo dice, la fecha de emisión) y hasta el último día; dias son los días corridos (48 hs = 2 días).
+- Si es solo una constancia de atención o de un estudio, desde y hasta son la fecha de atención, dias 1 y tipo «Consulta o estudio médico».
+- Si es por la enfermedad de un familiar (por ejemplo, un hijo), tipo «Enfermedad de un familiar».
+- Si falta la firma o el sello del profesional, si hay tachaduras o enmiendas, o si algo no se lee bien, indicalo en observaciones y bajá la confianza.
+- No inventes datos: si algo no figura, dejá el texto vacío.`;
+  }
+
   /** Instrucciones para leer un comprobante de gasto (PDF o imagen). */
   function instruccionesComprobante(db) {
     const categorias = (db.config.categorias || []).filter((c) => c.tipo === 'egreso').map((c) => `${c.id}: ${c.nombre} (${c.naturaleza})`).join('\n');
@@ -540,5 +594,5 @@ ${categorias}
     return instrucciones;
   }
 
-  return { SISTEMA, HERRAMIENTAS, POR_NOMBRE, validar, herramientasPara, ejecutarHerramienta, ejecutar, ESQUEMA_COMPROBANTE, instruccionesComprobante };
+  return { SISTEMA, HERRAMIENTAS, POR_NOMBRE, validar, herramientasPara, ejecutarHerramienta, ejecutar, ESQUEMA_COMPROBANTE, instruccionesComprobante, ESQUEMA_CERTIFICADO, instruccionesCertificado };
 });

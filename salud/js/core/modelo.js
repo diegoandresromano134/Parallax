@@ -25,14 +25,17 @@
   const MODULOS = {
     finanzas: {
       nombre: 'Finanzas y contabilidad',
+      corto: 'Finanzas',
       colecciones: ['cuentas', 'movimientos', 'gastos', 'ventas', 'proveedores', 'recurrentes']
     },
     personal: {
-      nombre: 'Personal y haberes',
-      colecciones: ['personal', 'recibos']
+      nombre: 'Recursos humanos',
+      corto: 'RR. HH.',
+      colecciones: ['personal', 'ausencias', 'recibos']
     },
     comercial: {
       nombre: 'Comercial, CRM y afiliados',
+      corto: 'Comercial',
       colecciones: ['oportunidades', 'afiliados', 'planes', 'profesionales', 'consultorios']
     }
   };
@@ -41,9 +44,15 @@
 
   const moduloDe = (col) => Object.keys(MODULOS).find((m) => MODULOS[m].colecciones.includes(col)) || null;
 
+  /** Colecciones del legajo: solo las modifica Recursos humanos. */
+  const LEGAJO = ['personal', 'ausencias'];
+  /** Documentos con datos de salud: solo los ven los roles con acceso a la salud del personal. */
+  const DOC_SALUD = ['Certificado médico', 'Estudio médico', 'Apto médico (preocupacional)'];
+
   /** Entidad a la que se adjunta un documento → módulo que da permiso para verlo. */
   const ENTIDADES_DOC = {
     personal: 'personal',
+    ausencia: 'personal',
     recibo: 'personal',
     gasto: 'finanzas',
     movimiento: 'finanzas',
@@ -59,35 +68,41 @@
   const ROLES = {
     admin: {
       nombre: 'Dirección y administración',
-      descripcion: 'Acceso total: finanzas, personal, comercial, usuarios y configuración.',
+      descripcion: 'Acceso total: finanzas, recursos humanos, comercial, usuarios y configuración. Ve los legajos completos; los modifica Recursos humanos.',
       modulos: ['finanzas', 'personal', 'comercial'],
       escritura: true,
-      configuracion: true
+      configuracion: true,
+      legajos: 'ver',
+      salud: true
     },
     contable: {
       nombre: 'Contabilidad y finanzas',
-      descripcion: 'Finanzas, liquidación de haberes y comercial. No administra usuarios.',
+      descripcion: 'Finanzas, liquidación de haberes y comercial. Ve los legajos sin datos de salud. No administra usuarios.',
       modulos: ['finanzas', 'personal', 'comercial'],
       escritura: true,
-      configuracion: false
+      configuracion: false,
+      legajos: 'ver',
+      salud: false
     },
     rrhh: {
       nombre: 'Recursos humanos',
-      descripcion: 'Legajos del personal, recibos de haberes y licencias.',
+      descripcion: 'Único rol que crea y modifica legajos: datos, foto, salud y emergencias, ausencias y certificados médicos. También recibos de haberes y licencias.',
       modulos: ['personal'],
       escritura: true,
-      configuracion: false
+      configuracion: false,
+      legajos: 'editar',
+      salud: true
     },
     comercial: {
       nombre: 'Comercial y ventas',
-      descripcion: 'CRM, afiliados, planes y consultorios. No ve finanzas ni personal.',
+      descripcion: 'CRM, afiliados, planes y consultorios. No ve finanzas ni recursos humanos.',
       modulos: ['comercial'],
       escritura: true,
       configuracion: false
     },
     consulta: {
       nombre: 'Solo lectura',
-      descripcion: 'Ve finanzas y comercial sin poder modificar. No ve datos del personal.',
+      descripcion: 'Ve finanzas y comercial sin poder modificar. No ve recursos humanos.',
       modulos: ['finanzas', 'comercial'],
       escritura: false,
       configuracion: false
@@ -99,26 +114,47 @@
     const r = rolDe(rol);
     return !!r && (modulo == null || r.modulos.includes(modulo));
   };
+  const editaLegajos = (rol) => { const r = rolDe(rol); return !!r && r.escritura && r.legajos === 'editar'; };
+  const veSalud = (rol) => { const r = rolDe(rol); return !!r && !!r.salud && r.modulos.includes('personal'); };
   const puedeEscribir = (rol, col) => {
     const r = rolDe(rol);
     if (!r || !r.escritura) return false;
     if (GENERALES.includes(col)) return true;
+    if (LEGAJO.includes(col)) return editaLegajos(rol);
     const m = moduloDe(col);
     return !!m && r.modulos.includes(m);
   };
   const coleccionesDe = (rol) => COLECCIONES.filter((c) => GENERALES.includes(c) || puede(rol, moduloDe(c)));
+  const esDocSalud = (doc) => !!doc && (doc.entidad === 'ausencia' || DOC_SALUD.includes(doc.categoria));
   const puedeVerDocumento = (rol, doc) => {
     if (!doc) return false;
     const m = ENTIDADES_DOC[doc.entidad];
+    if (esDocSalud(doc) && !veSalud(rol)) return false;
     return m === undefined ? rol === 'admin' : m === null ? !!rolDe(rol) : puede(rol, m);
   };
+  /** ¿Puede adjuntar (o eliminar) un archivo en esta entidad? */
+  const puedeAdjuntar = (rol, entidad, categoria = '') => {
+    const r = rolDe(rol);
+    if (!r || !r.escritura || !(entidad in ENTIDADES_DOC)) return false;
+    if (entidad === 'empresa') return rol === 'admin';
+    if (entidad === 'personal' && /^Recibo de haberes/.test(categoria)) return puedeEscribir(rol, 'recibos');
+    if (entidad === 'personal' || entidad === 'ausencia') return editaLegajos(rol);
+    const m = ENTIDADES_DOC[entidad];
+    return !m || r.modulos.includes(m);
+  };
+  /** Ausencia sin los datos médicos (para quien no ve la salud del personal). */
+  const AUSENCIA_BASICA = ['id', 'personalId', 'desde', 'hasta', 'dias', 'tipo', 'justificada', 'creadoEn', 'actualizadoEn'];
 
   /** Copia de la base con solo lo que el rol puede ver. */
   function filtrar(db, rol) {
     const out = { version: db.version, meta: db.meta, config: db.config };
+    const salud = veSalud(rol);
     coleccionesDe(rol).forEach((c) => {
       const list = Array.isArray(db[c]) ? db[c] : [];
-      out[c] = c === 'documentos' ? list.filter((d) => puedeVerDocumento(rol, d)) : list;
+      if (c === 'documentos') out[c] = list.filter((d) => puedeVerDocumento(rol, d));
+      else if (c === 'personal' && !salud) out[c] = list.map((p) => { const x = Object.assign({}, p); delete x.salud; return x; });
+      else if (c === 'ausencias' && !salud) out[c] = list.map((a) => { const x = {}; AUSENCIA_BASICA.forEach((k) => { if (a[k] !== undefined) x[k] = a[k]; }); x.conCertificado = !!a.certificadoId; return x; });
+      else out[c] = list;
     });
     return out;
   }
@@ -195,6 +231,11 @@
     ],
     convenios: ['CCT 108/75 · FATSA (clínicas y sanatorios)', 'CCT 122/75 · FATSA', 'CCT 130/75 · Comercio', 'Fuera de convenio', 'No aplica'],
     tiposRecibo: ['Mensual', 'SAC · 1.ª cuota', 'SAC · 2.ª cuota', 'Vacaciones', 'Liquidación final', 'Ajuste'],
+    tiposAusencia: ['Enfermedad', 'Accidente de trabajo', 'Accidente fuera del trabajo', 'Enfermedad de un familiar', 'Consulta o estudio médico', 'Trámite personal', 'Sin aviso', 'Otra'],
+    gruposSanguineos: ['', '0+', '0−', 'A+', 'A−', 'B+', 'B−', 'AB+', 'AB−'],
+    vinculosContacto: ['Cónyuge', 'Conviviente', 'Madre', 'Padre', 'Hijo/a', 'Hermano/a', 'Otro familiar', 'Amigo/a', 'Vecino/a', 'Otro'],
+    fuentesIngreso: ['', 'Aviso de búsqueda', 'Portal de empleo', 'Referido por alguien de la empresa', 'Presentación espontánea', 'Consultora', 'Pasantía o práctica', 'Otro'],
+    nivelesEstudio: ['', 'Secundario incompleto', 'Secundario completo', 'Terciario en curso', 'Terciario completo', 'Universitario en curso', 'Universitario completo', 'Posgrado'],
     tiposLicencia: ['Vacaciones', 'Enfermedad', 'Examen', 'Matrimonio', 'Nacimiento', 'Fallecimiento de familiar', 'Maternidad', 'Sin goce de haberes', 'Otra'],
     tiposNovedad: ['Alta', 'Aumento', 'Cambio de puesto', 'Cambio de modalidad', 'Capacitación', 'Reconocimiento', 'Apercibimiento', 'Suspensión', 'Baja', 'Otra'],
     vinculos: ['Cónyuge', 'Conviviente', 'Hijo/a', 'Padre', 'Madre', 'Otro'],
@@ -208,7 +249,8 @@
       { id: 'porcentaje', nombre: 'Porcentaje de lo facturado' }
     ],
     categoriasDoc: {
-      personal: ['DNI', 'CUIL', 'Título', 'Matrícula profesional', 'Contrato', 'Alta temprana', 'Certificado médico', 'Seguro / ART', 'CV', 'Otro'],
+      personal: ['CV', 'DNI', 'CUIL', 'Título', 'Matrícula profesional', 'Contrato', 'Alta temprana', 'Estudio médico', 'Apto médico (preocupacional)', 'Seguro / ART', 'Constancia de domicilio', 'Otro'],
+      ausencia: ['Certificado médico'],
       gasto: ['Factura', 'Comprobante de pago', 'Otro'],
       afiliado: ['DNI', 'Declaración jurada de salud', 'Solicitud de ingreso', 'Otro'],
       profesional: ['Contrato', 'Matrícula', 'Seguro de mala praxis', 'Otro'],
@@ -227,7 +269,12 @@
         rnemp: '',
         domicilio: '',
         email: '',
-        telefono: ''
+        telefono: '',
+        art: '',
+        artPoliza: '',
+        artTelefono: '',
+        emergencias: '',
+        emergenciasTelefono: ''
       },
       unidades: UNIDADES.map((u) => Object.assign({}, u)),
       categorias: CATEGORIAS.map((c) => Object.assign({ presupuesto: 0 }, c)),
@@ -272,6 +319,8 @@
     GENERALES,
     COLECCIONES,
     ENTIDADES_DOC,
+    LEGAJO,
+    DOC_SALUD,
     ROLES,
     ETAPAS,
     LISTAS,
@@ -279,6 +328,10 @@
     rolDe,
     puede,
     puedeEscribir,
+    editaLegajos,
+    veSalud,
+    esDocSalud,
+    puedeAdjuntar,
     coleccionesDe,
     puedeVerDocumento,
     filtrar,

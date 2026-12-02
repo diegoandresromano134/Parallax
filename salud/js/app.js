@@ -75,7 +75,7 @@
     actual = vistas[ruta];
     doc.title = `${actual.titulo} · ${(datos.config().empresa || {}).nombre || 'Sistema de Gestión en Salud'}`;
     $('#page-crumb').textContent = actual.titulo;
-    $('#crumb-modulo').textContent = actual.modulo ? modelo.MODULOS[actual.modulo].nombre.split(' ')[0] : 'Gestión';
+    $('#crumb-modulo').textContent = actual.modulo ? modelo.MODULOS[actual.modulo].corto || modelo.MODULOS[actual.modulo].nombre : 'Gestión';
     doc.querySelectorAll('.side-link').forEach((a) => {
       const on = a.dataset.route === ruta;
       a.classList.toggle('is-active', on);

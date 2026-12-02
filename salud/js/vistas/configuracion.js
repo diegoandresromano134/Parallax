@@ -46,7 +46,7 @@
   function empresa(admin) {
     const e = datos.config().empresa || {};
     return `<div class="grid grid-2">
-      ${h.tarjeta({ titulo: 'Datos de la empresa', ic: 'office', cuerpo: `<dl class="kv">${[['Nombre', e.nombre], ['Razón social', e.razonSocial], ['CUIT', util.fmtCuit(e.cuit)], ['Condición frente al IVA', e.condicionIva], ['Ingresos Brutos', e.iibb], ['Registro en la SSS (RNEMP)', e.rnemp], ['Domicilio', e.domicilio], ['Email', e.email], ['Teléfono', e.telefono]].map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v ? esc(v) : '<span class="muted">Pendiente</span>'}</dd>`).join('')}</dl>${admin ? `<button class="btn btn-sm mt" data-action="editar-empresa">${icon('edit', 'i-sm')} Editar</button>` : ''}
+      ${h.tarjeta({ titulo: 'Datos de la empresa', ic: 'office', cuerpo: `<dl class="kv">${[['Nombre', e.nombre], ['Razón social', e.razonSocial], ['CUIT', util.fmtCuit(e.cuit)], ['Condición frente al IVA', e.condicionIva], ['Ingresos Brutos', e.iibb], ['Registro en la SSS (RNEMP)', e.rnemp], ['Domicilio', e.domicilio], ['Email', e.email], ['Teléfono', e.telefono], ['ART', [e.art, e.artPoliza ? `póliza ${e.artPoliza}` : '', e.artTelefono].filter(Boolean).join(' · ')], ['Emergencias (área protegida)', [e.emergencias, e.emergenciasTelefono].filter(Boolean).join(' · ')]].map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v ? esc(v) : '<span class="muted">Pendiente</span>'}</dd>`).join('')}</dl>${admin ? `<button class="btn btn-sm mt" data-action="editar-empresa">${icon('edit', 'i-sm')} Editar</button>` : ''}
         <p class="muted small mt">La condición frente al IVA define cómo se calcula el resultado: si es Responsable Inscripto, los importes van sin IVA (crédito y débito fiscal).</p>` })}
       ${h.tarjeta({ titulo: 'Documentación de la empresa', ic: 'paperclip', cuerpo: h.listaAdjuntos({ entidad: 'empresa', id: 'empresa', vacio: 'Estatuto, habilitaciones, inscripción en la Superintendencia, constancia de CUIT…' }).replace(/^/, `<div id="docs-empresa-empresa">`) + '</div>' })}
     </div>`;
@@ -117,7 +117,8 @@
       cols: [
         { label: 'Rol', primary: true, cell: (r) => `<strong>${esc(r.nombre)}</strong><span class="sub-line">${esc(r.descripcion)}</span>` },
         { label: 'Finanzas', cell: (r) => (r.modulos.includes('finanzas') ? icon('check', 'i-sm') : '—') },
-        { label: 'Personal', cell: (r) => (r.modulos.includes('personal') ? icon('check', 'i-sm') : '—') },
+        { label: 'Recursos humanos', cell: (r) => (!r.modulos.includes('personal') ? '—' : r.legajos === 'editar' ? 'Edita los legajos' : 'Ve los legajos') },
+        { label: 'Salud del personal', cell: (r) => (r.salud ? icon('check', 'i-sm') : '—') },
         { label: 'Comercial', cell: (r) => (r.modulos.includes('comercial') ? icon('check', 'i-sm') : '—') },
         { label: 'Modifica', cell: (r) => (r.escritura ? 'Sí' : 'No') }
       ],
@@ -303,7 +304,11 @@
             { name: 'nombre', label: 'Nombre de fantasía', required: true }, { name: 'razonSocial', label: 'Razón social' },
             { name: 'cuit', label: 'CUIT', attrs: 'data-validate="cuit"' }, { name: 'condicionIva', label: 'Condición frente al IVA', type: 'select', options: modelo.LISTAS.condicionesIva },
             { name: 'iibb', label: 'Ingresos Brutos' }, { name: 'rnemp', label: 'Registro en la SSS (RNEMP)' },
-            { name: 'domicilio', label: 'Domicilio', span: 2 }, { name: 'email', label: 'Email', type: 'email' }, { name: 'telefono', label: 'Teléfono' }
+            { name: 'domicilio', label: 'Domicilio', span: 2 }, { name: 'email', label: 'Email', type: 'email' }, { name: 'telefono', label: 'Teléfono' },
+            { type: 'section', label: 'Si alguien se accidenta o se descompensa en la empresa' },
+            { name: 'art', label: 'ART (aseguradora de riesgos del trabajo)' }, { name: 'artPoliza', label: 'N.º de póliza / contrato' },
+            { name: 'artTelefono', label: 'Teléfono de la ART para denuncias', type: 'tel' }, { name: 'emergencias', label: 'Servicio de emergencias (área protegida)' },
+            { name: 'emergenciasTelefono', label: 'Teléfono de emergencias', type: 'tel', hint: 'Aparece en la ficha de emergencia de cada legajo.' }
           ], e),
           onSubmit(v) { datos.setConfig({ empresa: Object.assign({}, v, { cuit: String(v.cuit || '').replace(/\D/g, '') }) }); ui.toast('Datos guardados.'); document.getElementById('brand-nombre').textContent = v.nombre; }
         });

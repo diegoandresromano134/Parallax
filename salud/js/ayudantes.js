@@ -126,9 +126,8 @@
       return `<div class="ficha-sec"><div class="ficha-head"><h3 class="ficha-title">${icon('paperclip', 'i-sm')} ${esc(titulo)}</h3></div><div id="docs-${entidad}-${id}">${h.listaAdjuntos({ entidad, id, categorias, vacio })}</div></div>`;
     },
     listaAdjuntos({ entidad, id, categorias, vacio = 'Sin archivos adjuntos.' }) {
-      const docs = datos.documentosDe(entidad, id);
-      const mod = modelo.ENTIDADES_DOC[entidad];
-      const puede = !datos.soloLectura && (!mod || datos.puede(mod)) && (entidad !== 'empresa' || datos.rol === 'admin');
+      const docs = datos.documentosDe(entidad, id).filter((d) => d.categoria !== 'Foto del legajo');
+      const puede = !datos.soloLectura && modelo.puedeAdjuntar(datos.rol, entidad);
       const cats = categorias || modelo.LISTAS.categoriasDoc[entidad] || ['Otro'];
       const lista = docs.length
         ? `<div class="docs">${docs.map((d) => `
@@ -138,7 +137,7 @@
               <span class="tiny-btns">
                 <button type="button" class="btn btn-icon btn-sm btn-ghost" data-doc="ver" data-doc-id="${d.id}" title="Ver" aria-label="Ver">${icon('eye', 'i-sm')}</button>
                 <button type="button" class="btn btn-icon btn-sm btn-ghost" data-doc="bajar" data-doc-id="${d.id}" title="Descargar" aria-label="Descargar">${icon('download', 'i-sm')}</button>
-                ${puede ? `<button type="button" class="btn btn-icon btn-sm btn-ghost" data-doc="borrar" data-doc-id="${d.id}" data-entidad="${entidad}" data-entidad-id="${id}" title="Eliminar" aria-label="Eliminar">${icon('trash', 'i-sm')}</button>` : ''}
+                ${puede && modelo.puedeAdjuntar(datos.rol, entidad, d.categoria || '') ? `<button type="button" class="btn btn-icon btn-sm btn-ghost" data-doc="borrar" data-doc-id="${d.id}" data-entidad="${entidad}" data-entidad-id="${id}" title="Eliminar" aria-label="Eliminar">${icon('trash', 'i-sm')}</button>` : ''}
               </span>
             </div>`).join('')}</div>`
         : `<p class="muted small">${esc(vacio)}</p>`;
@@ -150,6 +149,54 @@
         </div>` : '';
       return lista + subir;
     },
+    /* ---------- Imágenes: foto del legajo, certificados y visor ---------- */
+    /** Achica una foto antes de subirla (y opcionalmente la recorta en cuadrado). */
+    redimensionarImagen(file, { max = 2000, cuadrado = false, calidad = 0.86 } = {}) {
+      if (!/^image\/(jpeg|png|webp)/.test(file.type)) return Promise.resolve(file);
+      return new Promise((resolve) => {
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => {
+          URL.revokeObjectURL(url);
+          let sx = 0, sy = 0, sw = img.naturalWidth, sh = img.naturalHeight;
+          if (cuadrado) { const lado = Math.min(sw, sh); sx = (sw - lado) / 2; sy = (sh - lado) / 2; sw = sh = lado; }
+          const escala = Math.min(1, max / Math.max(sw, sh));
+          if (escala === 1 && !cuadrado && file.size < 2.5 * 1024 * 1024) return resolve(file);
+          const c = document.createElement('canvas');
+          c.width = Math.round(sw * escala); c.height = Math.round(sh * escala);
+          c.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height);
+          c.toBlob((b) => resolve(b ? new File([b], file.name.replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg' }) : file), 'image/jpeg', calidad);
+        };
+        img.onerror = () => { URL.revokeObjectURL(url); resolve(file); };
+        img.src = url;
+      });
+    },
+    /** Completa las <img data-archivo="id"> con la dirección del archivo (sirve en la demo y en el servidor). */
+    pintarImagenes(raiz = document) {
+      raiz.querySelectorAll('img[data-archivo]').forEach(async (img) => {
+        const d = datos.get('documentos', img.dataset.archivo);
+        const url = d ? await datos.urlArchivo(d) : null;
+        if (url) img.src = url; else img.closest('[data-sin-imagen]') && img.closest('[data-sin-imagen]').classList.add('sin-imagen');
+      });
+    },
+    /** Visor de una imagen o PDF dentro del sistema. */
+    async verDocumento(doc, { titulo, detalle = '' } = {}) {
+      if (!doc) return;
+      const esImagen = /^image\//.test(doc.tipo || '') || doc.demo;
+      if (!esImagen) return datos.abrirArchivo(doc);
+      const url = await datos.urlArchivo(doc);
+      if (!url) throw new Error('El archivo no está disponible.');
+      ui.modal({
+        title: titulo || doc.nombre,
+        size: 'wide',
+        noFooter: true,
+        body: `<div class="visor${detalle ? ' con-detalle' : ''}"><figure class="visor-img"><img src="${url}" alt="${esc(titulo || doc.nombre)}"></figure>${detalle ? `<aside class="visor-detalle">${detalle}</aside>` : ''}</div>
+          <div class="row mt">${doc.demo ? '<span class="muted small">Imagen de ejemplo de la demostración.</span>' : `<button type="button" class="btn btn-sm" data-doc="bajar" data-doc-id="${doc.id}">${icon('download', 'i-sm')} Descargar</button>`}</div>`
+      });
+    },
+    docDemoUrl: (doc) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(docDemoSvg(doc))}`,
+    verDocDemo: (doc) => h.verDocumento(doc),
+
     refrescarAdjuntos(entidad, id) {
       const el = document.getElementById(`docs-${entidad}-${id}`);
       if (el) el.innerHTML = h.listaAdjuntos({ entidad, id });
@@ -253,6 +300,43 @@
         : '';
     }
   };
+
+  /* ---------- Documentos de ejemplo (demostración): certificados y currículums ---------- */
+  function lineas(texto, ancho) {
+    const out = [];
+    let l = '';
+    String(texto).split(/\s+/).forEach((w) => { if ((l + ' ' + w).trim().length > ancho) { out.push(l); l = w; } else l = (l + ' ' + w).trim(); });
+    if (l) out.push(l);
+    return out;
+  }
+  const fechaLarga = (iso) => (iso ? new Date(`${iso}T12:00:00`).toLocaleDateString('es-AR', { day: 'numeric', month: 'long', year: 'numeric' }) : '');
+  function docDemoSvg(doc) {
+    const d = doc.demo || {};
+    const e = esc;
+    if (d.tipo === 'cv') {
+      const exp = (d.experiencia || []).map((x, i) => `<text x="70" y="${430 + i * 54}" font-size="20" font-weight="700" fill="#1d2b2f">${e(x.puesto)}</text><text x="70" y="${452 + i * 54}" font-size="16" fill="#55656a">${e(x.lugar)} · ${e(x.periodo)}</text>`).join('');
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 960" font-family="Helvetica, Arial, sans-serif"><rect width="720" height="960" fill="#e9ecef"/><rect x="30" y="24" width="660" height="912" rx="6" fill="#fff"/>
+        <rect x="30" y="24" width="660" height="180" rx="6" fill="#1f6f78"/><text x="70" y="104" font-size="38" font-weight="700" fill="#fff">${e(d.nombre)}</text><text x="70" y="142" font-size="20" fill="#d6f2ef">${e(d.puesto)}</text><text x="70" y="176" font-size="16" fill="#d6f2ef">${e(d.email)} · ${e(d.telefono)}</text>
+        <text x="70" y="262" font-size="15" font-weight="700" fill="#1f6f78" letter-spacing="2">PERFIL</text>${lineas(d.perfil || '', 62).map((l, i) => `<text x="70" y="${292 + i * 24}" font-size="17" fill="#33464b">${e(l)}</text>`).join('')}
+        <text x="70" y="400" font-size="15" font-weight="700" fill="#1f6f78" letter-spacing="2">EXPERIENCIA</text>${exp}
+        <text x="70" y="${470 + (d.experiencia || []).length * 54}" font-size="15" font-weight="700" fill="#1f6f78" letter-spacing="2">FORMACIÓN</text><text x="70" y="${500 + (d.experiencia || []).length * 54}" font-size="18" fill="#33464b">${e(d.estudios || '')}</text>
+        <text x="360" y="900" font-size="13" fill="#9aa7ab" text-anchor="middle">Currículum de ejemplo · datos ficticios</text></svg>`;
+    }
+    const cuerpo = d.texto || (d.dias > 1
+      ? `Certifico que ${d.paciente}, DNI ${d.dni || '—'}, fue asistido/a en el día de la fecha y presenta ${d.diagnostico || 'un cuadro que requiere reposo'}. Se indica reposo de ${d.dias} días a partir del ${fechaLarga(d.desde)}.`
+      : `Se deja constancia de que ${d.paciente}, DNI ${d.dni || '—'}, concurrió a consulta médica el día ${fechaLarga(d.desde)}.`);
+    const tinta = '#1d3f8f';
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 960"><defs><filter id="s" x="-10%" y="-10%" width="120%" height="120%"><feDropShadow dx="0" dy="10" stdDeviation="14" flood-opacity="0.45"/></filter></defs>
+      <rect width="720" height="960" fill="#3a3f45"/><rect width="720" height="960" fill="#2c3136" opacity="0.6"/>
+      <g transform="rotate(-2.2 360 480)" filter="url(#s)"><rect x="70" y="70" width="580" height="800" fill="#fbfaf4"/>
+        <g font-family="Georgia, 'Times New Roman', serif"><text x="110" y="140" font-size="26" font-weight="700" fill="#24506b">${e(d.institucion || 'Consultorio médico')}</text><text x="110" y="166" font-size="14" fill="#6a7b84">${e(d.especialidad || 'Clínica médica')} · Atención con turno</text><line x1="110" y1="184" x2="610" y2="184" stroke="#24506b" stroke-width="2"/>
+        <text x="360" y="250" font-size="24" font-weight="700" fill="#2a2a2a" text-anchor="middle" letter-spacing="3">CERTIFICADO MÉDICO</text></g>
+        <g font-family="'Segoe Script', 'Bradley Hand', 'Comic Sans MS', cursive" fill="${tinta}">${lineas(cuerpo, 40).map((l, i) => `<text x="110" y="${320 + i * 44}" font-size="23">${e(l)}</text>`).join('')}
+        <text x="110" y="650" font-size="21">${e(d.lugar || 'Buenos Aires')}, ${e(fechaLarga(d.fecha || d.desde))}</text></g>
+        <path d="M400 715c20-30 40 10 60-12s25-30 40-5 20 15 45-10 15 20 30 5" fill="none" stroke="${tinta}" stroke-width="2.6" stroke-linecap="round"/>
+        <g transform="rotate(-8 500 760)"><ellipse cx="500" cy="770" rx="118" ry="44" fill="none" stroke="#4b3fa0" stroke-width="2.5" opacity="0.75"/><text x="500" y="764" font-family="Arial, sans-serif" font-size="15" font-weight="700" fill="#4b3fa0" text-anchor="middle" opacity="0.8">${e(d.medico || '')}</text><text x="500" y="786" font-family="Arial, sans-serif" font-size="13" fill="#4b3fa0" text-anchor="middle" opacity="0.8">${e(d.especialidad || '')} · ${e(d.matricula || '')}</text></g>
+        <text x="360" y="852" font-family="Arial, sans-serif" font-size="12" fill="#a0a8ad" text-anchor="middle">Certificado de ejemplo · datos ficticios</text></g></svg>`;
+  }
 
   SALUD.h = h;
 })(window);

@@ -53,6 +53,7 @@
   }
 
   /* ---------- Archivos en modo demostración (IndexedDB) ---------- */
+  const urlsDemo = {};
   const idb = {
     abrir() {
       return new Promise((resolve, reject) => {
@@ -336,7 +337,19 @@
       emit();
       return doc;
     },
+    /** Dirección para mostrar un archivo en la página (foto del legajo, certificado). */
+    async urlArchivo(doc) {
+      if (!doc) return null;
+      if (doc.demo && SALUD.h && SALUD.h.docDemoUrl) return SALUD.h.docDemoUrl(doc);
+      if (datos.modo === 'servidor') return `/api/archivos/${encodeURIComponent(doc.id)}`;
+      if (urlsDemo[doc.id]) return urlsDemo[doc.id];
+      const blob = await idb.get(doc.id).catch(() => null);
+      if (!blob) return null;
+      urlsDemo[doc.id] = URL.createObjectURL(blob);
+      return urlsDemo[doc.id];
+    },
     async abrirArchivo(doc, descargar = false) {
+      if (doc.demo && SALUD.h && SALUD.h.verDocDemo) return SALUD.h.verDocDemo(doc);
       if (datos.modo === 'servidor') {
         root.open(`/api/archivos/${encodeURIComponent(doc.id)}${descargar ? '?descargar=1' : ''}`, '_blank', 'noopener');
         return;

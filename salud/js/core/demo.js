@@ -31,6 +31,100 @@
   const NOMBRES_M = ['Juan', 'Martín', 'Diego', 'Pablo', 'Federico', 'Lucas', 'Matías', 'Santiago', 'Nicolás', 'Gustavo', 'Hernán', 'Sebastián', 'Alejandro', 'Ezequiel', 'Tomás', 'Leandro', 'Facundo', 'Rodrigo', 'Ignacio', 'Marcelo'];
   const APELLIDOS = ['González', 'Rodríguez', 'Fernández', 'López', 'Martínez', 'Pérez', 'Gómez', 'Díaz', 'Sánchez', 'Romero', 'Sosa', 'Álvarez', 'Torres', 'Ruiz', 'Ramírez', 'Flores', 'Benítez', 'Acosta', 'Medina', 'Herrera', 'Aguirre', 'Pereyra', 'Gutiérrez', 'Giménez', 'Molina', 'Silva', 'Castro', 'Rojas', 'Ortiz', 'Núñez', 'Luna', 'Juárez', 'Cabrera', 'Ríos', 'Ferreyra', 'Godoy', 'Morales', 'Domínguez', 'Moreno', 'Peralta'];
 
+  /* ---------- Legajos completos: contacto, emergencias, salud, entrevista, CV y ausencias ----------
+     Usa su propio generador de números para no alterar el resto de la demostración. */
+  function legajosCompletos(db, personal, hoy, semilla, id, ts) {
+    const rnd = rng(semilla + 7);
+    const pick = (arr) => arr[Math.floor(rnd() * arr.length)];
+    const ent = (a, b) => a + Math.floor(rnd() * (b - a + 1));
+    const tel = () => `11 ${ent(3000, 6999)}-${ent(1000, 9999)}`;
+    const habil = (d) => { const w = new Date(`${d}T12:00:00`).getDay(); return w === 0 ? fechas.sumarDias(d, 1) : w === 6 ? fechas.sumarDias(d, 2) : d; };
+    const LUGARES = [['Almagro', '', 'CABA', 'C1174'], ['Caballito', '', 'CABA', 'C1405'], ['Villa Crespo', '', 'CABA', 'C1414'], ['Flores', '', 'CABA', 'C1406'], ['Lanús Oeste', 'Lanús', 'Buenos Aires', 'B1824'], ['Ramos Mejía', 'La Matanza', 'Buenos Aires', 'B1704'], ['Avellaneda', 'Avellaneda', 'Buenos Aires', 'B1870'], ['Villa Urquiza', '', 'CABA', 'C1431']];
+    const CALLES = ['Av. Rivadavia', 'Billinghurst', 'Gascón', 'Thames', 'Av. San Martín', 'Mitre', 'Belgrano', 'Yatay', 'Av. Díaz Vélez', 'Bogotá'];
+    const MEDICOS = [['Dra. Paula Ferrari', 'MN 87.412', 'Clínica médica'], ['Dr. Ramiro Ledesma', 'MN 102.338', 'Clínica médica'], ['Dra. Inés Carballo', 'MP 33.905', 'Medicina familiar'], ['Dr. Tomás Arrieta', 'MN 95.120', 'Traumatología'], ['Dra. Sol Benavídez', 'MN 118.774', 'Pediatría']];
+    const CENTROS = ['Centro Médico Plaza (ejemplo)', 'Consultorios del Parque (ejemplo)', 'Policlínica Norte (ejemplo)', 'Guardia del Hospital Central (ejemplo)'];
+    const DIAG = ['faringitis aguda', 'gastroenteritis', 'cuadro gripal', 'lumbalgia aguda', 'migraña', 'bronquitis', 'conjuntivitis'];
+    db.ausencias = db.ausencias || [];
+    db.documentos = db.documentos || [];
+    personal.forEach((p, i) => {
+      const [localidad, partido, provincia, cp] = pick(LUGARES);
+      const casado = /casad|unión/i.test(p.estadoCivil);
+      const pareja = p.sexo === 'M' ? pick(['Paula', 'Mariana', 'Verónica', 'Silvina']) : pick(['Martín', 'Diego', 'Pablo', 'Federico']);
+      Object.assign(p, {
+        celular: tel(), domicilio: `${pick(CALLES)} ${ent(120, 4800)}`, pisoDepto: rnd() < 0.5 ? `${ent(1, 12)}.º ${pick(['A', 'B', 'C', 'D'])}` : '', entreCalles: `${pick(CALLES)} y ${pick(CALLES)}`,
+        localidad, partido, provincia, cp, nivelEstudios: p.titulo ? 'Universitario completo' : pick(['Secundario completo', 'Terciario completo', 'Universitario en curso']), talle: pick(['S', 'M', 'L', 'XL']), fotoId: null,
+        contactos: [
+          { nombre: casado ? `${pareja} ${p.apellido}` : `${pick(['Graciela', 'Norma', 'Susana', 'Mónica'])} ${p.apellido}`, vinculo: casado ? 'Cónyuge' : 'Madre', telefono: tel(), telefonoAlt: '', convive: casado, confianza: true, notas: casado ? '' : 'Llamar al celular; trabaja de mañana.' },
+          { nombre: `${pick(['Lucía', 'Ezequiel', 'Romina', 'Facundo', 'Camila'])} ${pick(['Gómez', 'Sosa', 'Ríos', 'Molina'])}`, vinculo: pick(['Hermano/a', 'Amigo/a', 'Vecino/a']), telefono: tel(), telefonoAlt: '', convive: false, confianza: rnd() < 0.4, notas: '' }
+        ].slice(0, i % 3 === 2 ? 1 : 2),
+        salud: {
+          cobertura: p.obraSocial || 'Mi empresa de salud', plan: p.obraSocial ? pick(['Plan base', 'Plan integral']) : 'Plan Integral', afiliado: `${ent(100000, 999999)}/0${ent(0, 3)}`,
+          emergencias: 'Emergencias de la cobertura', emergenciasTel: `0800 555 ${ent(1000, 9999)}`,
+          grupo: pick(['0+', '0+', 'A+', 'A+', 'B+', '0−', 'AB+']), alergias: pick(['', '', '', 'Penicilina', 'Ibuprofeno', 'Látex']), condiciones: pick(['', '', '', '', 'Asma leve: usa inhalador.', 'Hipertensión controlada.']),
+          medicacion: '', medico: '', medicoTel: '', apto: fechas.sumarDias(p.ingreso, -ent(5, 15)),
+          vacunas: /enfermer|médic/i.test(p.puesto) ? 'Hepatitis B, doble adultos, antigripal' : 'Doble adultos, antigripal'
+        },
+        entrevista: {
+          fecha: fechas.sumarDias(p.ingreso, -ent(12, 35)), entrevistador: i < 2 ? 'Dirección' : pick(['Laura Méndez', 'Carolina Suárez']),
+          fuente: pick(['Aviso de búsqueda', 'Portal de empleo', 'Referido por alguien de la empresa', 'Presentación espontánea']), referido: '',
+          notas: pick(['Muy buena predisposición y experiencia en atención al público.', 'Perfil técnico sólido; buenas referencias de su empleo anterior.', 'Comunicación clara. Se le explicó el período de prueba.', 'Disponibilidad inmediata. Buen manejo de sistemas.'])
+        }
+      });
+      if (p.entrevista.fuente === 'Referido por alguien de la empresa') p.entrevista.referido = pick(['Hernán Lucero', 'Rocío Villalba', 'Gustavo Ibarra']);
+      // Currículum que trajo a la entrevista
+      if (i % 4 !== 3) {
+        db.documentos.push({
+          id: id('doc'), entidad: 'personal', entidadId: p.id, categoria: 'CV', nombre: `CV ${p.nombre} ${p.apellido}.pdf`, tipo: 'application/pdf', tamano: ent(90000, 420000),
+          subidoPor: 'rrhh', subidoEn: `${p.entrevista.fecha}T10:30:00.000Z`, creadoEn: ts,
+          demo: {
+            tipo: 'cv', nombre: `${p.nombre} ${p.apellido}`, puesto: p.puesto, email: p.email, telefono: p.celular,
+            perfil: `${p.puesto} con experiencia en el sector salud. Orientación al afiliado, trabajo en equipo y manejo de sistemas de gestión.`,
+            experiencia: [{ puesto: p.puesto, lugar: 'Clínica de ejemplo', periodo: `${Number(p.ingreso.slice(0, 4)) - 4} – ${Number(p.ingreso.slice(0, 4))}` }, { puesto: 'Atención al público', lugar: 'Comercio de ejemplo', periodo: `${Number(p.ingreso.slice(0, 4)) - 7} – ${Number(p.ingreso.slice(0, 4)) - 4}` }],
+            estudios: p.titulo || p.nivelEstudios
+          }
+        });
+      }
+      // Ausencias del último año (solo personal en relación con la empresa, activo)
+      if (/monotributo/i.test(p.modalidad || '') || p.egreso) return;
+      const cantidad = ent(1, 4);
+      for (let k = 0; k < cantidad; k++) {
+        const desde = habil(fechas.sumarDias(hoy, -ent(8, 340)));
+        if (desde < p.ingreso) continue;
+        const r = rnd();
+        const tipo = r < 0.55 ? 'Enfermedad' : r < 0.7 ? 'Consulta o estudio médico' : r < 0.8 ? 'Enfermedad de un familiar' : r < 0.9 ? 'Trámite personal' : 'Sin aviso';
+        const conCert = ['Enfermedad', 'Consulta o estudio médico', 'Enfermedad de un familiar'].includes(tipo) && rnd() < 0.88;
+        const dias = tipo === 'Enfermedad' ? ent(1, 3) : tipo === 'Enfermedad de un familiar' ? ent(1, 2) : 1;
+        agregar(p, { desde, dias, tipo, conCert, justificada: conCert || (tipo === 'Trámite personal' && rnd() < 0.5) });
+      }
+    });
+    // Una persona ausente hoy (el certificado se leyó con IA) y otro certificado para revisar
+    const recepcion = personal[3];
+    agregar(recepcion, { desde: habil(fechas.sumarDias(hoy, -1)), dias: 3, tipo: 'Enfermedad', conCert: true, justificada: true, diag: 'cuadro gripal' });
+    agregar(personal[5], { desde: habil(fechas.sumarDias(hoy, -26)), dias: 2, tipo: 'Enfermedad', conCert: true, justificada: true, revisar: 'No se lee con claridad la matrícula del profesional.' });
+    agregar(personal[7], { desde: habil(fechas.sumarDias(hoy, -20)), dias: 3, tipo: 'Enfermedad', conCert: true, justificada: true, diag: 'lumbalgia aguda' });
+
+    function agregar(p, { desde, dias, tipo, conCert, justificada, diag, revisar }) {
+      const hasta = fechas.sumarDias(desde, dias - 1);
+      const [medico, matricula, especialidad] = tipo === 'Enfermedad de un familiar' ? MEDICOS[4] : tipo === 'Consulta o estudio médico' ? pick([MEDICOS[2], MEDICOS[3]]) : pick(MEDICOS.slice(0, 3));
+      const institucion = pick(CENTROS);
+      const diagnostico = tipo === 'Enfermedad' ? diag || pick(DIAG) : tipo === 'Enfermedad de un familiar' ? 'cuadro febril de su hijo/a' : '';
+      const aus = { id: id('aus'), personalId: p.id, desde, hasta, dias, tipo, justificada: !!justificada, certificadoId: null, origen: conCert ? 'ia' : 'manual', revisar: !!revisar, observaciones: revisar || '', creadoEn: ts };
+      if (conCert) {
+        const doc = {
+          id: id('doc'), entidad: 'ausencia', entidadId: p.id, categoria: 'Certificado médico', nombre: `certificado-${desde}.jpg`, tipo: 'image/jpeg', tamano: ent(380000, 2400000),
+          subidoPor: 'rrhh', subidoEn: `${hasta}T11:15:00.000Z`, creadoEn: ts,
+          demo: {
+            tipo: 'certificado', paciente: `${p.nombre} ${p.apellido}`, dni: p.dni ? Number(p.dni).toLocaleString('es-AR') : '', medico, matricula, especialidad, institucion, desde, dias, fecha: desde,
+            diagnostico, texto: tipo === 'Consulta o estudio médico' ? `Se deja constancia de que ${p.nombre} ${p.apellido}, DNI ${p.dni ? Number(p.dni).toLocaleString('es-AR') : '—'}, concurrió a consulta y estudios médicos el día de la fecha.` : tipo === 'Enfermedad de un familiar' ? `Certifico que ${p.nombre} ${p.apellido} debe acompañar a su hijo/a, que presenta ${diagnostico}, durante ${dias} ${dias === 1 ? 'día' : 'días'} a partir de la fecha.` : ''
+          }
+        };
+        db.documentos.push(doc);
+        Object.assign(aus, { certificadoId: doc.id, medico, matricula, institucion, fechaCertificado: desde, diagnostico });
+      }
+      db.ausencias.push(aus);
+    }
+  }
+
   function generar({ hoy = fechas.hoy(), semilla = 20261 } = {}) {
     const rnd = rng(semilla);
     const pick = (arr) => arr[Math.floor(rnd() * arr.length)];
@@ -51,7 +145,7 @@
     const db = modelo.baseVacia();
     db.meta = { rev: 0, demo: true, creado: ts, semilla };
     const cfg = db.config;
-    cfg.empresa = Object.assign(cfg.empresa, { nombre: 'Mi empresa de salud', razonSocial: '', cuit: '', domicilio: '' });
+    cfg.empresa = Object.assign(cfg.empresa, { nombre: 'Mi empresa de salud', razonSocial: '', cuit: '', domicilio: '', art: 'ART de ejemplo S.A.', artPoliza: '40.118', artTelefono: '0800 555 0278', emergencias: 'Área protegida de ejemplo', emergenciasTelefono: '0800 555 0911' });
     cfg.alertas.siniestralidadMax = 80;
     const pres = { alquileres: 3300000, expensas: 700000, remuneraciones: 13500000, cargas: 6200000, honorarios: 1000000, servicios: 700000, sistemas: 500000, seguros: 350000, limpieza: 800000, tasas: 250000, prestaciones: 58000000, medicamentos: 2600000, 'honorarios-medicos': 3200000, insumos: 800000, comisiones: 900000, marketing: 1100000, impuestos: 3400000, bancarios: 550000, mantenimiento: 400000, libreria: 250000 };
     cfg.categorias.forEach((c) => { if (pres[c.id]) c.presupuesto = pres[c.id]; });
@@ -163,10 +257,11 @@
       p.email = `${limpio(p.nombre)}.${limpio(p.apellido)}@empresa-demo.com.ar`;
     });
     personal[1].licencias = [{ tipo: 'Vacaciones', desde: `${actual.slice(0, 4)}-01-13`, hasta: `${actual.slice(0, 4)}-01-26`, dias: 14, nota: '' }];
-    personal[7].licencias = [{ tipo: 'Vacaciones', desde: `${actual.slice(0, 4)}-02-03`, hasta: `${actual.slice(0, 4)}-02-23`, dias: 21, nota: '' }, { tipo: 'Enfermedad', desde: fechas.sumarDias(hoy, -20), hasta: fechas.sumarDias(hoy, -18), dias: 3, nota: 'Certificado presentado' }];
+    personal[7].licencias = [{ tipo: 'Vacaciones', desde: `${actual.slice(0, 4)}-02-03`, hasta: `${actual.slice(0, 4)}-02-23`, dias: 21, nota: '' }];
     personal[1].novedades.push({ fecha: `${fechas.sumarMeses(actual, -5)}-01`, tipo: 'Aumento', detalle: 'Recategorización a Administrativo de 1.ª' });
     personal[2].novedades.push({ fecha: `${fechas.sumarMeses(actual, -2)}-10`, tipo: 'Capacitación', detalle: 'Curso de liquidación de IIBB · Convenio Multilateral' });
     db.personal = personal;
+    legajosCompletos(db, personal, hoy, semilla, id, ts);
     const [dirMedica, coordinadora, , , , asesor1, asesor2, , medicoControl, asesorBaja] = personal;
 
     /* ---------- Recibos de haberes ---------- */

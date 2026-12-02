@@ -10,6 +10,9 @@
      (js/core/calculos.js), así las respuestas coinciden con la pantalla.
    · Extracción de comprobantes: lee una factura (PDF o foto) y devuelve los
      datos para precargar el formulario de gastos.
+   · Certificados médicos: lee el certificado (PDF o foto) que se sube al
+     legajo y devuelve fechas, días de reposo y datos del profesional para
+     registrar la ausencia sola en la planilla del legajo.
 
    Usa la API de Claude con el SDK oficial (@anthropic-ai/sdk), con el bucle
    de herramientas en este servidor: los datos de la empresa no salen del
@@ -19,7 +22,7 @@
 
 const modelo = require('../js/core/modelo.js');
 const calc = require('../js/core/calculos.js');
-const { SISTEMA, HERRAMIENTAS, POR_NOMBRE, validar, herramientasPara, ejecutarHerramienta, ESQUEMA_COMPROBANTE, instruccionesComprobante } = require('../js/core/herramientas.js');
+const { SISTEMA, HERRAMIENTAS, POR_NOMBRE, validar, herramientasPara, ejecutarHerramienta, ESQUEMA_COMPROBANTE, instruccionesComprobante, ESQUEMA_CERTIFICADO, instruccionesCertificado } = require('../js/core/herramientas.js');
 
 let Anthropic = null;
 try { Anthropic = require('@anthropic-ai/sdk'); } catch (e) { /* SDK no instalado: IA deshabilitada */ }
@@ -181,4 +184,39 @@ async function extraerComprobante({ buffer, mime, db }) {
   return datos;
 }
 
-module.exports = { disponible, conversar, extraerComprobante, herramientasPara, ejecutarHerramienta, validar, HERRAMIENTAS, SISTEMA };
+/** Compara el nombre del certificado con el del legajo (sin tildes, en cualquier orden). */
+function mismoPaciente(texto, persona) {
+  const partes = (t) => norm(t).split(/[^a-zñ]+/).filter((x) => x.length > 2);
+  const cert = partes(texto);
+  if (!cert.length) return null;
+  const legajo = partes(`${persona.nombre} ${persona.apellido}`);
+  const apellidos = partes(persona.apellido);
+  return apellidos.some((a) => cert.includes(a)) && legajo.filter((x) => cert.includes(x)).length >= Math.min(2, legajo.length);
+}
+
+async function leerCertificado({ buffer, mime, persona, hoy }) {
+  const estado = disponible();
+  if (!estado.disponible) throw new Error(estado.motivo);
+  const data = buffer.toString('base64');
+  let bloque;
+  if (mime === 'application/pdf') bloque = { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data } };
+  else if (TIPOS_IMAGEN.includes(mime)) bloque = { type: 'image', source: { type: 'base64', media_type: mime, data } };
+  else throw Object.assign(new Error('Subí el certificado como foto (JPG, PNG, WEBP) o PDF.'), { status: 400 });
+  // Al modelo va solo el certificado: el nombre del legajo se compara acá, en el servidor.
+  const resp = await api().beta.messages.create({
+    model: MODELO,
+    max_tokens: 4000,
+    betas: BETAS,
+    fallbacks: 'default',
+    output_config: { effort: 'low', format: { type: 'json_schema', schema: ESQUEMA_CERTIFICADO } },
+    messages: [{ role: 'user', content: [bloque, { type: 'text', text: instruccionesCertificado(hoy) }] }]
+  });
+  if (resp.stop_reason === 'refusal') throw new Error('No se pudo leer el certificado.');
+  const txt = resp.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
+  let datos;
+  try { datos = JSON.parse(txt); } catch (e) { throw new Error('La lectura del certificado no devolvió datos válidos. Cargalo a mano.'); }
+  datos.coincide_paciente = mismoPaciente(datos.paciente_nombre, persona);
+  return datos;
+}
+
+module.exports = { disponible, conversar, extraerComprobante, leerCertificado, mismoPaciente, herramientasPara, ejecutarHerramienta, validar, HERRAMIENTAS, SISTEMA };

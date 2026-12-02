@@ -99,6 +99,7 @@ function leerActividad(limite = 300, filtro = '') {
 /** Texto legible para identificar un registro en la actividad. */
 function etiquetaRegistro(col, r) {
   if (!r) return '';
+  if (col === 'ausencias') return `${r.tipo || 'Ausencia'} · ${r.desde || ''}`.slice(0, 90);
   return String(r.numero || r.legajo || [r.apellido, r.nombre].filter(Boolean).join(', ') || r.nombre || r.titulo || r.concepto || r.periodo || '').slice(0, 90);
 }
 
@@ -531,11 +532,13 @@ async function handleApi(req, res, url) {
     if (!doc || !modelo.puedeVerDocumento(user.rol, doc)) return fail(res, 404, 'Archivo no encontrado.');
     const file = path.join(FILES_DIR, safeId(doc.id));
     if (!fs.existsSync(file)) return fail(res, 404, 'Archivo no encontrado.');
-    registrar(user, 'descarga de archivo', { coleccion: 'documentos', id: doc.id, registro: doc.nombre });
+    const esFoto = doc.categoria === 'Foto del legajo';
+    // Las fotos del legajo se muestran en cada pantalla: no se registran como descarga
+    if (!esFoto) registrar(user, modelo.esDocSalud(doc) ? 'consulta de certificado o estudio médico' : 'descarga de archivo', { coleccion: 'documentos', id: doc.id, registro: doc.nombre });
     res.writeHead(200, Object.assign({}, SECURITY_HEADERS, {
       'Content-Type': doc.tipo || 'application/octet-stream',
       'Content-Disposition': `${url.searchParams.get('descargar') ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(doc.nombre)}`,
-      'Cache-Control': 'private, no-store'
+      'Cache-Control': esFoto ? 'private, max-age=600' : 'private, no-store'
     }));
     return fs.createReadStream(file).pipe(res);
   }
@@ -544,8 +547,7 @@ async function handleApi(req, res, url) {
     const entidad = q.get('entidad');
     const doc = { entidad, entidadId: q.get('entidadId') || null };
     if (!(entidad in modelo.ENTIDADES_DOC)) return fail(res, 400, 'Entidad inválida.');
-    const mod = modelo.ENTIDADES_DOC[entidad];
-    if (!rol.escritura || (mod && !modelo.puede(user.rol, mod)) || (entidad === 'empresa' && user.rol !== 'admin')) return fail(res, 403, 'No tenés permiso para adjuntar este archivo.');
+    if (!modelo.puedeAdjuntar(user.rol, entidad, String(q.get('categoria') || ''))) return fail(res, 403, entidad === 'personal' || entidad === 'ausencia' ? 'Solo Recursos humanos puede modificar los legajos.' : 'No tenés permiso para adjuntar este archivo.');
     if (limited(`subida:${user.id}`, 120, 60 * 60000)) return fail(res, 429, 'Subiste muchos archivos seguidos. Probá más tarde.');
     const buf = await readBody(req, MAX_FILE);
     if (!buf.length) return fail(res, 400, 'El archivo está vacío.');
@@ -570,8 +572,7 @@ async function handleApi(req, res, url) {
     const i = db.documentos.findIndex((d) => d.id === mFile[1]);
     if (i < 0) return fail(res, 404, 'Archivo no encontrado.');
     const doc = db.documentos[i];
-    const mod = modelo.ENTIDADES_DOC[doc.entidad];
-    if (!rol.escritura || !modelo.puedeVerDocumento(user.rol, doc) || (doc.entidad === 'empresa' && user.rol !== 'admin') || (mod && !modelo.puede(user.rol, mod))) return fail(res, 403, 'No tenés permiso para eliminar este archivo.');
+    if (!modelo.puedeVerDocumento(user.rol, doc) || !modelo.puedeAdjuntar(user.rol, doc.entidad, doc.categoria || '')) return fail(res, 403, 'No tenés permiso para eliminar este archivo.');
     db.documentos.splice(i, 1);
     fs.rm(path.join(FILES_DIR, safeId(doc.id)), { force: true }, () => {});
     saveDb();
@@ -646,6 +647,27 @@ async function handleApi(req, res, url) {
     } catch (e) {
       console.error('[IA extraer]', e.status || '', e.message);
       return fail(res, e.status === 400 ? 400 : 502, e.status === 400 ? e.message : `No se pudo leer el comprobante: ${e.message}`);
+    }
+  }
+
+  if (p === 'ia/certificado' && req.method === 'POST') {
+    if (!modelo.editaLegajos(user.rol)) return fail(res, 403, 'Solo Recursos humanos carga certificados en los legajos.');
+    const estado = agente.disponible();
+    if (!estado.disponible) return fail(res, 503, estado.motivo);
+    if (limited(`certificado:${user.id}`, 80, 60 * 60000)) return fail(res, 429, 'Leíste muchos certificados seguidos. Probá más tarde.');
+    const b = await readJsonBody(req);
+    const doc = db.documentos.find((d) => d.id === b.documentoId);
+    const persona = db.personal.find((x) => x.id === b.personalId);
+    if (!doc || !persona || !modelo.puedeVerDocumento(user.rol, doc)) return fail(res, 404, 'No se encontró el certificado o el legajo.');
+    const archivo = path.join(FILES_DIR, safeId(doc.id));
+    if (!fs.existsSync(archivo)) return fail(res, 404, 'El archivo del certificado no está en el servidor.');
+    try {
+      const datos = await agente.leerCertificado({ buffer: fs.readFileSync(archivo), mime: String(doc.tipo || '').split(';')[0].trim(), persona, hoy: new Date().toISOString().slice(0, 10) });
+      registrar(user, 'lectura de certificado médico con IA', { coleccion: 'personal', id: persona.id, registro: `${persona.apellido}, ${persona.nombre}` });
+      return json(res, 200, { datos });
+    } catch (e) {
+      console.error('[IA certificado]', e.status || '', e.message);
+      return fail(res, e.status === 400 ? 400 : 502, e.status === 400 ? e.message : `No se pudo leer el certificado: ${e.message}`);
     }
   }
 

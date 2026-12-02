@@ -431,6 +431,29 @@
     return sum((p.licencias || []).filter((l) => l.tipo === tipo && String(l.desde || '').slice(0, 4) === String(anio)), (l) => l.dias);
   }
 
+  /* ---------- Ausencias del personal ---------- */
+  /** Días de una ausencia (corridos, con el día de inicio y el de fin incluidos). */
+  const diasAusencia = (a) => num(a.dias) || (a.desde ? fechas.dias(a.desde, a.hasta || a.desde) + 1 : 0);
+  /** Ausencias de una persona o de todo el personal en un año (o todas si anio es vacío). */
+  function resumenAusencias(lista, anio) {
+    const sel = (lista || []).filter((a) => !anio || String(a.desde || '').slice(0, 4) === String(anio));
+    const porTipo = {};
+    sel.forEach((a) => { porTipo[a.tipo || 'Otra'] = (porTipo[a.tipo || 'Otra'] || 0) + diasAusencia(a); });
+    const just = sel.filter((a) => a.justificada);
+    return {
+      ausencias: sel.length,
+      dias: sum(sel, diasAusencia),
+      justificadas: just.length,
+      diasJustificados: sum(just, diasAusencia),
+      sinJustificar: sel.length - just.length,
+      diasSinJustificar: sum(sel.filter((a) => !a.justificada), diasAusencia),
+      conCertificado: sel.filter((a) => a.certificadoId || a.conCertificado).length,
+      porTipo
+    };
+  }
+  /** Ausencia vigente en una fecha (o null). */
+  const ausenteEn = (lista, personalId, dia) => (lista || []).find((a) => a.personalId === personalId && a.desde <= dia && (a.hasta || a.desde) >= dia) || null;
+
   /** Aportes, neto, contribuciones y costo total de un recibo. */
   function calcularHaberes({ bruto = 0, noRemunerativo = 0, sindicato = true } = {}, tasas = {}) {
     const t = Object.assign({ jubilacion: 11, ley19032: 3, obraSocial: 3, sindicato: 2, contribuciones: 18, contribucionesOS: 6, art: 2.5 }, tasas);
@@ -698,6 +721,8 @@
     if (db.personal) {
       const rp = resumenPersonal(db, hoy);
       rp.matriculasPorVencer.forEach((m) => out.push({ nivel: m.vencida ? 'alta' : 'media', modulo: 'personal', ruta: 'personal', texto: `Matrícula de ${m.nombre} ${m.vencida ? 'vencida' : 'vence'} el ${m.vence.split('-').reverse().join('/')}.` }));
+      const revisar = L(db, 'ausencias').filter((x) => x.revisar).length;
+      if (revisar) out.push({ nivel: 'media', modulo: 'personal', ruta: 'personal', texto: `${revisar} ${revisar === 1 ? 'certificado médico leído con IA tiene' : 'certificados médicos leídos con IA tienen'} datos para revisar.` });
       if (db.recibos) {
         const prev = fechas.sumarMeses(p, -1);
         const activos = L(db, 'personal').filter((x) => x.ingreso <= fechas.ultimoDia(prev) && (!x.egreso || x.egreso > `${prev}-01`) && !/monotributo|honorarios/i.test(x.modalidad || ''));
@@ -746,6 +771,9 @@
     diasVacaciones,
     diasTomados,
     calcularHaberes,
+    diasAusencia,
+    resumenAusencias,
+    ausenteEn,
     resumenPersonal,
     asientosHaberes,
     precioPlan,

@@ -134,7 +134,7 @@
         partes.push(`<div class="grid grid-3-2">${fin.evol}${fin.composicion}</div>`);
       }
       if (datos.puede('comercial')) partes.push(`<h2 class="side-label" style="margin:22px 0 10px">Comercial</h2>${bloqueComercial(db, hoy)}`);
-      if (datos.puede('personal')) partes.push(`<h2 class="side-label" style="margin:22px 0 10px">Personal</h2>${bloquePersonal(db, hoy)}`);
+      if (datos.puede('personal')) partes.push(`<h2 class="side-label" style="margin:22px 0 10px">Recursos humanos</h2>${bloquePersonal(db, hoy)}`);
 
       const alertas = calc.alertas(db, hoy);
       const sugs = [].concat(...Object.keys(SUGERENCIAS).filter((m) => datos.puede(m)).map((m) => SUGERENCIAS[m])).slice(0, 5);
