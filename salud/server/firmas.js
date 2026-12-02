@@ -202,18 +202,18 @@ function crearFirmas(o) {
   async function api(req, res, url, ruta, user) {
     if (ruta === 'clave' && req.method === 'GET') {
       const k = claves[user.id];
-      return json(res, 200, { firmaMedica: modelo.firmaMedica(user.rol), tiene: !!k, huella: k ? k.huella : null, matricula: k ? k.matricula : '', nombre: k ? k.nombre : '', creada: k ? k.creada : null });
+      return json(res, 200, { firmaMedica: modelo.firmaMedica(user.rol), firmaAuditoria: modelo.firmaAuditoria(user.rol), tiene: !!k, huella: k ? k.huella : null, matricula: k ? k.matricula : '', nombre: k ? k.nombre : '', creada: k ? k.creada : null });
     }
     if (ruta === 'clave' && req.method === 'POST') {
-      if (!modelo.firmaMedica(user.rol)) throw err(403, 'Solo el Director médico tiene firma.');
+      if (!modelo.tieneFirma(user.rol)) throw err(403, 'Tu rol no firma documentos: tienen firma el Director o Médico Auditor y las auditoras de Fichas.');
       const b = await readJsonBody(req, 8 * 1024);
       const pin = String(b.pin || '');
       if (pin.length < 6) throw err(400, 'El PIN de firma tiene que tener al menos 6 caracteres.');
-      if (!String(b.matricula || '').trim()) throw err(400, 'Indicá tu matrícula (MN o MP).');
+      if (modelo.firmaMedica(user.rol) && !String(b.matricula || '').trim()) throw err(400, 'Indicá tu matrícula (MN o MP).');
       const habia = !!claves[user.id];
       if (habia) abrirClave(user, b.pinActual); // cambiar la clave exige el PIN actual
       const k = crearClave(user, pin, b.matricula);
-      o.registrar(user, habia ? 'renovación de la clave de firma médica' : 'alta de la clave de firma médica', { registro: `huella ${k.huella}` });
+      o.registrar(user, habia ? 'renovación de la clave de firma' : 'alta de la clave de firma', { registro: `huella ${k.huella}` });
       return json(res, 200, { tiene: true, huella: k.huella, matricula: k.matricula, nombre: k.nombre, creada: k.creada });
     }
     if (ruta === 'enviar' && req.method === 'POST') {
@@ -235,7 +235,14 @@ function crearFirmas(o) {
     throw err(404, 'Ruta no encontrada.');
   }
 
-  return { api, enviar, firmar, observar, anular, verificar, estadoPago, crearClave };
+  /** Firma un texto con la clave personal (Ed25519, abierta con el PIN): la usan las Fichas para la auditora y el Médico Auditor. */
+  function firmarTexto(user, pin, texto) {
+    const { privada, k } = abrirClave(user, pin);
+    return { algoritmo: 'Ed25519', valor: crypto.sign(null, Buffer.from(texto), privada).toString('base64'), huella: k.huella, publicaPem: k.publicaPem, matricula: k.matricula, nombre: k.nombre };
+  }
+  const verificarTexto = (publicaPem, texto, valor) => { try { return crypto.verify(null, Buffer.from(texto), crypto.createPublicKey(publicaPem), Buffer.from(valor, 'base64')); } catch (e) { return false; } };
+
+  return { api, enviar, firmar, observar, anular, verificar, estadoPago, crearClave, firmarTexto, verificarTexto };
 }
 
 module.exports = { crearFirmas };

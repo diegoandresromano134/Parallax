@@ -99,7 +99,7 @@
   }
 
   function recalcularVista() {
-    vista = datos.modo === 'demo' ? modelo.filtrar(full, datos.usuario.rol) : full;
+    vista = datos.modo === 'demo' ? modelo.filtrar(full, datos.usuario.rol, datos.usuario) : full;
   }
 
   function persistirDemo() {

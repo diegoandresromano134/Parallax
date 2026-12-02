@@ -43,6 +43,10 @@ const { crearFirmas } = require('./firmas.js');
 const { crearJuridico } = require('./juridico.js');
 const { crearVoz } = require('./voz.js');
 const { crearAtencion } = require('./atencion.js');
+const { crearFichas } = require('./fichas.js');
+const { crearEventos } = require('./eventos.js');
+const { crearNormativa } = require('./normativa.js');
+const whatsappFichas = require('./whatsapp.js');
 const juridicoCore = require('../js/core/juridico.js');
 
 const APP = path.resolve(__dirname, '..');           // carpeta de la aplicación
@@ -136,7 +140,7 @@ function verifyPassword(password, user) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 const publicUser = (u) => u && {
-  id: u.id, usuario: u.usuario, rol: u.rol, nombre: u.nombre || '', area: u.area || '', email: u.email || '', celular: u.celular || '',
+  id: u.id, usuario: u.usuario, rol: u.rol, nombre: u.nombre || '', area: u.area || '', turno: u.turno || '', email: u.email || '', celular: u.celular || '',
   canalPreferido: u.canalPreferido || null, emailVerificado: !!u.emailVerificado, celularVerificado: !!u.celularVerificado,
   dosPasos: DOS_PASOS && !!(u.email || u.celular), activo: u.activo !== false, ultimoIngreso: u.ultimoIngreso || null, creadoEn: u.creadoEn || null
 };
@@ -361,10 +365,22 @@ const juridico = crearJuridico({ db: () => db, guardar: saveDb, registrar, uid, 
 const atencion = crearAtencion({ db: () => db, guardar: saveDb, registrar, uid, limitado: limited, guardarArchivo, rutaArchivo: (doc) => path.join(FILES_DIR, safeId(doc.id)), agente, http: { json, fail, readJsonBody, SECURITY_HEADERS } });
 const voz = crearVoz({ db: () => db, guardar: saveDb, registrar, uid, limitado: limited, mensajeria, empresa: () => ((db.config || {}).empresa || {}).nombre, http: { json, fail, readBody } });
 
+/* ---------- Ventas: Fichas, eventos (outbox y webhooks) y base normativa ---------- */
+const internosEventos = {};
+const eventos = crearEventos({ db: () => db, guardar: saveDb, registrar, uid, internos: internosEventos });
+const fichas = crearFichas({
+  db: () => db, guardar: saveDb, registrar, uid, limitado: limited, dir: path.join(DATA_DIR, 'fichas'),
+  usuarios: () => users, mensajeria, whatsapp: whatsappFichas, agente, firmas, credenciales, eventos,
+  empresa: () => (db.config || {}).empresa || {}, http: { json, fail, readJsonBody, SECURITY_HEADERS }
+});
+Object.assign(internosEventos, fichas.internos);
+const normativa = crearNormativa({ db: () => db, guardar: saveDb, registrar, uid, limitado: limited, dir: path.join(DATA_DIR, 'normativa'), agente, http: { json, fail, readJsonBody } });
+const urlPublica = (req) => process.env.SALUD_URL_PUBLICA || `${String(req.headers['x-forwarded-proto'] || 'http').split(',')[0]}://${req.headers.host}`;
+
 /* ---------- Archivos estáticos ---------- */
 // Solo se publican las páginas y sus estilos, scripts e imágenes; nunca datos, servidor, pruebas ni dependencias.
 const PUBLICOS = [
-  /^\/(index|panel)\.html$/,
+  /^\/(index|panel|firma)\.html$/,
   /^\/(css|js|img)\/[\w./-]+$/
 ];
 function serveStatic(req, res, pathname) {
@@ -611,6 +627,7 @@ async function handleApi(req, res, url) {
   }
   if (p === 'legales/buzon' && await juridico.apiPublica(req, res, url, p)) return undefined;
   if (p.startsWith('voz/') && await voz.apiPublica(req, res, url, p)) return undefined;
+  if ((p.startsWith('firma-afiliado/') || p.startsWith('verificar/ficha/')) && await fichas.apiPublica(req, res, url, p)) return undefined;
 
   if (p === 'salir' && req.method === 'POST') {
     const token = parseCookies(req)[COOKIE];
@@ -630,6 +647,10 @@ async function handleApi(req, res, url) {
   if (p.startsWith('firmas/')) return firmas.api(req, res, url, p.slice('firmas/'.length), user);
 
   /* ----- Asistente telefónico: configuración y probador del flujo (Comercial y Dirección) ----- */
+  /* ----- Ventas: Fichas, eventos y base normativa ----- */
+  if (p === 'fichas' || p.startsWith('fichas/') || p === 'eventos' || p.startsWith('eventos/')) return fichas.api(req, res, url, p, user, urlPublica(req));
+  if (p === 'normativa' || p.startsWith('normativa/')) return normativa.api(req, res, url, p, user);
+
   /* ----- Atención al afiliado en su nombre y telemedicina (profesionales) ----- */
   if (p.startsWith('atencion/')) return atencion.apiPanel(req, res, url, p.slice('atencion/'.length), user, { comercialEscribe: modelo.puedeEscribir(user.rol, 'afiliados'), tele: modelo.puede(user.rol, 'telemedicina'), teleEscribe: !!rol.escritura && !(rol.lectura || []).includes('telemedicina'), telemedico: user.rol === 'telemedico' });
   if (p.startsWith('voz/')) return voz.apiPanel(req, res, url, p.slice('voz/'.length), user, { ver: modelo.puede(user.rol, 'comercial'), operar: modelo.puedeEscribir(user.rol, 'afiliados') });
@@ -667,7 +688,7 @@ async function handleApi(req, res, url) {
 
   if (p === 'rev' && req.method === 'GET') return json(res, 200, { rev: db.meta.rev });
   if (p === 'datos' && req.method === 'GET') {
-    const v = modelo.filtrar(db, user.rol);
+    const v = modelo.filtrar(db, user.rol, user);
     // Quien no es de Legales no ve los expedientes, pero sí que el afiliado tiene un caso o una medida cautelar
     if (Array.isArray(v.afiliados) && !modelo.puede(user.rol, 'legal')) {
       const ids = new Set([].concat((db.expedientes || []).map((e) => e.partes && e.partes.afiliadoId), (db.notificacionesLegales || []).map((n) => n.afiliadoId)).filter(Boolean));
@@ -777,7 +798,7 @@ async function handleApi(req, res, url) {
     conversando.add(user.id);
     emit('inicio', { conversacionId: conv.id });
     try {
-      const r = await agente.conversar({ conv, texto, db: modelo.filtrar(db, user.rol), usuario: user.nombre || user.usuario, rol: user.rol, empresa: (db.config.empresa || {}).nombre, emit, signal: control.signal });
+      const r = await agente.conversar({ conv, texto, db: modelo.filtrar(db, user.rol, user), usuario: user.nombre || user.usuario, rol: user.rol, empresa: (db.config.empresa || {}).nombre, emit, signal: control.signal });
       writeJsonAtomic(convFile(conv.id), conv);
       registrar(user, 'consulta al asistente', { registro: texto.slice(0, 90) });
       emit('fin', { texto: r.texto, herramientas: r.herramientas, titulo: conv.titulo });
@@ -905,7 +926,7 @@ async function handleApi(req, res, url) {
     if (email !== (u.email || '')) u.emailVerificado = false;
     if (celular !== (u.celular || '')) u.celularVerificado = false;
     const canalPreferido = b.canalPreferido === 'sms' && celular ? 'sms' : b.canalPreferido === 'email' && email ? 'email' : email ? 'email' : celular ? 'sms' : null;
-    Object.assign(u, { usuario, rol: b.rol, nombre: String(b.nombre || '').slice(0, 120), area: String(b.area || '').replace(/\s+/g, ' ').trim().slice(0, 60), email, celular, canalPreferido, activo: b.activo !== false });
+    Object.assign(u, { usuario, rol: b.rol, nombre: String(b.nombre || '').slice(0, 120), area: String(b.area || '').replace(/\s+/g, ' ').trim().slice(0, 60), turno: ['manana', 'tarde'].includes(b.turno) ? b.turno : '', email, celular, canalPreferido, activo: b.activo !== false });
     if (b.password) Object.assign(u, hashPassword(b.password));
     if ((u.activo === false || b.password) && u.id !== user.id) { sessions.forEach((s, k) => { if (s.userId === u.id) sessions.delete(k); }); chat.desconectarUsuario(u.id); }
     saveUsers();
@@ -940,7 +961,7 @@ const server = http.createServer(async (req, res) => {
   try {
     if (url.pathname.startsWith('/api/')) {
       // CSRF: las escrituras deben venir del mismo origen (salvo las APIs con token propio, que no usan cookies)
-      const sinCookie = /^\/api\/(app|validacion|webhooks)\/|^\/api\/voz\/(vapi$|retell\/)|^\/api\/legales\/buzon$/.test(url.pathname);
+      const sinCookie = /^\/api\/(app|validacion|webhooks|firma-afiliado)\/|^\/api\/voz\/(vapi$|retell\/)|^\/api\/legales\/buzon$/.test(url.pathname);
       if (req.method !== 'GET' && req.headers.origin && !sinCookie) {
         const host = req.headers['x-forwarded-host'] || req.headers.host;
         let origen = '';
@@ -971,4 +992,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { server, chat, credenciales, firmas, juridico, voz, atencion, _db: () => db }; // _db: solo para las pruebas
+module.exports = { server, chat, credenciales, firmas, juridico, voz, atencion, fichas, eventos, normativa, _db: () => db }; // _db: solo para las pruebas

@@ -251,4 +251,37 @@ async function leerCertificado({ buffer, mime, persona, hoy }) {
   return datos;
 }
 
-module.exports = { disponible, conversar, extraerComprobante, leerCertificado, mismoPaciente, extraerJson, bloqueArchivo, herramientasPara, ejecutarHerramienta, validar, HERRAMIENTAS, SISTEMA };
+/**
+ * RAG: responde una pregunta SOLO con las fuentes recuperadas, pasadas como bloques «search_result»
+ * con citas habilitadas. Devuelve el texto con marcas [n] y la lista de citas (fuente, título y texto citado).
+ * Las citas no se pueden combinar con salida estructurada: acá la respuesta es texto libre.
+ */
+async function responderConFuentes({ sistema, fuentes, pregunta }) {
+  const estado = disponible();
+  if (!estado.disponible) throw new Error(estado.motivo);
+  const resp = await api().beta.messages.create({
+    model: MODELO,
+    max_tokens: 3000,
+    betas: BETAS,
+    fallbacks: 'default',
+    system: sistema,
+    output_config: { effort: 'low' },
+    messages: [{ role: 'user', content: fuentes.map((f) => ({ type: 'search_result', source: f.source, title: f.title, content: [{ type: 'text', text: f.texto }], citations: { enabled: true } })).concat([{ type: 'text', text: pregunta }]) }]
+  });
+  if (resp.stop_reason === 'refusal') throw new Error('No se pudo responder esa consulta.');
+  const citas = [];
+  let respuesta = '';
+  resp.content.filter((b) => b.type === 'text').forEach((b) => {
+    respuesta += b.text;
+    const marcas = new Set();
+    (b.citations || []).filter((c) => c.type === 'search_result_location').forEach((c) => {
+      let n = citas.findIndex((x) => x.indice === c.search_result_index);
+      if (n < 0) { citas.push({ indice: c.search_result_index, titulo: c.title, fuente: c.source, texto: c.cited_text }); n = citas.length - 1; }
+      marcas.add(n + 1);
+    });
+    if (marcas.size) respuesta += ` ${[...marcas].map((n) => `[${n}]`).join('')}`;
+  });
+  return { respuesta: respuesta.trim(), citas, modelo: resp.model || MODELO };
+}
+
+module.exports = { disponible, conversar, extraerComprobante, leerCertificado, mismoPaciente, extraerJson, bloqueArchivo, responderConFuentes, herramientasPara, ejecutarHerramienta, validar, HERRAMIENTAS, SISTEMA };

@@ -26,7 +26,7 @@
     finanzas: {
       nombre: 'Finanzas y contabilidad',
       corto: 'Finanzas',
-      colecciones: ['cuentas', 'movimientos', 'gastos', 'ventas', 'proveedores', 'recurrentes']
+      colecciones: ['cuentas', 'movimientos', 'gastos', 'ventas', 'proveedores', 'recurrentes', 'comisiones']
     },
     personal: {
       nombre: 'Recursos humanos',
@@ -53,6 +53,11 @@
       corto: 'Telemedicina',
       colecciones: ['consultasTele', 'registrosSalud']
     },
+    ventas: {
+      nombre: 'Ventas y auditoría de Fichas',
+      corto: 'Ventas',
+      colecciones: ['fichas', 'listaNegra', 'firmasFicha', 'normativa', 'eventos']
+    },
     comercial: {
       nombre: 'Comercial, CRM y afiliados',
       corto: 'Comercial',
@@ -73,7 +78,9 @@
    */
   const SOLO_SERVIDOR = ['credenciales', 'renovacionesCredencial', 'tokensCredencial', 'validacionesCredencial', 'avisosCredencial', 'firmas',
     // Registro de llamadas del asistente telefónico y registros de salud del afiliado (con su consentimiento)
-    'llamadas', 'registrosSalud', 'consultasTele'];
+    'llamadas', 'registrosSalud', 'consultasTele',
+    // Fichas de venta: todo cambio pasa por el embudo del servidor (fases, firmas, lista negra)
+    'fichas', 'listaNegra', 'firmasFicha', 'normativa', 'eventos'];
 
   /** Colecciones del legajo: solo las modifica Recursos humanos. */
   const LEGAJO = ['personal', 'ausencias', 'legales'];
@@ -109,7 +116,7 @@
     admin: {
       nombre: 'Dirección y administración',
       descripcion: 'Acceso total: finanzas, recursos humanos, prestacional, comercial, usuarios y configuración. Ve los legajos completos; los modifica Recursos humanos. Ve las firmas médicas, pero firma solo el Director médico.',
-      modulos: ['finanzas', 'personal', 'prestacional', 'comercial', 'direccionMedica', 'legal', 'telemedicina'],
+      modulos: ['finanzas', 'personal', 'prestacional', 'comercial', 'direccionMedica', 'legal', 'telemedicina', 'ventas'],
       escritura: true,
       configuracion: true,
       legajos: 'ver',
@@ -155,8 +162,8 @@
     medico: {
       nombre: 'Dirección médica',
       descripcion: 'Director médico: único rol que firma (firma hash) las liquidaciones de prestadores y las compras de medicamentos, insumos y prestaciones; sin su firma no se pueden pagar. Ve estadísticas, liquidaciones, autorizaciones, auditorías y compras. No modifica datos.',
-      modulos: ['direccionMedica', 'prestacional', 'finanzas', 'comercial', 'telemedicina'],
-      lectura: ['prestacional', 'finanzas', 'comercial', 'telemedicina'],
+      modulos: ['direccionMedica', 'prestacional', 'finanzas', 'comercial', 'telemedicina', 'ventas'],
+      lectura: ['prestacional', 'finanzas', 'comercial', 'telemedicina', 'ventas'],
       escritura: true,
       configuracion: false,
       firmaMedica: true
@@ -169,10 +176,28 @@
       configuracion: false,
       salud: false
     },
+    broker: {
+      nombre: 'Broker / asesor comercial',
+      descripcion: 'Carga Fichas de alta (datos, grupo familiar, laborales y documentación) y sigue su estado. Una vez enviada a Auditoría, la Ficha no se edita. Ve solo sus propias Fichas y el estado de su comisión en cada una; no ve el pre-dictamen, las notas de auditoría ni la lista negra.',
+      modulos: ['ventas'],
+      escritura: true,
+      configuracion: false,
+      broker: true
+    },
+    auditor: {
+      nombre: 'Auditoría comercial (Fichas)',
+      descripcion: 'Audita las Fichas en su turno (mañana o tarde): documentación, DDJJ y pre-dictamen de la IA, auditoría telefónica, firma con hash, traspaso y aprobación. Califica las No aprobadas (lista negra). Consulta la base normativa. Ve el padrón en solo lectura.',
+      modulos: ['ventas', 'comercial'],
+      lectura: ['comercial'],
+      escritura: true,
+      configuracion: false,
+      firmaAuditoria: true
+    },
     comercial: {
       nombre: 'Comercial y ventas',
-      descripcion: 'CRM, afiliados, planes y consultorios. No ve finanzas ni recursos humanos.',
-      modulos: ['comercial'],
+      descripcion: 'CRM, afiliados, planes y consultorios. Ve el embudo de Fichas de los brokers. No ve finanzas ni recursos humanos.',
+      modulos: ['comercial', 'ventas'],
+      lectura: ['ventas'],
       escritura: true,
       configuracion: false
     },
@@ -192,6 +217,9 @@
   };
   /** ¿Puede firmar como Director médico? */
   const firmaMedica = (rol) => { const r = rolDe(rol); return !!r && !!r.firmaMedica && r.escritura; };
+  /** ¿Tiene clave de firma propia (Ed25519 con PIN)? Director/Médico Auditor y auditoras de Fichas. */
+  const firmaAuditoria = (rol) => { const r = rolDe(rol); return !!r && !!r.firmaAuditoria && r.escritura; };
+  const tieneFirma = (rol) => firmaMedica(rol) || firmaAuditoria(rol);
   const editaLegajos = (rol) => { const r = rolDe(rol); return !!r && r.escritura && r.legajos === 'editar'; };
   const veSalud = (rol) => { const r = rolDe(rol); return !!r && !!r.salud && r.modulos.includes('personal'); };
   const puedeEscribir = (rol, col) => {
@@ -229,7 +257,19 @@
   const AUSENCIA_BASICA = ['id', 'personalId', 'desde', 'hasta', 'dias', 'tipo', 'justificada', 'creadoEn', 'actualizadoEn'];
 
   /** Copia de la base con solo lo que el rol puede ver. */
-  function filtrar(db, rol) {
+  /** Lo que ve un broker de su Ficha: sin pre-dictamen, lecturas de la IA, notas ni grabaciones de auditoría. */
+  function fichaParaBroker(f) {
+    const x = Object.assign({}, f);
+    delete x.preDictamen; delete x.lecturas; delete x.historialInterno;
+    if (x.auditoria) x.auditoria = { observacion: x.auditoria.observacion || '' };
+    if (x.telefonica) x.telefonica = { fecha: x.telefonica.fecha, medio: x.telefonica.medio };
+    x.documentos = (x.documentos || []).filter((d) => d.tipo !== 'grabacion_auditoria').map((d) => { const y = Object.assign({}, d); delete y.lectura; return y; });
+    return x;
+  }
+  /**
+   * Datos que recibe cada rol. `usuario` (opcional) filtra lo propio: el broker ve solo sus Fichas.
+   */
+  function filtrar(db, rol, usuario = null) {
     const out = { version: db.version, meta: db.meta, config: db.config };
     const salud = veSalud(rol);
     coleccionesDe(rol).forEach((c) => {
@@ -243,6 +283,9 @@
       else if (c === 'firmas') out[c] = list.map(sinClave);
       // Registros de salud del afiliado: no viajan con los datos del panel; el profesional los ve solo dentro de la consulta y con consentimiento
       else if (c === 'registrosSalud') out[c] = [];
+      // Ventas: el broker ve solo sus Fichas (sin lo interno); nunca la lista negra, la base normativa ni los eventos
+      else if (c === 'fichas' && (rolDe(rol) || {}).broker) out[c] = list.filter((f) => usuario && f.broker && f.broker.id === usuario.id).map(fichaParaBroker);
+      else if (['listaNegra', 'normativa', 'eventos', 'firmasFicha'].includes(c) && (rolDe(rol) || {}).broker) out[c] = c === 'firmasFicha' ? list.filter((x) => usuario && (db.fichas || []).some((f) => f.id === x.fichaId && f.broker && f.broker.id === usuario.id)).map((x) => ({ id: x.id, fichaId: x.fichaId, etapa: x.etapa, firmadoEn: x.firmadoEn, orden: x.orden })) : [];
       // Notas clínicas de telemedicina: solo para los profesionales de telemedicina
       else if (c === 'consultasTele' && !(rolDe(rol) || {}).modulos.includes('telemedicina')) out[c] = [];
       else if (c === 'consultasTele' && rol !== 'telemedico') out[c] = list.map((x) => Object.assign({}, x, { nota: x.nota ? { reservado: true } : null }));
@@ -434,6 +477,9 @@
     puede,
     puedeEscribir,
     firmaMedica,
+    firmaAuditoria,
+    tieneFirma,
+    fichaParaBroker,
     SOLO_SERVIDOR,
     editaLegajos,
     veSalud,

@@ -134,6 +134,7 @@
         { name: 'usuario', label: 'Usuario', required: true, attrs: 'autocapitalize="none" spellcheck="false"' },
         { name: 'rol', label: 'Rol', type: 'select', options: Object.entries(modelo.ROLES).map(([k, r]) => ({ value: k, label: r.nombre })) },
         { name: 'area', label: 'Área o sector', placeholder: 'Ej.: Autorizaciones, Recepción, Credenciales', hint: 'Se muestra en el chat interno, debajo del nombre.' },
+        { name: 'turno', label: 'Turno de auditoría', type: 'select', options: [{ value: '', label: '—' }, { value: 'manana', label: 'Mañana (7 a 14 h)' }, { value: 'tarde', label: 'Tarde (14 a 21 h)' }], hint: 'Para el rol Auditoría comercial: las Fichas se asignan a quien está de turno.' },
         { name: 'password', label: u ? 'Nueva contraseña (dejar vacío para no cambiarla)' : 'Contraseña inicial', type: 'password', attrs: 'autocomplete="new-password" minlength="10"', required: !u, hint: 'Al menos 10 caracteres. Puede cambiarla desde «¿Olvidaste tu contraseña?».' },
         { type: 'section', label: 'Verificación en 2 pasos' },
         { name: 'email', label: 'Email', type: 'email', attrs: 'autocomplete="off"' },

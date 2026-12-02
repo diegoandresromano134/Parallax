@@ -47,12 +47,12 @@
     demo: true,
     async clave() {
       const k = leerClave();
-      return { firmaMedica: SALUD.modelo.firmaMedica(datos.rol), tiene: !!k, huella: k ? k.huella : null, matricula: k ? k.matricula : '', nombre: k ? k.nombre : '', creada: k ? k.creada : null };
+      return { firmaMedica: SALUD.modelo.firmaMedica(datos.rol), firmaAuditoria: SALUD.modelo.firmaAuditoria(datos.rol), tiene: !!k, huella: k ? k.huella : null, matricula: k ? k.matricula : '', nombre: k ? k.nombre : '', creada: k ? k.creada : null };
     },
     async crearClave(pin, matricula, pinActual) {
-      if (!SALUD.modelo.firmaMedica(datos.rol)) return err('Solo el Director médico tiene firma.');
+      if (!SALUD.modelo.tieneFirma(datos.rol)) return err('Tu rol no firma documentos.');
       if (String(pin || '').length < 6) return err('El PIN de firma tiene que tener al menos 6 caracteres.');
-      if (!String(matricula || '').trim()) return err('Indicá tu matrícula (MN o MP).');
+      if (SALUD.modelo.firmaMedica(datos.rol) && !String(matricula || '').trim()) return err('Indicá tu matrícula (MN o MP).');
       const previa = leerClave();
       if (previa && verificador(derivar(pinActual || '', previa.sal)) !== previa.verificador) return err('El PIN actual no es correcto.');
       const sal = C.hex(C.sha256(`${Date.now()}${Math.random()}`)).slice(0, 32);
@@ -60,6 +60,14 @@
       const k = { sal, verificador: verificador(clave), huella: C.hex(C.sha256(`pub:${clave}`)).slice(0, 32).replace(/(.{4})(?!$)/g, '$1:'), matricula: String(matricula).trim(), nombre: usuario().nombre || usuario().usuario, creada: new Date().toISOString() };
       try { root.localStorage.setItem(CLAVE(), JSON.stringify(k)); } catch (e) { return err('No se pudo guardar la firma en este navegador.'); }
       return { tiene: true, huella: k.huella, matricula: k.matricula, nombre: k.nombre, creada: k.creada };
+    },
+    /** Firma de demostración de un texto (HMAC-SHA256 con la clave derivada del PIN); con el servidor es Ed25519. */
+    async firmarTexto(pin, texto) {
+      const k = leerClave();
+      if (!k) return err('Todavía no creaste tu firma.');
+      const clave = derivar(pin, k.sal);
+      if (verificador(clave) !== k.verificador) return err('PIN de firma incorrecto.');
+      return { algoritmo: 'HMAC-SHA256 (demostración)', valor: C.hex(C.hmacSha256(clave, texto)), huella: k.huella, claveDemo: clave, matricula: k.matricula, nombre: k.nombre };
     },
     async enviar(tipo, refId, mensaje, forzar) {
       if (!escribeRef(tipo)) return err(tipo === 'liquidacion' ? 'Solo Prestaciones envía liquidaciones a firmar.' : 'Solo Finanzas envía compras a firmar.');
