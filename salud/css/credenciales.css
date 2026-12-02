@@ -1,0 +1,204 @@
+/* ==========================================================================
+   Sistema de Gestión en Salud · Credenciales digitales
+   Tarjeta premium, pila 3D del grupo familiar, QR, token, validador y
+   vista previa de la App del afiliado.
+   ========================================================================== */
+
+/* ---------- Estados ---------- */
+.cred-badge.tono-cyan { background: var(--cyan-a10); color: var(--cyan); border-color: rgba(62, 230, 196, 0.3); }
+.cred-badge.tono-amber { background: rgba(242, 192, 99, 0.12); color: var(--amber); border-color: rgba(242, 192, 99, 0.32); }
+.cred-badge.tono-magenta { background: var(--magenta-a10); color: var(--magenta); border-color: rgba(240, 113, 138, 0.32); }
+.cred-badge.tono-neutral, .cred-badge.tono-outline { background: transparent; color: var(--muted); border-color: var(--border-2); }
+.cred-mini { display: inline-flex; gap: 4px; }
+.cred-mini-punto { width: 10px; height: 10px; border-radius: 3px; background: var(--muted); }
+.cred-mini-punto.tono-cyan { background: var(--cyan); }
+.cred-mini-punto.tono-amber { background: var(--amber); }
+.cred-mini-punto.tono-magenta { background: var(--magenta); }
+.cred-mini-punto.tono-outline { background: transparent; box-shadow: inset 0 0 0 1.5px var(--muted); }
+
+/* ---------- Tarjeta ---------- */
+.cred-card {
+  --t1: #0d4f45; --t2: #12a58b; --t3: #63f0d2; --tinta: #eafffa; --tinta-2: rgba(234, 255, 250, 0.72);
+  position: absolute;
+  inset: 0;
+  border-radius: 20px;
+  padding: 18px 20px 16px;
+  color: var(--tinta);
+  background:
+    radial-gradient(120% 140% at 100% 0%, color-mix(in srgb, var(--t3) 38%, transparent) 0%, transparent 46%),
+    radial-gradient(90% 120% at 0% 100%, rgba(0, 0, 0, 0.35), transparent 60%),
+    linear-gradient(135deg, var(--t1) 0%, var(--t2) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 22px 44px -22px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  display: grid;
+  grid-template-rows: auto auto 1fr auto auto;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: pan-y;
+  cursor: grab;
+  transform-origin: 50% 100%;
+  transform: translate3d(0, calc(var(--pos, 0) * -14px), 0) scale(calc(1 - var(--pos, 0) * 0.055));
+  filter: brightness(calc(1 - var(--pos, 0) * 0.16));
+  transition: transform 0.45s var(--ease), filter 0.45s var(--ease), opacity 0.35s var(--ease);
+  will-change: transform;
+}
+.cred-card[data-pos="0"] { cursor: grab; }
+.cred-card:not([data-pos="0"]) { cursor: default; }
+.cred-card[data-pos="3"], .cred-card[data-pos="4"], .cred-card[data-pos="5"], .cred-card[data-pos="6"], .cred-card[data-pos="7"], .cred-card[data-pos="8"], .cred-card[data-pos="9"] { opacity: 0; }
+.cred-card.is-arrastrando { transition: none; cursor: grabbing; }
+.cred-card.is-saliendo { transform: translate3d(-118%, 18px, 0) rotateZ(-11deg) rotateY(18deg) !important; opacity: 0.85; }
+.cred-card.sin-transicion { transition: none !important; }
+.cred-card.tema-violeta { --t1: #2a2470; --t2: #6c5ce7; --t3: #b9b2ff; }
+.cred-card.tema-oro { --t1: #1a1408; --t2: #4a3812; --t3: #f2c063; --tinta: #fff7e2; --tinta-2: rgba(255, 239, 200, 0.75); }
+.cred-card.tema-oro { background: radial-gradient(120% 140% at 100% 0%, rgba(242, 192, 99, 0.45) 0%, transparent 48%), linear-gradient(135deg, #14100a 0%, #3b2c0f 55%, #7a5a1c 100%); }
+.cred-card.tema-pizarra { --t1: #1b2a3a; --t2: #3c5a78; --t3: #9cc4ea; }
+.cred-card.no-valida { filter: grayscale(0.85) brightness(calc(0.82 - var(--pos, 0) * 0.16)); }
+.cred-brillo { position: absolute; inset: -40%; background: linear-gradient(115deg, transparent 40%, rgba(255, 255, 255, 0.16) 48%, rgba(255, 255, 255, 0.04) 52%, transparent 60%); transform: translateX(-60%); animation: cred-brillo 7s ease-in-out infinite; pointer-events: none; }
+.cred-card:not([data-pos="0"]) .cred-brillo { animation: none; opacity: 0; }
+@keyframes cred-brillo { 0%, 62% { transform: translateX(-60%); } 100% { transform: translateX(60%); } }
+.cred-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; position: relative; }
+.cred-marca { display: inline-flex; align-items: center; gap: 8px; font-size: clamp(11px, 3.2cqi, 12.5px); font-weight: 600; letter-spacing: 0.02em; min-width: 0; }
+.cred-marca span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cred-marca img { border-radius: 6px; background: rgba(0, 0, 0, 0.25); padding: 2px; flex: none; }
+.cred-plan { font: 400 clamp(8.5px, 2.7cqi, 10.5px) var(--font-display); letter-spacing: 0.12em; text-transform: uppercase; padding: 4px 9px; border-radius: 999px; background: rgba(0, 0, 0, 0.28); border: 1px solid rgba(255, 255, 255, 0.22); white-space: nowrap; }
+.cred-medio { display: flex; align-items: center; gap: 10px; margin-top: 12px; position: relative; }
+.cred-chip { width: 38px; height: 28px; border-radius: 6px; background: linear-gradient(135deg, #f8e3a3, #c79a3a 55%, #f3d68a); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25); position: relative; }
+.cred-chip::before, .cred-chip::after { content: ""; position: absolute; inset: 7px 0; border-top: 1px solid rgba(0, 0, 0, 0.28); border-bottom: 1px solid rgba(0, 0, 0, 0.28); }
+.cred-chip::after { inset: 0 13px; border: 0; border-left: 1px solid rgba(0, 0, 0, 0.28); border-right: 1px solid rgba(0, 0, 0, 0.28); }
+.cred-nfc { width: 20px; height: 20px; transform: rotate(90deg); opacity: 0.75; }
+.cred-nombre { align-self: end; font-size: clamp(16px, 4.6cqi, 21px); font-weight: 600; letter-spacing: 0.01em; line-height: 1.15; margin-top: 8px; position: relative; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35); }
+.cred-numero { font: 500 clamp(13px, 3.7cqi, 16px) var(--font-mono); letter-spacing: 0.08em; margin-top: 3px; position: relative; }
+.cred-datos { display: grid; grid-template-columns: auto auto 1fr; gap: 4px 16px; margin: 10px 0 0; position: relative; }
+.cred-datos dt { font-size: 9px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--tinta-2); }
+.cred-datos dd { margin: 1px 0 0; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.cred-datos .cred-os dd { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cred-parentesco { margin-left: auto; font: 400 clamp(8.5px, 2.5cqi, 10px) var(--font-display); letter-spacing: 0.14em; text-transform: uppercase; color: var(--tinta-2); padding: 3px 8px; border-radius: 6px; background: rgba(0, 0, 0, 0.22); }
+.cred-datos .cred-os { min-width: 0; }
+.cred-sello { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%) rotate(-14deg); padding: 6px 18px; border: 3px solid #ff6b7d; color: #ff8b98; border-radius: 10px; font: 400 clamp(16px, 5cqi, 22px) var(--font-display); letter-spacing: 0.14em; text-transform: uppercase; background: rgba(20, 0, 4, 0.35); box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.3); }
+
+/* ---------- Carrusel (pila 3D) ---------- */
+.cred-carrusel { outline: none; }
+.cred-carrusel:focus-visible .cred-pila { outline: 2px solid var(--cyan); outline-offset: 8px; border-radius: 22px; }
+.cred-pila { position: relative; width: 100%; max-width: 400px; aspect-ratio: 1.586; margin: 34px auto 0; perspective: 1200px; container-type: inline-size; }
+.cred-carrusel.es-unica .cred-pila { margin-top: 8px; }
+.cred-nav { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 16px; }
+.cred-puntos { display: inline-flex; gap: 7px; }
+.cred-punto { width: 8px; height: 8px; padding: 0; border: 0; border-radius: 999px; background: var(--border-2); cursor: pointer; transition: width 0.25s var(--ease), background 0.25s; }
+.cred-punto.is-activo { width: 22px; background: var(--cyan); }
+.cred-ayuda { text-align: center; font-size: 12px; color: var(--muted); margin: 8px 0 0; display: flex; gap: 6px; justify-content: center; align-items: center; }
+.cred-vivo { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+/* ---------- Ficha ---------- */
+.cred-ficha { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 20px; align-items: start; margin-bottom: 16px; }
+.cred-ficha-izq { padding: 6px 0 4px; }
+.cred-panel-cab { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+.cred-panel-cab h3 { margin: 2px 0; font-size: 17px; }
+.cred-panel-grid { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 20px; }
+.cred-panel-grid h4 { display: flex; align-items: center; gap: 6px; font-size: 13px; margin: 0 0 10px; color: var(--text-2); font-weight: 600; }
+.cred-sol { margin-bottom: 14px; }
+.cred-dif tr.is-cambio td { background: var(--cyan-a10); }
+.cred-salud { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.cred-salud-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 14px; }
+.cred-salud-form fieldset { border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px 12px; display: grid; gap: 8px; margin: 0; }
+.cred-salud-form legend { padding: 0 6px; font-weight: 600; font-size: 13px; }
+.cred-salud-form label { display: grid; gap: 4px; font-size: 12px; color: var(--text-2); }
+.cred-canal { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 8px; }
+.cred-canal > div { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.cred-canal.is-ok { border-color: rgba(62, 230, 196, 0.3); }
+.cred-codigo { white-space: pre-wrap; font: 12px/1.5 var(--font-mono); background: rgba(0, 0, 0, 0.35); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 12px; color: var(--text-2); overflow-x: auto; }
+.cred-clave { word-break: break-all; color: var(--cyan); }
+
+/* ---------- QR ---------- */
+.cred-qr-caja { display: grid; justify-items: center; gap: 8px; min-height: 120px; }
+.cred-qr { width: 176px; padding: 8px; background: #fff; border-radius: 14px; box-shadow: 0 10px 30px -14px rgba(0, 0, 0, 0.8); }
+.cred-qr-svg { display: block; width: 100%; height: auto; }
+.cred-qr-pie { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-2); }
+.cred-qr-reloj { width: 18px; height: 18px; transform: rotate(-90deg); }
+.cred-qr-reloj circle { fill: none; stroke: var(--border-2); stroke-width: 4; }
+.cred-qr-reloj .cred-qr-arco { stroke: var(--cyan); stroke-dasharray: 100; transition: stroke-dashoffset 1s linear; }
+.cred-qr-texto { font: 10.5px var(--font-mono); color: var(--muted); word-break: break-all; text-align: center; max-width: 200px; }
+.cred-qr-aviso { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--text-2); padding: 12px; border: 1px dashed var(--border-2); border-radius: var(--radius); }
+
+/* ---------- Token ---------- */
+.cred-token { display: grid; gap: 10px; justify-items: start; }
+.cred-token.is-off { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--text-2); padding: 12px; border: 1px dashed var(--border-2); border-radius: var(--radius); }
+.cred-token.is-activo { justify-items: stretch; padding: 14px; border-radius: var(--radius); background: linear-gradient(135deg, rgba(62, 230, 196, 0.1), rgba(141, 155, 255, 0.08)); border: 1px solid rgba(62, 230, 196, 0.3); }
+.cred-token-label { font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-2); }
+.cred-token-codigo { font: 600 34px/1.1 var(--font-mono); letter-spacing: 0.14em; color: var(--cyan); }
+.cred-token-barra { height: 5px; border-radius: 3px; background: var(--surface-3); overflow: hidden; }
+.cred-token-barra span { display: block; height: 100%; background: linear-gradient(90deg, var(--cyan), var(--violet)); border-radius: 3px; transition: width 1s linear; }
+.cred-token-acc { display: flex; gap: 6px; flex-wrap: wrap; }
+
+/* ---------- Validador ---------- */
+.val-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; margin-bottom: 16px; align-items: start; }
+.val-token-input { font-size: 20px; letter-spacing: 0.2em; }
+.val-video { width: 100%; max-width: 360px; border-radius: var(--radius); margin-top: 12px; background: #000; }
+.val-resultado { border-radius: var(--radius-lg); padding: 22px; border: 1px solid var(--border); display: grid; grid-template-columns: auto 1fr; gap: 14px 16px; align-items: center; min-height: 160px; }
+.val-resultado.is-vacio { grid-template-columns: 1fr; justify-items: center; text-align: center; color: var(--muted); border-style: dashed; }
+.val-resultado.is-vacio .i { width: 34px; height: 34px; opacity: 0.6; }
+.val-icono { width: 54px; height: 54px; border-radius: 50%; display: grid; place-items: center; }
+.val-icono .i { width: 30px; height: 30px; stroke-width: 2.4; }
+.val-texto { display: flex; flex-direction: column; gap: 2px; }
+.val-texto strong { font-size: 20px; }
+.val-texto span { color: var(--text-2); font-size: 13.5px; }
+.val-resultado.is-ok { background: linear-gradient(135deg, rgba(47, 212, 122, 0.14), rgba(62, 230, 196, 0.06)); border-color: rgba(47, 212, 122, 0.45); }
+.val-resultado.is-ok .val-icono { background: #2fd47a; color: #04150b; }
+.val-resultado.is-error { background: linear-gradient(135deg, rgba(255, 93, 108, 0.14), rgba(240, 113, 138, 0.05)); border-color: rgba(255, 93, 108, 0.45); }
+.val-resultado.is-error .val-icono { background: #ff5d6c; color: #200005; }
+.val-datos { grid-column: 1 / -1; margin: 6px 0 0; padding-top: 12px; border-top: 1px solid var(--border); }
+
+/* ---------- App del afiliado (vista previa) ---------- */
+.app-layout { display: grid; grid-template-columns: minmax(0, 1fr) 390px; gap: 28px; align-items: start; }
+.app-lado { display: grid; gap: 6px; align-content: start; }
+.app-claves { list-style: none; padding: 0; margin: 16px 0 0; display: grid; gap: 12px; font-size: 13px; color: var(--text-2); }
+.app-claves li { display: flex; gap: 10px; align-items: flex-start; }
+.app-claves .i { color: var(--cyan); flex: none; margin-top: 2px; }
+.app-telefono { width: 390px; max-width: 100%; justify-self: center; padding: 12px; border-radius: 52px; background: linear-gradient(160deg, #2a3235, #0b0f10 60%, #1d2427); box-shadow: 0 40px 90px -30px rgba(0, 0, 0, 0.9), inset 0 0 0 1.5px rgba(255, 255, 255, 0.14); }
+.app-pantalla { border-radius: 42px; overflow: hidden; background: radial-gradient(120% 60% at 50% 0%, #10302b 0%, #070b0c 60%); min-height: 780px; display: flex; flex-direction: column; color: var(--text); }
+.app-estado { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 14px 26px 6px; font-size: 13px; font-weight: 600; }
+.app-estado span:last-child { justify-self: end; display: inline-flex; gap: 5px; align-items: center; font-size: 12px; }
+.app-isla { width: 104px; height: 28px; border-radius: 20px; background: #000; }
+.app-sin { opacity: 0.4; }
+.app-cab { display: flex; align-items: center; gap: 10px; padding: 8px 22px 4px; }
+.app-cab small { display: block; color: var(--muted); font-size: 11.5px; }
+.app-cab strong { font-size: 18px; }
+.app-cuerpo { flex: 1; padding: 4px 18px 16px; display: flex; flex-direction: column; gap: 12px; }
+.app-carrusel .cred-pila { max-width: 100%; margin-top: 30px; }
+.app-carrusel .cred-ayuda { font-size: 11px; }
+.app-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 14px; font-size: 12.5px; background: var(--cyan-a10); border: 1px solid rgba(62, 230, 196, 0.28); }
+.app-banner.is-error { background: rgba(255, 93, 108, 0.12); border-color: rgba(255, 93, 108, 0.35); }
+.app-banner.is-offline { background: rgba(242, 192, 99, 0.12); border-color: rgba(242, 192, 99, 0.35); color: var(--amber); }
+.app-btn { border: 0; border-radius: 12px; padding: 9px 14px; background: var(--surface-3); color: var(--text); font: 600 13px var(--font-ui); cursor: pointer; }
+.app-btn.is-primario { background: var(--cyan); color: #04110e; width: 100%; padding: 13px; font-size: 14.5px; }
+.app-banner .app-btn { padding: 6px 10px; font-size: 12px; }
+.app-seg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: 14px; background: rgba(255, 255, 255, 0.05); }
+.app-seg button { border: 0; border-radius: 11px; padding: 9px; background: transparent; color: var(--text-2); font: 600 13px var(--font-ui); display: inline-flex; gap: 6px; justify-content: center; align-items: center; cursor: pointer; }
+.app-seg button.is-on { background: rgba(255, 255, 255, 0.1); color: var(--text); }
+.app-seguridad { display: grid; justify-items: center; }
+.app-seguridad .cred-token { justify-self: stretch; justify-items: center; text-align: center; }
+.app-seguridad .cred-token.is-activo { justify-items: stretch; }
+.app-nota { font-size: 11.5px; color: var(--muted); text-align: center; margin: 0; }
+.app-menu { display: grid; grid-template-columns: repeat(3, 1fr); padding: 10px 10px 22px; border-top: 1px solid var(--border); background: rgba(0, 0, 0, 0.35); }
+.app-menu span { display: grid; justify-items: center; gap: 3px; font-size: 10.5px; color: var(--muted); }
+.app-menu span.is-on { color: var(--cyan); }
+.app-form { display: grid; gap: 10px; }
+.app-form h3 { margin: 4px 0 0; }
+.app-form label { display: grid; gap: 4px; font-size: 12px; color: var(--text-2); }
+.app-form fieldset { border: 1px solid var(--border); border-radius: 14px; padding: 8px 12px 12px; display: grid; gap: 8px; margin: 0; }
+.app-form legend { font-size: 12.5px; font-weight: 600; padding: 0 4px; }
+.app-volver { justify-self: start; border: 0; background: none; color: var(--cyan); font: 600 13px var(--font-ui); display: inline-flex; align-items: center; gap: 4px; cursor: pointer; padding: 0; }
+.app-ok { display: grid; justify-items: center; text-align: center; gap: 10px; padding: 40px 10px; }
+.app-ok .i { width: 52px; height: 52px; color: var(--cyan); }
+
+@media (max-width: 980px) {
+  .cred-ficha, .val-grid, .app-layout { grid-template-columns: 1fr; }
+  .cred-panel-grid { grid-template-columns: 1fr; justify-items: center; }
+}
+@media (max-width: 420px) {
+  .app-telefono { padding: 6px; border-radius: 40px; }
+  .app-pantalla { border-radius: 34px; min-height: 680px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cred-card, .cred-brillo { transition: none !important; animation: none !important; }
+}

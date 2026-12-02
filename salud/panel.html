@@ -15,9 +15,11 @@
   <link rel="stylesheet" href="css/panel.css">
   <link rel="stylesheet" href="css/salud.css">
   <link rel="stylesheet" href="css/chat.css">
+  <link rel="stylesheet" href="css/credenciales.css">
 </head>
 <body class="panel metal salud con-chat">
   <script src="js/lib/iconos.js"></script>
+  <script src="js/lib/qrcode.js"></script>
 
   <div class="app">
     <aside class="sidebar" id="sidebar" aria-label="Módulos">
@@ -50,10 +52,13 @@
         <a class="side-link" href="#prestadores" data-route="prestadores" data-modulo="prestacional"><svg class="i" aria-hidden="true"><use href="#i-office"/></svg> Prestadores y convenios <span class="count" id="count-prestadores" hidden></span></a>
         <a class="side-link" href="#auditorias" data-route="auditorias" data-modulo="prestacional"><svg class="i" aria-hidden="true"><use href="#i-stethoscope"/></svg> Auditorías</a>
         <a class="side-link" href="#liquidaciones" data-route="liquidaciones" data-modulo="prestacional"><svg class="i" aria-hidden="true"><use href="#i-receipt"/></svg> Liquidación de facturas <span class="count" id="count-liquidaciones" hidden></span></a>
+        <a class="side-link" href="#validador" data-route="validador" data-modulo="prestacional"><svg class="i" aria-hidden="true"><use href="#i-scan"/></svg> Validar credencial</a>
 
         <p class="side-label" data-modulo="comercial">Comercial</p>
         <a class="side-link" href="#crm" data-route="crm" data-modulo="comercial"><svg class="i" aria-hidden="true"><use href="#i-target"/></svg> CRM · Oportunidades <span class="count" id="count-crm" hidden></span></a>
         <a class="side-link" href="#afiliados" data-route="afiliados" data-modulo="comercial"><svg class="i" aria-hidden="true"><use href="#i-heart"/></svg> Afiliados</a>
+        <a class="side-link" href="#credenciales" data-route="credenciales" data-modulo="comercial"><svg class="i" aria-hidden="true"><use href="#i-id-card"/></svg> Credenciales digitales <span class="count" id="count-credenciales" hidden></span></a>
+        <a class="side-link" href="#appafiliado" data-route="appafiliado" data-modulo="comercial"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg> App del afiliado</a>
         <a class="side-link" href="#planes" data-route="planes" data-modulo="comercial"><svg class="i" aria-hidden="true"><use href="#i-shield"/></svg> Planes de salud</a>
         <a class="side-link" href="#consultorios" data-route="consultorios" data-modulo="comercial"><svg class="i" aria-hidden="true"><use href="#i-stethoscope"/></svg> Consultorios</a>
 
@@ -102,10 +107,13 @@
   <script src="js/core/rrhh.js"></script>
   <script src="js/core/prestacional.js"></script>
   <script src="js/core/chat.js"></script>
+  <script src="js/core/credenciales.js"></script>
   <script src="js/core/demo.js"></script>
   <script src="js/core/herramientas.js"></script>
   <script src="js/core/datos.js"></script>
   <script src="js/ayudantes.js"></script>
+  <script src="js/credenciales-servicio.js"></script>
+  <script src="js/credencial-ui.js"></script>
   <script src="js/graficos.js"></script>
   <script src="js/vistas/inicio.js"></script>
   <script src="js/vistas/asistente.js"></script>
@@ -126,6 +134,9 @@
   <script src="js/vistas/prestadores.js"></script>
   <script src="js/vistas/crm.js"></script>
   <script src="js/vistas/afiliados.js"></script>
+  <script src="js/vistas/credenciales.js"></script>
+  <script src="js/vistas/app-afiliado.js"></script>
+  <script src="js/vistas/validador.js"></script>
   <script src="js/vistas/planes.js"></script>
   <script src="js/vistas/consultorios.js"></script>
   <script src="js/vistas/vencimientos.js"></script>

@@ -41,13 +41,21 @@
     comercial: {
       nombre: 'Comercial, CRM y afiliados',
       corto: 'Comercial',
-      colecciones: ['oportunidades', 'afiliados', 'planes', 'profesionales', 'consultorios']
+      colecciones: ['oportunidades', 'afiliados', 'planes', 'profesionales', 'consultorios',
+        'credenciales', 'renovacionesCredencial', 'tokensCredencial', 'validacionesCredencial', 'avisosCredencial']
     }
   };
   const GENERALES = ['tareas', 'documentos'];
   const COLECCIONES = Object.keys(MODULOS).reduce((acc, m) => acc.concat(MODULOS[m].colecciones), []).concat(GENERALES);
 
   const moduloDe = (col) => Object.keys(MODULOS).find((m) => MODULOS[m].colecciones.includes(col)) || null;
+
+  /**
+   * Credenciales digitales: las escribe solo el servidor (emisión, renovación por validación, tokens,
+   * validaciones y avisos), así nadie puede extender un vencimiento ni reactivar una credencial
+   * salteando la validación de datos.
+   */
+  const SOLO_SERVIDOR = ['credenciales', 'renovacionesCredencial', 'tokensCredencial', 'validacionesCredencial', 'avisosCredencial'];
 
   /** Colecciones del legajo: solo las modifica Recursos humanos. */
   const LEGAJO = ['personal', 'ausencias', 'legales'];
@@ -136,6 +144,7 @@
   const puedeEscribir = (rol, col) => {
     const r = rolDe(rol);
     if (!r || !r.escritura) return false;
+    if (SOLO_SERVIDOR.includes(col)) return false;
     if (GENERALES.includes(col)) return true;
     if (LEGAJO.includes(col)) return editaLegajos(rol);
     if (AJUSTES_RRHH.includes(col)) return editaLegajos(rol) || !!r.configuracion;
@@ -174,6 +183,8 @@
       else if (c === 'personal' && !salud) out[c] = list.map((p) => { const x = Object.assign({}, p); delete x.salud; return x; });
       else if (c === 'legales' && !salud) out[c] = [];
       else if (c === 'auditorias' && !puedeEscribir(rol, 'auditorias')) out[c] = list.map((a) => { const x = Object.assign({}, a, { hallazgos: a.hallazgos ? '(reservado)' : '' }); if (x.internacion) x.internacion = Object.assign({}, x.internacion, { diagnostico: '' }); return x; });
+      else if (c === 'tokensCredencial') out[c] = list.map((t) => { const x = Object.assign({}, t); delete x.codigoHash; return x; });
+      else if (c === 'avisosCredencial') out[c] = list.map((a) => { const x = Object.assign({}, a); delete x._destino; return x; });
       else if (c === 'ausencias' && !salud) out[c] = list.map((a) => { const x = {}; AUSENCIA_BASICA.forEach((k) => { if (a[k] !== undefined) x[k] = a[k]; }); x.conCertificado = !!a.certificadoId; return x; });
       else out[c] = list;
     });
@@ -260,6 +271,7 @@
     tiposLicencia: ['Vacaciones', 'Enfermedad', 'Examen', 'Matrimonio', 'Nacimiento', 'Fallecimiento de familiar', 'Maternidad', 'Sin goce de haberes', 'Otra'],
     tiposNovedad: ['Alta', 'Aumento', 'Cambio de puesto', 'Cambio de modalidad', 'Capacitación', 'Reconocimiento', 'Apercibimiento', 'Suspensión', 'Baja', 'Otra'],
     vinculos: ['Cónyuge', 'Conviviente', 'Hijo/a', 'Padre', 'Madre', 'Otro'],
+    obrasSocialesOrigen: ['Sin derivación de aportes', 'OSECAC (Empleados de Comercio)', 'OSDEPYM', 'OSPACP', 'OSPEDYC', 'OSPIP', 'OSMATA', 'OSPRERA', 'OSUTHGRA', 'Monotributo (obra social elegida)', 'Otra'],
     origenes: ['Sitio web', 'Redes sociales', 'Referido de afiliado', 'Llamada entrante', 'WhatsApp', 'Asesor en calle', 'Empresa / convenio', 'Evento', 'Otro'],
     tiposActividad: ['Llamada', 'WhatsApp', 'Email', 'Reunión', 'Cotización', 'Nota'],
     motivosPerdida: ['Precio', 'Eligió otra prepaga', 'Cobertura insuficiente', 'Sin respuesta', 'Desistió', 'No califica', 'Otro'],
@@ -314,7 +326,8 @@
       },
       cobranza: { diaVencimiento: 10, ivaCuotas: 10.5, recargoMora: 3 },
       crm: { comisionPct: 8, metaCapitasMes: 40 },
-      alertas: { diasMatricula: 60, diasVencimiento: 7, siniestralidadMax: 85, saldoMinimo: 0 }
+      alertas: { diasMatricula: 60, diasVencimiento: 7, siniestralidadMax: 85, saldoMinimo: 0 },
+      credenciales: { vigenciaMeses: 12, avisoPrevioDias: 15, tokenMinutos: 5, qrSegundos: 30, canales: { email: true, whatsapp: true }, portal: '' }
     };
   }
 
@@ -352,6 +365,7 @@
     rolDe,
     puede,
     puedeEscribir,
+    SOLO_SERVIDOR,
     editaLegajos,
     veSalud,
     esDocSalud,

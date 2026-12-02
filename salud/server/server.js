@@ -14,6 +14,9 @@
    · Registro de actividad: quién cambió qué y cuándo.
    · Asistente de IA (Claude) y lectura de comprobantes (server/agente.js).
    · Chat interno en tiempo real por WebSocket (server/chat.js).
+   · Credenciales digitales: tokens, QR dinámico, vencimientos con avisos por
+     email y WhatsApp, API de la App del afiliado y de prestadores
+     (server/credenciales.js).
 
    Uso:   node server/server.js      (desde la carpeta salud)
    Variables de entorno: ver README.md
@@ -33,6 +36,7 @@ const iaPrest = require('./ia-prestacional.js');
 const prest = require('../js/core/prestacional.js');
 const calcFechas = require('../js/core/calculos.js').fechas;
 const { crearChat } = require('./chat.js');
+const { crearCredenciales } = require('./credenciales.js');
 
 const APP = path.resolve(__dirname, '..');           // carpeta de la aplicación
 const PORT = Number(process.env.PORT) || 3100;
@@ -40,6 +44,7 @@ const DATA_DIR = path.resolve(process.env.SALUD_DATA_DIR || path.join(APP, 'data
 const FILES_DIR = path.join(DATA_DIR, 'archivos');
 const IA_DIR = path.join(DATA_DIR, 'ia');
 const CHAT_DIR = path.join(DATA_DIR, 'chat');
+const CRED_DIR = path.join(DATA_DIR, 'credenciales');
 const BACKUP_DIR = path.join(DATA_DIR, 'respaldos');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
 const USERS_FILE = path.join(DATA_DIR, 'usuarios.json');
@@ -297,6 +302,27 @@ const chat = crearChat({
   http: { json, fail, readBody, readJsonBody, SECURITY_HEADERS }
 });
 
+/* ---------- Credenciales digitales ---------- */
+/** Aplica operaciones del sistema (sin permisos de rol): las usan las credenciales y sus tareas programadas. */
+function aplicarSistema(ops) {
+  ops.forEach((op) => {
+    if (!Array.isArray(db[op.col])) db[op.col] = [];
+    if (op.op === 'insert') db[op.col].push(op.rec);
+    else if (op.op === 'update') { const rec = db[op.col].find((x) => x.id === op.id); if (rec) Object.assign(rec, op.patch); }
+  });
+}
+const credenciales = crearCredenciales({
+  dir: CRED_DIR,
+  db: () => db,
+  aplicar: aplicarSistema,
+  guardar: saveDb,
+  registrar,
+  limitado: limited,
+  mensajeria,
+  uid,
+  http: { json, fail, readBody, readJsonBody, SECURITY_HEADERS }
+});
+
 /* ---------- Archivos estáticos ---------- */
 // Solo se publican las páginas y sus estilos, scripts e imágenes; nunca datos, servidor, pruebas ni dependencias.
 const PUBLICOS = [
@@ -515,6 +541,11 @@ async function handleApi(req, res, url) {
     return json(res, 200, { ok: true });
   }
 
+  /* ----- App del afiliado, validación de prestadores y webhook de WhatsApp (autenticación propia, sin la sesión del panel) ----- */
+  if (p.startsWith('app/') || p.startsWith('validacion/') || p.startsWith('webhooks/')) {
+    if (await credenciales.apiPublica(req, res, url, p, ip)) return undefined;
+  }
+
   if (p === 'salir' && req.method === 'POST') {
     const token = parseCookies(req)[COOKIE];
     if (token) { sessions.delete(token); chat.desconectarToken(token); }
@@ -527,6 +558,18 @@ async function handleApi(req, res, url) {
 
   /* ----- Chat interno (todos los usuarios; los grupos los administra Dirección) ----- */
   if (p.startsWith('chat/')) return chat.api(req, res, url, p.slice(5), user);
+
+  /* ----- Credenciales digitales (Comercial; la validación también para Prestacional) ----- */
+  if (p.startsWith('credenciales/')) {
+    const comercial = modelo.puede(user.rol, 'comercial');
+    return credenciales.apiPanel(req, res, url, p.slice('credenciales/'.length), user, {
+      comercial,
+      escribe: comercial && rol.escritura && !(rol.lectura || []).includes('comercial'),
+      valida: rol.escritura && (comercial || modelo.puede(user.rol, 'prestacional')),
+      admin: user.rol === 'admin',
+      prestacionalEscribe: modelo.puedeEscribir(user.rol, 'prestadores')
+    });
+  }
 
   if (p === 'mi-cuenta/canal' && req.method === 'POST') {
     const b = await readJsonBody(req);
@@ -826,8 +869,9 @@ const server = http.createServer(async (req, res) => {
   try { url = new URL(req.url, 'http://localhost'); } catch (e) { return send(res, 400, 'Solicitud inválida'); }
   try {
     if (url.pathname.startsWith('/api/')) {
-      // CSRF: las escrituras deben venir del mismo origen
-      if (req.method !== 'GET' && req.headers.origin) {
+      // CSRF: las escrituras deben venir del mismo origen (salvo las APIs con token propio, que no usan cookies)
+      const sinCookie = /^\/api\/(app|validacion|webhooks)\//.test(url.pathname);
+      if (req.method !== 'GET' && req.headers.origin && !sinCookie) {
         const host = req.headers['x-forwarded-host'] || req.headers.host;
         let origen = '';
         try { origen = new URL(req.headers.origin).host; } catch (e) { /* origen inválido */ }
@@ -847,6 +891,7 @@ const server = http.createServer(async (req, res) => {
 server.on('upgrade', (req, socket, head) => chat.upgrade(req, socket, head));
 
 if (require.main === module) {
+  credenciales.programar(); // revisión de vencimientos: al arrancar y cada hora
   server.listen(PORT, () => {
     const ia = agente.disponible();
     const m = mensajeria.estado();
@@ -856,4 +901,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { server, chat };
+module.exports = { server, chat, credenciales, _db: () => db }; // _db: solo para las pruebas

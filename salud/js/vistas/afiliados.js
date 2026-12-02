@@ -18,8 +18,9 @@
     return `AF-${String(n).padStart(6, '0')}`;
   }
 
-  const filaIntegrante = (x = {}) => `<tr>
-      <td><input class="input" data-k="nombre" value="${esc(x.nombre || '')}" placeholder="Nombre y apellido" aria-label="Nombre"></td>
+  /** Fila del grupo familiar. El id oculto mantiene la identidad del integrante (y de su credencial digital). */
+  const filaIntegrante = (x = {}, k = 0, afiliadoId = '') => `<tr>
+      <td><input type="hidden" data-k="id" value="${esc(x.id || (afiliadoId ? `${afiliadoId}-m${k}` : ''))}"><input class="input" data-k="nombre" value="${esc(x.nombre || '')}" placeholder="Nombre y apellido" aria-label="Nombre"></td>
       <td><select class="select" data-k="vinculo" aria-label="Vínculo">${L.vinculos.map((v) => `<option${x.vinculo === v ? ' selected' : ''}>${esc(v)}</option>`).join('')}</select></td>
       <td><input class="input" data-k="dni" value="${esc(x.dni || '')}" placeholder="DNI" inputmode="numeric" aria-label="DNI"></td>
       <td><input class="input" type="date" data-k="nacimiento" value="${esc(x.nacimiento || '')}" aria-label="Nacimiento"></td>
@@ -47,6 +48,7 @@
         { name: 'email', label: 'Email', type: 'email' },
         { name: 'domicilio', label: 'Domicilio' },
         { name: 'localidad', label: 'Localidad' },
+        { name: 'obraSocialOrigen', label: 'Obra social de origen', type: 'select', options: L.obrasSocialesOrigen, hint: 'Figura en la credencial digital. Si deriva aportes, la obra social de la que vienen.' },
         { type: 'section', label: 'Plan y cobro' },
         { name: 'planId', label: 'Plan', type: 'select', options: h.op.planes(), required: true, placeholder: 'Elegí el plan' },
         { name: 'alta', label: 'Fecha de alta', type: 'date', required: true },
@@ -58,10 +60,12 @@
         { name: 'empresa', label: 'Empresa' },
         { name: 'capitas', label: 'Cápitas contratadas', type: 'number', min: 0, step: 1 },
         { name: 'cuotaFija', label: 'Cuota mensual pactada ($)', type: 'number', min: 0, step: '0.01', hint: 'Si se completa, reemplaza el cálculo por franja de edad.' },
-        { type: 'html', span: 2, html: `<div class="form-section">Grupo familiar</div><div class="table-wrap"><table class="tbl" id="tabla-int"><thead><tr><th>Nombre</th><th>Vínculo</th><th>DNI</th><th>Nacimiento</th><th></th></tr></thead><tbody>${(v.integrantes || []).map(filaIntegrante).join('')}</tbody></table></div><button type="button" class="btn btn-xs mt" data-maction="agregar-int">${icon('plus', 'i-sm')} Agregar integrante</button><p class="small mt" id="cuota-prev"></p>` },
+        { type: 'html', span: 2, html: `<div class="form-section">Grupo familiar</div><div class="table-wrap"><table class="tbl" id="tabla-int"><thead><tr><th>Nombre</th><th>Vínculo</th><th>DNI</th><th>Nacimiento</th><th></th></tr></thead><tbody>${(v.integrantes || []).map((x, k) => filaIntegrante(x, k, a && a.id)).join('')}</tbody></table></div><button type="button" class="btn btn-xs mt" data-maction="agregar-int">${icon('plus', 'i-sm')} Agregar integrante</button><p class="small mt" id="cuota-prev"></p>` },
         { name: 'notas', label: 'Notas', type: 'textarea', span: 2 }
       ], v),
       onMount(d) {
+        d._originales = (a && a.integrantes) || [];
+        d._afiliadoId = a ? a.id : '';
         const prev = () => {
           const tmp = leer(d, {});
           const c = calc.cuotaAfiliado(datos.db, tmp);
@@ -93,10 +97,14 @@
 
   function leer(d, val) {
     const get = (n) => { const el = d.querySelector(`[name=${n}]`); return el ? el.value : ''; };
+    const originales = d._originales || [];
     const integrantes = Array.from(d.querySelectorAll('#tabla-int tbody tr')).map((tr) => {
       const o = {};
       tr.querySelectorAll('[data-k]').forEach((el) => (o[el.dataset.k] = el.value.trim()));
-      return o;
+      if (!o.id) { o.id = `int_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`; tr.querySelector('[data-k="id"]').value = o.id; }
+      // Conserva lo que el formulario no muestra (salud declarada, fecha de ingreso propia, etc.)
+      const previo = originales.find((x, k) => (x.id || `${d._afiliadoId}-m${k}`) === o.id);
+      return Object.assign({}, previo || {}, o);
     }).filter((x) => x.nombre);
     const base = Object.keys(val).length ? val : { numero: get('numero'), nombre: get('nombre'), apellido: get('apellido'), nacimiento: get('nacimiento'), planId: get('planId'), bonificacion: Number(get('bonificacion')) || 0, cuotaFija: Number(get('cuotaFija')) || 0, capitas: Number(get('capitas')) || 0, empresa: get('empresa') };
     return Object.assign({}, base, { integrantes, bonificacion: Number(base.bonificacion) || 0, cuotaFija: util.round2(Number(base.cuotaFija) || 0), capitas: Number(base.capitas) || 0 });

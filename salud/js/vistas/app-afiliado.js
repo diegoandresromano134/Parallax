@@ -1,0 +1,187 @@
+/* ==========================================================================
+   Sistema de Gestión en Salud · Vista: App del afiliado (vista previa)
+   ---------------------------------------------------------------------------
+   Muestra lo que ve el afiliado en la App móvil, con los mismos componentes:
+   · Carrusel apilado del grupo familiar (swipe en bucle).
+   · QR dinámico y token de seguridad (necesitan conexión).
+   · Modo sin conexión: la credencial se guarda cifrada (AES-GCM, clave no
+     exportable guardada en el dispositivo) y se puede mostrar sin señal.
+   · Credencial vencida: «Actualizá tus datos» → pedido de renovación que
+     revisa Comercial (no hay reactivación automática).
+   La App instalada hace lo mismo contra la API /api/app/v1 (ver docs).
+   ========================================================================== */
+(function (root) {
+  'use strict';
+
+  const { ui, icon } = root.SALUD;
+  const SALUD = root.SALUD;
+  const { datos, h } = SALUD;
+  const C = SALUD.credenciales;
+  const esc = h.esc;
+  const svc = () => SALUD.credServicio;
+  const UI = () => SALUD.credUI;
+  const CLAVE_CACHE = (id) => `gestion-salud.app.cache.${id}`;
+
+  /* ---------- Caché cifrada (modo sin conexión) ---------- */
+  const subtle = root.crypto && root.crypto.subtle;
+  const b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
+  const deB64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+  async function claveDispositivo() {
+    let k = null;
+    try { k = await datos.archivosLocales.leer('app-clave-cache'); } catch (e) { k = null; }
+    if (k) return k;
+    k = await subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']); // no exportable
+    try { await datos.archivosLocales.guardar('app-clave-cache', k); } catch (e) { /* queda solo en esta sesión */ }
+    return k;
+  }
+  async function guardarCache(afiliadoId, paquete) {
+    if (!subtle) return false;
+    try {
+      const iv = root.crypto.getRandomValues(new Uint8Array(12));
+      const cifrado = await subtle.encrypt({ name: 'AES-GCM', iv }, await claveDispositivo(), new TextEncoder().encode(JSON.stringify(paquete)));
+      root.localStorage.setItem(CLAVE_CACHE(afiliadoId), JSON.stringify({ iv: b64(iv), datos: b64(cifrado), guardado: new Date().toISOString() }));
+      return true;
+    } catch (e) { return false; }
+  }
+  async function leerCache(afiliadoId) {
+    if (!subtle) return null;
+    try {
+      const c = JSON.parse(root.localStorage.getItem(CLAVE_CACHE(afiliadoId)) || 'null');
+      if (!c) return null;
+      const plano = await subtle.decrypt({ name: 'AES-GCM', iv: deB64(c.iv) }, await claveDispositivo(), deB64(c.datos));
+      return Object.assign(JSON.parse(new TextDecoder().decode(plano)), { guardado: c.guardado });
+    } catch (e) { return null; }
+  }
+
+  const titulares = () => C.padron(datos.db, h.hoy()).filter((p) => p.tarjetas.some((t) => t.credencialId));
+  function elegirInicial() {
+    const l = titulares();
+    return (l.find((p) => p.tarjetas.length >= 4 && p.tarjetas.every((t) => C.valida(t.estado))) || l.find((p) => p.tarjetas.length >= 3) || l[0] || {}).afiliado;
+  }
+
+  /* ---------- Pantallas dentro del teléfono ---------- */
+  function pantallaCredencial(st, a, tarjetas, solicitud) {
+    const vencidas = tarjetas.filter((t) => t.estado === 'vencida');
+    const banner = st.offline
+      ? `<div class="app-banner is-offline">${icon('wifi', 'i-sm')} Sin conexión · mostrando la credencial guardada${st.cache ? ` el ${h.fecha(st.cache.guardado.slice(0, 10))} ${st.cache.guardado.slice(11, 16)}` : ''}</div>`
+      : solicitud && solicitud.estado === 'pendiente' ? `<div class="app-banner">${icon('clock', 'i-sm')} Recibimos tus datos. Te avisamos cuando se reactive la credencial.</div>`
+        : solicitud && solicitud.estado === 'rechazada' && vencidas.length ? `<div class="app-banner is-error">${icon('alert', 'i-sm')} No pudimos validar tus datos: ${esc(solicitud.motivoRechazo || '')}<button class="app-btn" data-action="app-renovar">Volver a enviar</button></div>`
+          : vencidas.length ? `<div class="app-banner is-error">${icon('alert', 'i-sm')} ${vencidas.length === tarjetas.length ? 'Tu credencial venció.' : `${vencidas.length} ${vencidas.length === 1 ? 'credencial venció' : 'credenciales vencieron'}.`} Actualizá tus datos para reactivarla.<button class="app-btn" data-action="app-renovar">Actualizar mis datos</button></div>` : '';
+    return `${banner}
+      <div class="app-carrusel" id="app-carrusel"></div>
+      <div class="app-seg" role="tablist">
+        <button role="tab" data-action="app-tab" data-tab="qr" class="${st.tab === 'qr' ? 'is-on' : ''}" aria-selected="${st.tab === 'qr'}">${icon('scan', 'i-sm')} QR</button>
+        <button role="tab" data-action="app-tab" data-tab="token" class="${st.tab === 'token' ? 'is-on' : ''}" aria-selected="${st.tab === 'token'}">${icon('lock', 'i-sm')} Token</button>
+      </div>
+      <div class="app-seguridad" id="app-seguridad"></div>
+      <p class="app-nota">Mostrale el QR al prestador o dictale el token. Nunca compartas el token por teléfono ni por mensaje.</p>`;
+  }
+  function pantallaRenovar(a) {
+    const miembros = C.miembros(a);
+    return `<div class="app-form">
+      <button class="app-volver" data-action="app-volver">${icon('chevron-left', 'i-sm')} Volver</button>
+      <h3>Actualizá tus datos</h3>
+      <p class="app-nota">Para reactivar la credencial necesitamos confirmar tus datos de contacto y la declaración de salud de tu grupo familiar.</p>
+      <label>Celular<input class="input" id="app-tel" value="${esc(a.telefono || '')}" inputmode="tel"></label>
+      <label>Email<input class="input" id="app-email" value="${esc(a.email || '')}" type="email"></label>
+      <label>Domicilio<input class="input" id="app-dom" value="${esc(a.domicilio || '')}"></label>
+      <label>Localidad<input class="input" id="app-loc" value="${esc(a.localidad || '')}"></label>
+      ${miembros.map((m) => { const s = (m.datos && m.datos.salud) || {}; return `<fieldset data-miembro="${esc(m.miembroId)}"><legend>${esc(m.nombre)} · ${esc(m.parentesco)}</legend>
+        <label>Enfermedades o condiciones<input class="input" data-k="condiciones" value="${esc(s.condiciones || '')}" placeholder="Ninguna"></label>
+        <label>Medicación habitual<input class="input" data-k="medicacion" value="${esc(s.medicacion || '')}" placeholder="Ninguna"></label>
+        <label>Alergias<input class="input" data-k="alergias" value="${esc(s.alergias || '')}" placeholder="Ninguna"></label></fieldset>`; }).join('')}
+      <label class="check"><input type="checkbox" id="app-confirmo"><span>Declaro que los datos son correctos y están actualizados.</span></label>
+      <button class="app-btn is-primario" data-action="app-enviar">Enviar para validar</button>
+    </div>`;
+  }
+
+  SALUD.vistas.appafiliado = {
+    titulo: 'App del afiliado',
+    modulo: 'comercial',
+    render(ctx) {
+      const st = ctx.state;
+      st.tab = st.tab || 'qr';
+      st.pantalla = st.pantalla || 'credencial';
+      if (!st.afiliadoId || !C.titularDe(datos.db, st.afiliadoId)) { const a0 = elegirInicial(); st.afiliadoId = a0 ? a0.id : null; }
+      const a = st.afiliadoId ? C.titularDe(datos.db, st.afiliadoId) : null;
+      const lista = titulares();
+      const tarjetas = a ? C.tarjetas(datos.db, a, h.hoy()).filter((t) => t.credencialId) : [];
+      const solicitud = a ? datos.all('renovacionesCredencial').filter((r) => r.afiliadoId === a.id).sort((x, y) => String(y.creadoEn).localeCompare(String(x.creadoEn)))[0] : null;
+      const hora = new Date();
+      return `
+        ${h.pagina({ titulo: 'App del afiliado', sub: 'Vista previa de lo que ve el afiliado en la App móvil. Es la misma lógica que la App instalada usa por la API (/api/app/v1).' })}
+        <div class="app-layout">
+          <aside class="app-lado">
+            <label class="field"><span class="label">Ver la App de…</span>
+              <select class="select" data-change="app-titular">${lista.map((p) => `<option value="${esc(p.afiliado.id)}"${p.afiliado.id === st.afiliadoId ? ' selected' : ''}>${esc(`${p.afiliado.apellido}, ${p.afiliado.nombre} · ${p.tarjetas.length} ${p.tarjetas.length === 1 ? 'persona' : 'personas'} · ${C.etiqueta(p.estado)}`)}</option>`).join('')}</select></label>
+            <label class="switch mt"><input type="checkbox" data-change="app-offline"${st.offline ? ' checked' : ''}><span class="track"></span><span>Simular el teléfono sin señal</span></label>
+            <ul class="app-claves">
+              <li>${icon('swap', 'i-sm')} <span><strong>Deslizá la tarjeta a la izquierda</strong> para ver al cónyuge, después a cada hijo, y vuelve al titular.</span></li>
+              <li>${icon('scan', 'i-sm')} <span><strong>QR dinámico:</strong> cambia cada ${C.config(datos.db).qrSegundos} s; el prestador lo escanea sin tipear.</span></li>
+              <li>${icon('lock', 'i-sm')} <span><strong>Token de 6 dígitos:</strong> dura ${C.config(datos.db).tokenMinutos} min y sirve una sola vez.</span></li>
+              <li>${icon('wifi', 'i-sm')} <span><strong>Sin señal:</strong> la credencial queda guardada cifrada en el teléfono; el token necesita conexión.</span></li>
+              <li>${icon('calendar-x', 'i-sm')} <span><strong>Vencida:</strong> no se renueva sola; el afiliado actualiza sus datos y Comercial los valida.</span></li>
+            </ul>
+            <a class="btn btn-sm mt" href="#validador">${icon('scan', 'i-sm')} Probar el validador del prestador</a>
+          </aside>
+          <div class="app-telefono" role="region" aria-label="Vista previa de la App del afiliado">
+            <div class="app-pantalla">
+              <div class="app-estado"><span>${String(hora.getHours()).padStart(2, '0')}:${String(hora.getMinutes()).padStart(2, '0')}</span><span class="app-isla"></span><span>${st.offline ? `${icon('wifi', 'i-sm app-sin')} Sin señal` : `${icon('wifi', 'i-sm')} 5G`}</span></div>
+              <header class="app-cab"><img src="img/icono.svg" alt="" width="26" height="26"><div><small>${esc((datos.config().empresa || {}).nombre || '')}</small><strong>${a ? `Hola, ${esc(a.nombre)}` : 'Mi credencial'}</strong></div></header>
+              <div class="app-cuerpo">${!a ? '<p class="app-nota">No hay afiliados con credencial emitida.</p>' : st.pantalla === 'renovar' ? pantallaRenovar(a) : st.pantalla === 'enviado' ? `<div class="app-ok">${icon('check-circle')}<h3>¡Listo!</h3><p>Recibimos tus datos. Comercial los valida y te avisamos por email y WhatsApp cuando tu credencial esté activa de nuevo.</p><button class="app-btn" data-action="app-volver">Volver</button></div>` : pantallaCredencial(st, a, st.offline && st.cache ? st.cache.tarjetas : tarjetas, solicitud)}</div>
+              <nav class="app-menu"><span class="is-on">${icon('id-card', 'i-sm')}Credencial</span><span>${icon('file-check', 'i-sm')}Autorizaciones</span><span>${icon('coins', 'i-sm')}Reintegros</span></nav>
+            </div>
+          </div>
+        </div>`;
+    },
+    async montar(ctx) {
+      const st = ctx.state;
+      const a = st.afiliadoId ? C.titularDe(datos.db, st.afiliadoId) : null;
+      if (!a || st.pantalla !== 'credencial') return;
+      const enLinea = C.tarjetas(datos.db, a, h.hoy()).filter((t) => t.credencialId);
+      let tarjetas = enLinea;
+      if (st.offline) {
+        if (!st.cache || st.cache.afiliadoId !== a.id) {
+          const c = await leerCache(a.id);
+          st.cache = c ? Object.assign(c, { afiliadoId: a.id }) : { afiliadoId: a.id, tarjetas: [], guardado: '' };
+          ctx.render();
+          return;
+        }
+        tarjetas = st.cache.tarjetas;
+      } else {
+        // Con conexión, la App guarda la credencial cifrada para poder mostrarla sin señal
+        guardarCache(a.id, { tarjetas: enLinea });
+        st.cache = null;
+      }
+      const el = document.getElementById('app-carrusel');
+      if (!el) return;
+      if (!tarjetas.length) { el.innerHTML = `<p class="app-nota">${st.offline ? 'No hay una credencial guardada en este teléfono: abrí la App una vez con conexión.' : 'Sin credenciales emitidas.'}</p>`; return; }
+      st.sel = st.sel || {};
+      const seguridad = (t) => {
+        const box = document.getElementById('app-seguridad');
+        if (!box) return;
+        if (st.offline) { box.innerHTML = `<div class="cred-token is-off">${icon('wifi', 'i-sm')} El ${st.tab === 'qr' ? 'QR' : 'token'} necesita conexión. Mostrá la credencial y tu DNI.</div>`; return; }
+        if (!C.valida(t.estado)) { box.innerHTML = `<div class="cred-token is-off">${icon('lock', 'i-sm')} Credencial ${esc(C.etiqueta(t.estado).toLowerCase())}.</div>`; return; }
+        if (st.tab === 'qr') { box.innerHTML = '<div class="cred-qr-caja" id="app-qr"></div>'; UI().qrVivo(document.getElementById('app-qr'), t.credencialId); } else UI().token(box, t.credencialId, { valida: true });
+      };
+      UI().carrusel(el, tarjetas, { empresa: (datos.config().empresa || {}).nombre || '', inicio: st.sel[a.id] || 0, onCambio: (i, t) => { st.sel[a.id] = i; st.actual = t; seguridad(t); } });
+    },
+    acciones: {
+      'app-tab': (el, e, ctx) => { ctx.state.tab = el.dataset.tab; ctx.render(); },
+      'app-renovar': (el, e, ctx) => { ctx.state.pantalla = 'renovar'; ctx.render(); },
+      'app-volver': (el, e, ctx) => { ctx.state.pantalla = 'credencial'; ctx.render(); },
+      'app-enviar': async (el, e, ctx) => {
+        const st = ctx.state;
+        if (!document.getElementById('app-confirmo').checked) { ui.toast('Confirmá que los datos son correctos.', 'warn'); return; }
+        const salud = {};
+        document.querySelectorAll('.app-form fieldset[data-miembro]').forEach((fs) => { const o = {}; fs.querySelectorAll('[data-k]').forEach((i) => { o[i.dataset.k] = i.value.trim(); }); salud[fs.dataset.miembro] = o; });
+        const contacto = { telefono: document.getElementById('app-tel').value.trim(), email: document.getElementById('app-email').value.trim(), domicilio: document.getElementById('app-dom').value.trim(), localidad: document.getElementById('app-loc').value.trim() };
+        try { await svc().solicitar(st.afiliadoId, { contacto, salud, confirmo: true }, 'app'); st.pantalla = 'enviado'; ctx.render(); } catch (err) { ui.toast(err.message, 'warn'); }
+      }
+    },
+    cambios: {
+      'app-titular': (el, e, ctx) => { Object.assign(ctx.state, { afiliadoId: el.value, pantalla: 'credencial', cache: null }); ctx.render(); },
+      'app-offline': (el, e, ctx) => { Object.assign(ctx.state, { offline: el.checked, cache: null }); ctx.render(); }
+    }
+  };
+})(window);

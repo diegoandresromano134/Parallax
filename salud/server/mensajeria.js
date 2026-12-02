@@ -164,4 +164,4 @@ function enmascarar(canal, destino) {
   return `${u.charAt(0)}${'•'.repeat(Math.max(2, Math.min(6, u.length - 2)))}${u.length > 1 ? u.slice(-1) : ''}@${dom}`;
 }
 
-module.exports = { estado, enviarCodigo, emailValido, normalizarCelular, celularValido, enmascarar, NOMBRE };
+module.exports = { estado, enviarCodigo, enviarEmail, enviarSms, emailValido, normalizarCelular, celularValido, enmascarar, NOMBRE };

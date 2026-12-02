@@ -152,6 +152,10 @@
     DEMO_USUARIOS,
 
     get db() { return vista; },
+    /** Base completa: en la demostración la usan los servicios que en el servidor corren del lado del servidor (p. ej. credenciales). */
+    get completa() { return datos.modo === 'demo' ? full : vista; },
+    /** En la demostración, después de operar sobre la base completa: recalcula lo que ve el rol y avisa a las vistas. */
+    refrescar() { if (datos.modo === 'demo') { recalcularVista(); persistirDemo(); } emit(); },
     get rol() { return datos.usuario ? datos.usuario.rol : null; },
     get rolInfo() { return modelo.rolDe(datos.rol) || {}; },
     puede(modulo) { return modelo.puede(datos.rol, modulo); },

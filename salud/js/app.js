@@ -104,6 +104,7 @@
     if (db.oportunidades) contar('#count-crm', db.oportunidades.filter((o) => !['ganado', 'perdido'].includes(o.etapa) && o.proximaFecha && o.proximaFecha < hoy).length);
     contar('#count-tareas', (db.tareas || []).filter((t) => !t.hecha && t.fecha && t.fecha <= hoy).length);
     if (db.listasValores) contar('#count-prestadores', db.listasValores.filter((l) => l.estado === 'pendiente').length + (db.habilitaciones || []).filter((x) => x.vencimiento && x.vencimiento < hoy).length);
+    if (db.renovacionesCredencial) contar('#count-credenciales', db.renovacionesCredencial.filter((r) => r.estado === 'pendiente').length);
     if (db.liquidaciones) contar('#count-liquidaciones', db.liquidaciones.filter((q) => q.estado === 'Borrador' || q.estado === 'En revisión').length);
   }
 

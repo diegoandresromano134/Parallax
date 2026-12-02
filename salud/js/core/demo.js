@@ -7,16 +7,16 @@
    semilla → mismos datos). Todos los nombres son inventados.
    ========================================================================== */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./modelo.js'), require('./calculos.js'), require('./prestacional.js'));
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./modelo.js'), require('./calculos.js'), require('./prestacional.js'), require('./credenciales.js'));
   else {
     root.SALUD = root.SALUD || {};
-    root.SALUD.demo = factory(root.SALUD.modelo, root.SALUD.calculos, root.SALUD.prestacional);
+    root.SALUD.demo = factory(root.SALUD.modelo, root.SALUD.calculos, root.SALUD.prestacional, root.SALUD.credenciales);
   }
-})(typeof self !== 'undefined' ? self : this, function (modelo, calc, prest) {
+})(typeof self !== 'undefined' ? self : this, function (modelo, calc, prest, cred) {
   'use strict';
 
   /** Versión de los datos de ejemplo: si cambia, la demostración regenera los guardados en el navegador. */
-  const VERSION = 2; // 2: legajos completos, vacaciones, legales y módulo prestacional
+  const VERSION = 3; // 2: legajos, vacaciones, legales y prestacional · 3: credenciales digitales
 
   const { fechas, r2 } = calc;
 
@@ -687,7 +687,88 @@
     db.tareas.push({ id: id('tar'), titulo: 'Conciliar el resumen bancario del mes pasado', fecha: fechas.sumarDias(hoy, -9), prioridad: 'media', hecha: true, asignado: 'Contabilidad', relacion: null, notas: '', creadoEn: ts });
 
     if (prest) prestacionalDemo(db, { hoy, semilla, id, ts, P, actual });
+    if (cred) credencialesDemo(db, { hoy, semilla, id, ts });
     return db;
+  }
+
+  /* ---------- Credenciales digitales: emisiones, vencimientos, avisos, tokens, validaciones y renovaciones ----------
+     Usa su propio generador de números para no alterar el resto de la demostración. */
+  function credencialesDemo(db, { hoy, semilla, id, ts }) {
+    const rnd = rng(semilla + 13);
+    const ent = (a, b) => a + Math.floor(rnd() * (b - a + 1));
+    const pick = (arr) => arr[Math.floor(rnd() * arr.length)];
+    const sinTildes = (x) => String(x).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z]/g, '');
+    const OS = modelo.LISTAS.obrasSocialesOrigen.slice(0, -1);
+    const aplicar = (ops) => ops.forEach((op) => { if (op.op === 'insert') db[op.col].push(op.rec); else { const r = db[op.col].find((x) => x.id === op.id); if (r) Object.assign(r, op.patch); } });
+    const personas = db.afiliados.filter(cred.esPersona);
+    // Datos que usa la credencial: ids estables del grupo, obra social de origen y email
+    personas.forEach((a) => {
+      a.integrantes = (a.integrantes || []).map((x, k) => Object.assign({ id: `${a.id}-m${k}` }, x));
+      a.obraSocialOrigen = rnd() < 0.62 ? pick(OS.slice(1)) : OS[0];
+      if (!a.email && rnd() < 0.7) a.email = `${sinTildes(a.nombre)}.${sinTildes(a.apellido)}${ent(1, 99)}@example.com`;
+    });
+    // Emisión escalonada: la mayoría vigente, algunas por vencer y otras vencidas
+    personas.filter((a) => a.estado === 'activo' || a.estado === 'suspendido').forEach((a) => {
+      const r = rnd();
+      const dias = r < 0.84 ? ent(10, 330) : r < 0.91 ? ent(352, 362) : ent(368, 430);
+      const emision = fechas.sumarDias(hoy, -dias) < a.alta ? a.alta : fechas.sumarDias(hoy, -dias);
+      const estado = a.estado;
+      a.estado = 'activo'; // la emisión es para afiliados activos; después vuelve a su estado
+      const e = cred.opsEmitir(db, { hoy: emision, afiliadoIds: [a.id], nuevoId: id, usuario: 'comercial' });
+      e.ops.forEach((op) => { op.rec.creadoEn = `${emision}T12:00:00.000Z`; });
+      aplicar(e.ops);
+      a.estado = estado;
+    });
+    // La revisión diaria marca las vencidas y genera los avisos (como si se hubieran enviado)
+    const rev = cred.revisar(db, hoy);
+    aplicar(rev.ops);
+    rev.avisos.forEach((av) => {
+      const a = cred.titularDe(db, av.afiliadoId);
+      const venc = av.credencialIds.map((x) => db.credenciales.find((c) => c.id === x).vencimiento).sort()[0];
+      const fecha = `${av.tipo === 'vencida' ? fechas.sumarDias(venc, 1) : fechas.sumarDias(venc, -15) < hoy ? fechas.sumarDias(venc, -15) : hoy}T${String(ent(8, 10)).padStart(2, '0')}:0${ent(0, 9)}:00.000Z`;
+      const cel = String(a.telefono || '').replace(/\D/g, '');
+      [['email', a.email ? `${a.email[0]}•••@example.com` : ''], ['whatsapp', cel.length >= 10 ? `+54 9 •••• ${cel.slice(-4)}` : '']].forEach(([canal, destino]) => {
+        const falla = destino && rnd() < 0.06;
+        db.avisosCredencial.push({ id: id('avi'), tipo: av.tipo, canal, afiliadoId: a.id, credencialIds: av.credencialIds, destino, estado: !destino ? 'sin_destino' : falla ? 'error' : canal === 'whatsapp' ? pick(['entregado', 'leido', 'leido']) : 'enviado', detalle: !destino ? (canal === 'email' ? 'El titular no tiene email cargado.' : 'El titular no tiene un celular válido para WhatsApp.') : falla ? (canal === 'email' ? 'El servidor de correo rechazó la dirección.' : '131026 · Message undeliverable') : canal === 'whatsapp' ? 'Enviado por WhatsApp Cloud API' : 'Enviado', mensajeId: canal === 'whatsapp' && destino ? `wamid.demo${id('w')}` : '', intentos: falla ? 3 : 1, fecha, ultimoIntento: fecha });
+      });
+    });
+    db.meta.revisionCredenciales = { fecha: `${hoy}T09:00:00.000Z`, motivo: 'programada', vencidas: rev.ops.filter((o) => o.patch.estado === 'vencida').length, porVencer: rev.avisos.filter((x) => x.tipo === 'por_vencer').reduce((n, x) => n + x.credencialIds.length, 0), avisos: db.avisosCredencial.length, enviados: 0, errores: db.avisosCredencial.filter((x) => x.estado === 'error').length, reintentos: 0 };
+    // Validaciones de prestadores y tokens de los últimos 30 días
+    const vigentes = db.credenciales.filter((c) => cred.valida(cred.estadoEfectivo(db, c, hoy)));
+    const prestadores = db.prestadores || [];
+    const nombreP = (p) => p.nombreFantasia || p.razonSocial;
+    for (let i = 0; i < 140 && vigentes.length && prestadores.length; i++) {
+      const c = pick(vigentes);
+      const p = pick(prestadores);
+      const dia = fechas.sumarDias(hoy, -ent(0, 29));
+      const fecha = `${dia}T${String(ent(11, 22)).padStart(2, '0')}:${String(ent(0, 59)).padStart(2, '0')}:00.000Z`;
+      const metodo = rnd() < 0.68 ? 'qr' : 'token';
+      const r = rnd();
+      const motivo = r < 0.93 ? (metodo === 'qr' ? 'Identidad validada con el QR.' : 'Identidad validada con el token.') : r < 0.97 ? (metodo === 'qr' ? 'El QR venció o no es válido: pedile al afiliado que lo muestre de nuevo.' : 'El token venció: el afiliado tiene que generar uno nuevo.') : 'Token incorrecto.';
+      if (metodo === 'token') {
+        const creado = new Date(Date.parse(fecha) - ent(30, 200) * 1000).toISOString();
+        db.tokensCredencial.push({ id: id('tok'), credencialId: c.id, afiliadoId: c.afiliadoId, numero: c.numero, codigoHash: '', creadoEn: creado, venceEn: new Date(Date.parse(creado) + 5 * 60000).toISOString(), estado: r < 0.93 ? 'usado' : r < 0.97 ? 'vencido' : 'vigente', origen: 'app', dispositivo: pick(['Android', 'iPhone']), generadoPor: 'afiliado', intentosFallidos: r >= 0.97 ? 1 : 0, usadoEn: r < 0.93 ? fecha : null, usadoPor: r < 0.93 ? nombreP(p) : null });
+      }
+      db.validacionesCredencial.push({ id: id('val'), fecha, metodo, prestadorId: p.id, prestadorNombre: nombreP(p), usuario: '', ip: '', resultado: r < 0.93 ? 'aprobada' : 'rechazada', motivo, credencialId: c.id, afiliadoId: c.afiliadoId, numero: c.numero });
+    }
+    db.tokensCredencial.forEach((t) => { if (t.estado === 'vigente') t.estado = 'vencido'; });
+    db.validacionesCredencial.sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)));
+    db.tokensCredencial.sort((a, b) => String(a.creadoEn).localeCompare(String(b.creadoEn)));
+    // Pedidos de renovación desde la App: dos pendientes, uno rechazado y uno ya aprobado
+    const conVencidas = Array.from(new Set(db.credenciales.filter((c) => c.estado === 'vencida').map((c) => c.afiliadoId))).map((x) => cred.titularDe(db, x)).filter((a) => a && a.estado === 'activo');
+    conVencidas.slice(0, 3).forEach((a, k) => {
+      const salud = {};
+      cred.miembros(a).forEach((m, j) => { salud[m.miembroId] = { condiciones: j === 0 && k === 0 ? 'Hipertensión arterial' : '', medicacion: j === 0 && k === 0 ? 'Enalapril 10 mg' : '', alergias: j === 1 ? 'Penicilina' : '' }; });
+      db.renovacionesCredencial.push({ id: id('ren'), afiliadoId: a.id, origen: k === 1 ? 'portal' : 'app', estado: k === 2 ? 'rechazada' : 'pendiente', contacto: { telefono: a.telefono, email: a.email || `${sinTildes(a.nombre)}.${sinTildes(a.apellido)}@example.com`, domicilio: k === 0 ? 'Av. Rivadavia 4820, 3.º B' : a.domicilio || '', localidad: a.localidad }, salud, declaracion: true, creadoEn: `${fechas.sumarDias(hoy, -k - 1)}T1${k}:24:00.000Z`, creadoPor: 'afiliado', revisadoPor: k === 2 ? 'comercial' : null, revisadoEn: k === 2 ? `${fechas.sumarDias(hoy, -1)}T15:10:00.000Z` : null, motivoRechazo: k === 2 ? 'El celular informado no corresponde al titular. Comunicate con nosotros.' : '' });
+    });
+    const renovar = conVencidas[3];
+    if (renovar) {
+      const sol = { id: id('ren'), afiliadoId: renovar.id, origen: 'app', estado: 'pendiente', contacto: { telefono: renovar.telefono, email: renovar.email || '', domicilio: renovar.domicilio || '', localidad: renovar.localidad }, salud: {}, declaracion: true, creadoEn: `${fechas.sumarDias(hoy, -6)}T19:02:00.000Z`, creadoPor: 'afiliado', revisadoPor: null, revisadoEn: null, motivoRechazo: '' };
+      db.renovacionesCredencial.push(sol);
+      const r = cred.opsRenovar(db, renovar.id, { validado: true, medio: 'App del afiliado', contacto: sol.contacto, salud: {} }, { hoy: fechas.sumarDias(hoy, -5), usuario: 'comercial', origen: 'app', solicitudId: sol.id, nuevoId: id });
+      if (!r.error) aplicar(r.ops.map((op) => (op.col === 'renovacionesCredencial' ? Object.assign({}, op, { patch: Object.assign({}, op.patch, { revisadoEn: `${fechas.sumarDias(hoy, -5)}T10:30:00.000Z` }) }) : op)));
+    }
+    void ts;
   }
 
   return { generar, VERSION };
