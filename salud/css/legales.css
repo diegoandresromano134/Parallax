@@ -1,0 +1,34 @@
+/* ==========================================================================
+   Sistema de Gestión en Salud · Legales (expedientes, buzón y plazos)
+   ========================================================================== */
+
+/* Buzón: una tarjeta por notificación; el borde marca la prioridad */
+.legal-notif { margin-bottom: 14px; border-left: 3px solid var(--surface-3); }
+.legal-notif.prioridad-alta { border-left-color: var(--magenta); }
+.legal-notif.prioridad-media { border-left-color: var(--cyan-2); }
+.legal-notif .pcard-head { gap: 12px; flex-wrap: wrap; }
+.legal-notif-badges { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-start; justify-content: flex-end; }
+.legal-texto {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  font-size: 13px;
+  line-height: 1.55;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.legal-detectado dd { overflow-wrap: anywhere; }
+
+/* Plazos del expediente */
+.legal-plazos { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.legal-plazos li { padding: 8px 10px; border-radius: 10px; background: var(--surface); }
+.legal-plazos li.is-ok { opacity: 0.55; }
+.legal-plazos li.is-ok strong { text-decoration: line-through; }
+
+/* Filtro del buzón: todas las opciones con el mismo acento (en .segs la 2.ª en adelante es magenta) */
+.legal-segs .seg:nth-child(n + 2) input:checked + span { background: var(--cyan); color: #04070a; }
+
+@media (max-width: 640px) {
+  .legal-notif-badges { justify-content: flex-start; }
+}

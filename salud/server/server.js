@@ -40,6 +40,8 @@ const calcFechas = require('../js/core/calculos.js').fechas;
 const { crearChat } = require('./chat.js');
 const { crearCredenciales } = require('./credenciales.js');
 const { crearFirmas } = require('./firmas.js');
+const { crearJuridico } = require('./juridico.js');
+const juridicoCore = require('../js/core/juridico.js');
 
 const APP = path.resolve(__dirname, '..');           // carpeta de la aplicación
 const PORT = Number(process.env.PORT) || 3100;
@@ -339,6 +341,19 @@ const firmas = crearFirmas({
   http: { json, readJsonBody }
 });
 
+/* ---------- Legales: buzón de notificaciones ---------- */
+/** Guarda un archivo que llega por un canal del sistema (buzón, asistente) y lo registra en documentos. */
+function guardarArchivo(buf, meta) {
+  const doc = Object.assign({ id: uid('doc'), entidad: 'empresa', entidadId: null, nombre: 'archivo', tipo: 'application/octet-stream', categoria: 'Otro', subidoPor: 'sistema' }, meta, {
+    nombre: String(meta.nombre || 'archivo').replace(/[\\/\r\n"]/g, '_').slice(0, 160), tamano: buf.length,
+    sha256: crypto.createHash('sha256').update(buf).digest('hex'), subidoEn: new Date().toISOString(), creadoEn: new Date().toISOString()
+  });
+  fs.writeFileSync(path.join(FILES_DIR, doc.id), buf);
+  db.documentos.push(doc);
+  return doc;
+}
+const juridico = crearJuridico({ db: () => db, guardar: saveDb, registrar, uid, limitado: limited, guardarArchivo, http: { json, fail, readJsonBody } });
+
 /* ---------- Archivos estáticos ---------- */
 // Solo se publican las páginas y sus estilos, scripts e imágenes; nunca datos, servidor, pruebas ni dependencias.
 const PUBLICOS = [
@@ -393,6 +408,12 @@ function applyOp(op, user) {
     const mov = op.op === 'insert' ? op.rec : Object.assign({}, list.find((x) => x.id === op.id) || {}, op.patch || {});
     const g = mov && mov.tipo === 'egreso' && mov.gastoId ? db.gastos.find((x) => x.id === mov.gastoId) : null;
     if (g) { const e = firmas.estadoPago(g); if (!e.habilitado) throw new Error(`No se puede registrar el pago de «${g.nombre || 'la factura'}»: ${e.motivo}`); }
+  }
+  // Afiliado con medida cautelar (amparo): no se suspende, no se da de baja ni se cambia de plan salvo desde Legales
+  if (op.col === 'afiliados') { if (op.patch) delete op.patch.estadoLegal; if (op.rec) delete op.rec.estadoLegal; }
+  if (op.col === 'afiliados' && op.op === 'update' && !modelo.puede(user.rol, 'legal')) {
+    const motivo = juridicoCore.cambioBloqueado(db, list.find((x) => x.id === op.id), op.patch || {});
+    if (motivo) throw new Error(motivo);
   }
   // Una liquidación en la bandeja de firmas, o ya aprobada, no se modifica
   if (op.col === 'liquidaciones' && (op.op === 'update' || op.op === 'remove')) {
@@ -575,6 +596,7 @@ async function handleApi(req, res, url) {
   if (p.startsWith('app/') || p.startsWith('validacion/') || p.startsWith('webhooks/')) {
     if (await credenciales.apiPublica(req, res, url, p, ip)) return undefined;
   }
+  if (p === 'legales/buzon' && await juridico.apiPublica(req, res, url, p)) return undefined;
 
   if (p === 'salir' && req.method === 'POST') {
     const token = parseCookies(req)[COOKIE];
@@ -625,7 +647,15 @@ async function handleApi(req, res, url) {
   }
 
   if (p === 'rev' && req.method === 'GET') return json(res, 200, { rev: db.meta.rev });
-  if (p === 'datos' && req.method === 'GET') return json(res, 200, modelo.filtrar(db, user.rol));
+  if (p === 'datos' && req.method === 'GET') {
+    const v = modelo.filtrar(db, user.rol);
+    // Quien no es de Legales no ve los expedientes, pero sí que el afiliado tiene un caso o una medida cautelar
+    if (Array.isArray(v.afiliados) && !modelo.puede(user.rol, 'legal')) {
+      const ids = new Set([].concat((db.expedientes || []).map((e) => e.partes && e.partes.afiliadoId), (db.notificacionesLegales || []).map((n) => n.afiliadoId)).filter(Boolean));
+      v.afiliados = v.afiliados.map((a) => { if (!ids.has(a.id)) return a; const e = juridicoCore.estadoAfiliado(db, a.id); return e.nivel === 'ninguno' ? a : Object.assign({}, a, { estadoLegal: { nivel: e.nivel, motivo: juridicoCore.motivoPublico(e) } }); });
+    }
+    return json(res, 200, v);
+  }
 
   if (p === 'ops' && req.method === 'POST') {
     if (!rol.escritura) return fail(res, 403, 'Tu usuario es de solo lectura.');
@@ -891,7 +921,7 @@ const server = http.createServer(async (req, res) => {
   try {
     if (url.pathname.startsWith('/api/')) {
       // CSRF: las escrituras deben venir del mismo origen (salvo las APIs con token propio, que no usan cookies)
-      const sinCookie = /^\/api\/(app|validacion|webhooks)\//.test(url.pathname);
+      const sinCookie = /^\/api\/(app|validacion|webhooks|voz)\/|^\/api\/legales\/buzon$/.test(url.pathname);
       if (req.method !== 'GET' && req.headers.origin && !sinCookie) {
         const host = req.headers['x-forwarded-host'] || req.headers.host;
         let origen = '';
@@ -922,4 +952,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { server, chat, credenciales, firmas, _db: () => db }; // _db: solo para las pruebas
+module.exports = { server, chat, credenciales, firmas, juridico, _db: () => db }; // _db: solo para las pruebas

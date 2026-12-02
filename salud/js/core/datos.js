@@ -24,6 +24,7 @@
     comercial: { usuario: 'comercial', nombre: 'Comercial (demo)', rol: 'comercial' },
     prestaciones: { usuario: 'prestaciones', nombre: 'Prestaciones (demo)', rol: 'prestaciones' },
     medico: { usuario: 'medico', nombre: 'Dra. Directora médica (demo)', rol: 'medico' },
+    legales: { usuario: 'legales', nombre: 'Dra. Legales (demo)', rol: 'legales' },
     consulta: { usuario: 'consulta', nombre: 'Solo lectura (demo)', rol: 'consulta' }
   };
 
@@ -179,6 +180,11 @@
     update(col, id, patch) {
       const rec = full[col].find((x) => x.id === id);
       if (!rec) return null;
+      // Medida cautelar: el afiliado no se suspende, no se da de baja ni cambia de plan (el servidor también lo rechaza)
+      if (col === 'afiliados' && SALUD.juridico && !datos.puede('legal')) {
+        const motivo = SALUD.juridico.cambioBloqueado(full, rec, patch);
+        if (motivo) { if (SALUD.ui) SALUD.ui.toast(motivo, 'warn'); return null; }
+      }
       const p = Object.assign({}, patch, { actualizadoEn: new Date().toISOString() });
       Object.assign(rec, p);
       commit({ op: 'update', col, id, patch: clone(p) });

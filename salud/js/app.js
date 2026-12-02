@@ -106,6 +106,7 @@
     if (db.listasValores) contar('#count-prestadores', db.listasValores.filter((l) => l.estado === 'pendiente').length + (db.habilitaciones || []).filter((x) => x.vencimiento && x.vencimiento < hoy).length);
     if (db.firmas && datos.puede('direccionMedica')) contar('#count-firmas', db.firmas.filter((f) => f.estado === 'pendiente').length);
     if (db.renovacionesCredencial) contar('#count-credenciales', db.renovacionesCredencial.filter((r) => r.estado === 'pendiente').length);
+    if (db.notificacionesLegales && datos.puede('legal')) contar('#count-legales', db.notificacionesLegales.filter((n) => n.estado === 'nueva').length);
     if (db.liquidaciones) contar('#count-liquidaciones', db.liquidaciones.filter((q) => q.estado === 'Borrador' || q.estado === 'En revisión').length);
   }
 

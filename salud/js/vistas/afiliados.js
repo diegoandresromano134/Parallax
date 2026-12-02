@@ -86,7 +86,7 @@
         const rec = leer(form.closest('dialog'), val);
         if (rec.estado === 'baja' && !rec.baja) rec.baja = h.hoy();
         if (rec.estado !== 'baja') { rec.baja = ''; rec.motivoBaja = ''; }
-        if (a) { datos.update('afiliados', a.id, rec); ui.toast('Afiliado actualizado.'); return undefined; }
+        if (a) { const motivo = bloqueoLegal(a, rec); if (motivo) { ui.toast(motivo, 'warn'); return false; } datos.update('afiliados', a.id, rec); ui.toast('Afiliado actualizado.'); return undefined; }
         const nuevo = datos.insert('afiliados', rec, 'afi');
         if (preset._oportunidadId && datos.escribe('oportunidades')) datos.update('oportunidades', preset._oportunidadId, { afiliadoId: nuevo.id });
         ui.toast('Afiliado dado de alta.');
@@ -94,6 +94,12 @@
       }
     });
   };
+
+  /** Con medida cautelar vigente no se suspende, no se da de baja ni se cambia el plan (salvo Legales). */
+  function bloqueoLegal(a, patch) {
+    if (!a || !SALUD.juridico || datos.puede('legal')) return null;
+    return SALUD.juridico.cambioBloqueado(datos.completa || datos.db, a, patch, h.hoy());
+  }
 
   function leer(d, val) {
     const get = (n) => { const el = d.querySelector(`[name=${n}]`); return el ? el.value : ''; };
@@ -127,6 +133,7 @@
       size: 'wide',
       noFooter: true,
       body: `
+        ${SALUD.juridicoUI ? SALUD.juridicoUI.aviso(a.id) : ''}
         <div class="grid grid-3">
           ${ui.kpi({ label: 'Cuota mensual', value: h.$(c.total), hint: c.bonificacion ? `Incluye bonificación de ${h.$(c.bonificacion)}` : a.cuotaFija ? 'Cuota pactada' : 'Según franjas de edad', ic: 'coins' })}
           ${fin ? ui.kpi({ label: 'Deuda vencida', value: h.$(deuda), hint: `${items.filter((x) => x.e.estado === 'vencido').length} cuotas vencidas`, ic: 'alert', tone: deuda ? 'magenta' : '' }) : ''}
@@ -143,7 +150,7 @@
           title: 'Baja del afiliado', size: 'narrow',
           body: ui.form([{ name: 'baja', label: 'Fecha de baja', type: 'date', required: true }, { name: 'motivoBaja', label: 'Motivo', type: 'select', options: L.motivosBaja }], { baja: h.hoy() }),
           submitLabel: 'Registrar baja', danger: true,
-          onSubmit(v) { datos.update('afiliados', id, { estado: 'baja', baja: v.baja, motivoBaja: v.motivoBaja }); ui.toast('Baja registrada.'); }
+          onSubmit(v) { const motivo = bloqueoLegal(a, { estado: 'baja' }); if (motivo) { ui.toast(motivo, 'warn'); return false; } datos.update('afiliados', id, { estado: 'baja', baja: v.baja, motivoBaja: v.motivoBaja }); ui.toast('Baja registrada.'); return undefined; }
         })
       }
     });

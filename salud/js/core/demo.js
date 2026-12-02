@@ -7,16 +7,16 @@
    semilla → mismos datos). Todos los nombres son inventados.
    ========================================================================== */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./modelo.js'), require('./calculos.js'), require('./prestacional.js'), require('./credenciales.js'), require('./firmas.js'));
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./modelo.js'), require('./calculos.js'), require('./prestacional.js'), require('./credenciales.js'), require('./firmas.js'), require('./juridico.js'));
   else {
     root.SALUD = root.SALUD || {};
-    root.SALUD.demo = factory(root.SALUD.modelo, root.SALUD.calculos, root.SALUD.prestacional, root.SALUD.credenciales, root.SALUD.firmas);
+    root.SALUD.demo = factory(root.SALUD.modelo, root.SALUD.calculos, root.SALUD.prestacional, root.SALUD.credenciales, root.SALUD.firmas, root.SALUD.juridico);
   }
-})(typeof self !== 'undefined' ? self : this, function (modelo, calc, prest, cred, firmas) {
+})(typeof self !== 'undefined' ? self : this, function (modelo, calc, prest, cred, firmas, juridico) {
   'use strict';
 
   /** Versión de los datos de ejemplo: si cambia, la demostración regenera los guardados en el navegador. */
-  const VERSION = 4; // 2: legajos, vacaciones, legales y prestacional · 3: credenciales digitales · 4: firmas de la Dirección médica
+  const VERSION = 5; // 2: legajos, vacaciones, legales y prestacional · 3: credenciales digitales · 4: firmas de la Dirección médica · 5: expedientes y buzón de Legales
 
   const { fechas, r2 } = calc;
 
@@ -689,7 +689,117 @@
     if (prest) prestacionalDemo(db, { hoy, semilla, id, ts, P, actual });
     if (cred) credencialesDemo(db, { hoy, semilla, id, ts });
     if (firmas && cred) firmasDemo(db, { hoy, id });
+    if (juridico) juridicoDemo(db, { hoy, id, ts });
     return db;
+  }
+
+  /* ---------- Legales: expedientes y buzón de notificaciones ----------
+     Un amparo con medida cautelar (afiliado bloqueado), un amparo en trámite,
+     un juicio laboral, una causa penal, una demanda por mala praxis, un reclamo
+     ante la Superintendencia y uno cerrado; y el buzón con lo detectado solo. */
+  function juridicoDemo(db, { hoy, id, ts }) {
+    const J = juridico;
+    const emp = (db.config.empresa || {}).nombre || 'la empresa';
+    const activos = db.afiliados.filter((a) => a.estado === 'activo' && !a.empresa && a.nombre !== 'Convenio' && a.dni);
+    if (activos.length < 52) return;
+    const conHijos = activos.filter((a) => (a.integrantes || []).some((x) => x.vinculo === 'Hijo/a'));
+    const [A1, A2] = [conHijos[2] || activos[19], conHijos[5] || activos[51]];
+    const resto = activos.filter((a) => a !== A1 && a !== A2);
+    const [A3, A4, A5, A6, A7] = [resto[27], resto[11], resto[35], resto[43], resto[3]];
+    const prestador = (txt) => db.prestadores.find((p) => (p.nombreFantasia || p.razonSocial || '').includes(txt)) || {};
+    const sanatorio = prestador('Sanatorio del Parque');
+    const clinica = prestador('Clínica San Martín');
+    const exEmpleado = db.personal.find((p) => p.egreso) || db.personal[db.personal.length - 1];
+    const d = (n) => fechas.sumarDias(hoy, n);
+    const nom = (a) => `${a.apellido}, ${a.nombre}`;
+    const hijo = (a) => (a.integrantes || []).find((x) => x.vinculo === 'Hijo/a') || {};
+    const usuario = 'Dra. Legales (demo)';
+    const exp = (o) => { const e = Object.assign({ id: id('exp'), numero: '', fuero: '', juzgado: '', estado: 'En trámite', objeto: '', medida: { tipo: 'alerta', desde: '', hasta: '', detalle: '' }, responsable: usuario, montoReclamado: 0, prevision: 'Posible', plazos: [], actuaciones: [], notificacionIds: [], creadoEn: ts }, o); e.plazos = e.plazos.map((p) => Object.assign({ id: id('plz'), cumplido: false }, p)); db.expedientes.push(e); return e; };
+
+    const amparo = exp({
+      tipo: 'amparo', estado: 'Con medida cautelar', fechaInicio: d(-24), numero: 'CCF 8.412/2026', fuero: 'Civil y Comercial Federal', juzgado: 'Juzgado Civil y Comercial Federal N.º 7 · Secretaría 13',
+      caratula: `${nom(A1)} en representación de su hijo menor c/ ${emp} s/ amparo de salud`,
+      partes: { afiliadoId: A1.id, miembroId: hijo(A1).id || A1.id, prestadorId: null, personalId: null, contraparte: nom(A1), abogadoContraparte: 'Martina Sosa' },
+      objeto: 'Cobertura integral de las prestaciones por discapacidad (Ley 24.901): terapia ocupacional, fonoaudiología y acompañante terapéutico.',
+      medida: { tipo: 'bloqueo', desde: d(-17), hasta: '', detalle: 'Cobertura del 100 % de las terapias por discapacidad del hijo menor y mantener la afiliación y el plan sin cambios.' },
+      montoReclamado: 9600000, prevision: 'Probable',
+      plazos: [{ fecha: d(3), descripcion: 'Acreditar el cumplimiento de la medida cautelar' }, { fecha: d(9), descripcion: 'Presentar el informe del art. 8 de la Ley 16.986' }, { fecha: d(-12), descripcion: 'Autorizar las terapias del mes', cumplido: true }],
+      actuaciones: [
+        { fecha: d(-24), tipo: 'Inicio', detalle: 'Cédula electrónica: traslado de la acción de amparo.', por: usuario },
+        { fecha: d(-17), tipo: 'Cédula', detalle: 'Se notifica la medida cautelar: cobertura del 100 % y sin cambios en la afiliación.', por: usuario },
+        { fecha: d(-12), tipo: 'Escrito', detalle: 'Se acredita la autorización de las terapias del mes.', por: usuario }
+      ]
+    });
+    exp({
+      tipo: 'amparo', estado: 'Iniciado', fechaInicio: d(-5), numero: 'CCF 9.077/2026', fuero: 'Civil y Comercial Federal', juzgado: 'Juzgado Civil y Comercial Federal N.º 3 · Secretaría 5',
+      caratula: `${nom(A2)} c/ ${emp} s/ amparo de salud`,
+      partes: { afiliadoId: A2.id, miembroId: A2.id, prestadorId: null, personalId: null, contraparte: nom(A2), abogadoContraparte: 'Federico Lamas' },
+      objeto: 'Cobertura de un medicamento oncológico de alto costo fuera del vademécum del plan.',
+      medida: { tipo: 'alerta', desde: d(-5), hasta: '', detalle: 'Pidió medida cautelar: todavía no resuelta.' },
+      prevision: 'Posible',
+      plazos: [{ fecha: d(4), descripcion: 'Presentar el informe del art. 8 de la Ley 16.986 con la opinión de auditoría médica' }],
+      actuaciones: [{ fecha: d(-5), tipo: 'Inicio', detalle: 'Cédula: traslado del amparo y pedido de informe.', por: usuario }, { fecha: d(-3), tipo: 'Escrito', detalle: 'Se pide a Auditoría médica la evaluación del tratamiento.', por: usuario }]
+    });
+    const laboral = exp({
+      tipo: 'laboral', estado: 'En trámite', fechaInicio: d(-120), numero: 'CNT 31.554/2026', fuero: 'Laboral', juzgado: 'Juzgado Nacional de Primera Instancia del Trabajo N.º 45',
+      caratula: `${exEmpleado.apellido}, ${exEmpleado.nombre} c/ ${emp} s/ despido`,
+      partes: { afiliadoId: null, miembroId: null, prestadorId: null, personalId: exEmpleado.id, contraparte: `${exEmpleado.apellido}, ${exEmpleado.nombre}`, abogadoContraparte: 'Estudio Rinaldi & Asociados' },
+      objeto: 'Indemnización por despido, diferencias salariales por comisiones y multas de la Ley 24.013.',
+      montoReclamado: 18500000, prevision: 'Posible',
+      plazos: [{ fecha: d(12), descripcion: 'Audiencia testimonial (dos testigos de Comercial)' }, { fecha: d(26), descripcion: 'Alegatos' }],
+      actuaciones: [{ fecha: d(-120), tipo: 'Inicio', detalle: 'Traslado de la demanda.', por: usuario }, { fecha: d(-105), tipo: 'Escrito', detalle: 'Contestación de la demanda con la documentación del legajo.', por: usuario }, { fecha: d(-40), tipo: 'Audiencia', detalle: 'Audiencia de conciliación sin acuerdo.', por: usuario }]
+    });
+    const penal = exp({
+      tipo: 'penal', estado: 'En trámite', fechaInicio: d(-60), numero: 'CCC 22.019/2026', fuero: 'Criminal y Correccional', juzgado: 'Juzgado Nacional en lo Criminal y Correccional N.º 12',
+      caratula: 'N.N. s/ estafa (uso indebido de una credencial de afiliado)',
+      partes: { afiliadoId: A3.id, miembroId: A3.id, prestadorId: null, personalId: null, contraparte: 'N.N.' },
+      objeto: 'Denuncia por el uso de la credencial del afiliado en prácticas que no realizó. La empresa es querellante y el afiliado, damnificado.',
+      prevision: 'Remota',
+      plazos: [{ fecha: d(6), descripcion: 'Responder el oficio: historia de validaciones de la credencial' }],
+      actuaciones: [{ fecha: d(-60), tipo: 'Inicio', detalle: 'Denuncia penal en la fiscalía.', por: usuario }, { fecha: d(-30), tipo: 'Escrito', detalle: 'Se aportan las validaciones de la credencial (QR y token) de los meses observados.', por: usuario }]
+    });
+    exp({
+      tipo: 'civil', estado: 'En trámite', fechaInicio: d(-210), numero: 'CIV 51.880/2025', fuero: 'Civil', juzgado: 'Juzgado Nacional en lo Civil N.º 21',
+      caratula: `${nom(A4)} c/ ${sanatorio.nombreFantasia || 'Sanatorio'} y otro s/ daños y perjuicios`,
+      partes: { afiliadoId: A4.id, miembroId: A4.id, prestadorId: sanatorio.id || null, personalId: null, contraparte: nom(A4), abogadoContraparte: 'Paula Echeverría' },
+      objeto: 'Daños por una presunta mala praxis en una cirugía programada. La empresa está citada como tercero por ser el financiador.',
+      montoReclamado: 45000000, prevision: 'Posible',
+      plazos: [{ fecha: d(18), descripcion: 'Pericia médica: proponer consultor técnico' }],
+      actuaciones: [{ fecha: d(-210), tipo: 'Inicio', detalle: 'Citación como tercero.', por: usuario }, { fecha: d(-190), tipo: 'Escrito', detalle: 'Contestación: se acompaña el convenio con el prestador y la cláusula de indemnidad.', por: usuario }]
+    });
+    const sss = exp({
+      tipo: 'sss', estado: 'En trámite', fechaInicio: d(-14), numero: 'SSS-RE 104.227', fuero: 'Administrativo', juzgado: 'Superintendencia de Servicios de Salud · Gerencia de Atención al Usuario',
+      caratula: `${nom(A5)} · reclamo por demora en una prótesis de cadera`,
+      partes: { afiliadoId: A5.id, miembroId: A5.id, prestadorId: null, personalId: null, contraparte: nom(A5) },
+      objeto: 'Demora en la autorización de una prótesis de cadera.', prevision: 'Probable',
+      plazos: [{ fecha: d(2), descripcion: 'Responder el traslado de la Superintendencia' }],
+      actuaciones: [{ fecha: d(-14), tipo: 'Inicio', detalle: 'Traslado del reclamo.', por: usuario }]
+    });
+    exp({
+      tipo: 'consumidor', estado: 'Cerrado', fechaInicio: d(-150), numero: 'COPREC 3.330', fuero: 'Administrativo', juzgado: 'Servicio de Conciliación Previa en las Relaciones de Consumo',
+      caratula: `${nom(A7)} · aumento de cuota`, partes: { afiliadoId: A7.id, miembroId: A7.id, prestadorId: null, personalId: null, contraparte: nom(A7) },
+      objeto: 'Reclamo por el aumento de la cuota.', prevision: 'Remota',
+      actuaciones: [{ fecha: d(-150), tipo: 'Inicio', detalle: 'Citación a audiencia.', por: usuario }, { fecha: d(-120), tipo: 'Acuerdo', detalle: 'Acuerdo: bonificación del 10 % por 3 meses. Se cierra.', por: usuario }]
+    });
+
+    // Buzón: cada notificación pasa por la misma detección que el webhook
+    const nuevoId = (p) => id(p);
+    const notif = (entrada, dias, hora, extra = {}) => {
+      const en = `${d(-dias)}T${hora}:00.000Z`;
+      const n = J.nuevaNotificacion(db, Object.assign({ recibidaEn: en }, entrada), { nuevoId, ahora: en });
+      Object.assign(n, extra);
+      if (extra.expedienteId) { const e = db.expedientes.find((x) => x.id === extra.expedienteId); if (e) e.notificacionIds.push(n.id); }
+      db.notificacionesLegales.push(n);
+      return n;
+    };
+    notif({ origen: 'cedula', numero: 'CED 26-000418', remitente: 'notificaciones@pjn.gov.ar', asunto: `Cédula electrónica · ${amparo.numero} · medida cautelar`, texto: `Se hace saber que en los autos «${amparo.caratula}» se dictó medida cautelar: se ordena a ${emp} cubrir el 100 % de las terapias por discapacidad y abstenerse de modificar la afiliación. Afiliado N.º ${A1.numero}.` }, 17, '13:05', { estado: 'vinculada', expedienteId: amparo.id, asignadoA: usuario });
+    notif({ origen: 'carta_documento', numero: 'CD 912845736', remitente: `${A6.nombre} ${A6.apellido}`, asunto: 'Carta documento · intimación de cobertura', texto: `${A6.nombre} ${A6.apellido}, DNI ${A6.dni}, afiliado/a de ${emp}. Intimo a ustedes para que dentro del plazo de 48 horas autoricen la internación domiciliaria indicada por mi médico tratante, bajo apercibimiento de iniciar acción de amparo y denunciar ante la Superintendencia de Servicios de Salud. Queda Ud. debidamente notificado.` }, 0, '11:42');
+    notif({ origen: 'email', remitente: 'estudio@rinaldi-abogados.com.ar', asunto: `Intimación · ${exEmpleado.nombre} ${exEmpleado.apellido} · certificados del art. 80 LCT`, texto: `En representación de ${exEmpleado.nombre} ${exEmpleado.apellido} intimamos a ${emp} a entregar dentro del plazo de 2 días hábiles los certificados de trabajo del art. 80 de la Ley de Contrato de Trabajo, bajo apercibimiento de reclamar la indemnización correspondiente.` }, 1, '16:20', { estado: 'en_curso', asignadoA: usuario });
+    notif({ origen: 'oficio', numero: 'OF 1.207/26', remitente: 'Juzgado Nacional en lo Criminal y Correccional N.º 12', asunto: `Oficio · causa ${penal.numero}`, texto: `En la causa penal ${penal.numero}, líbrese oficio a ${emp} para que dentro del plazo de 10 días informe las validaciones de la credencial del afiliado ${A3.numero} entre enero y la fecha, con prestador, día y hora.` }, 2, '12:10', { estado: 'vinculada', expedienteId: penal.id, asignadoA: usuario });
+    notif({ origen: 'email', remitente: 'reclamos@sssalud.gob.ar', asunto: `Superintendencia de Servicios de Salud · traslado del reclamo ${sss.numero}`, texto: `Se corre traslado del reclamo presentado por el beneficiario DNI ${A5.dni} para que dentro del plazo de 5 días informe el estado de la autorización solicitada.` }, 3, '10:30', { estado: 'vinculada', expedienteId: sss.id });
+    if (clinica.cuit) notif({ origen: 'carta_documento', numero: 'CD 887120045', remitente: clinica.razonSocial || clinica.nombreFantasia, asunto: 'Carta documento · facturas impagas', texto: `${clinica.razonSocial || clinica.nombreFantasia}, CUIT ${clinica.cuit.replace(/^(\d{2})(\d{8})(\d)$/, '$1-$2-$3')}. Intimamos a ${emp} al pago de las facturas de internación adeudadas dentro del plazo de 10 días, bajo apercibimiento de suspender las prestaciones a sus afiliados.` }, 1, '09:15');
+    notif({ origen: 'email', remitente: 'novedades@boletin-juridico.com.ar', asunto: 'Novedades de jurisprudencia de la semana', texto: 'Resumen semanal de fallos de salud.' }, 6, '08:00', { estado: 'archivada' });
+    void laboral;
   }
 
   /* ---------- Dirección médica: firmas de liquidaciones y compras ----------

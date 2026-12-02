@@ -554,7 +554,7 @@
       { id: 'valores', label: r.listasPendientes ? 'Valores · para aprobar' : 'Valores', n: P.listasDe(datos.db, p.id).length || null },
       { id: 'auditorias', label: 'Auditorías', n: auds.length || null },
       { id: 'liquidaciones', label: 'Liquidaciones', n: liqs.length || null },
-      { id: 'legales', label: 'Legales', n: datos.where('legalesPrest', (x) => x.prestadorId === p.id).length || null },
+      { id: 'legales', label: 'Legales', n: (datos.where('legalesPrest', (x) => x.prestadorId === p.id).length + datos.where('expedientes', (x) => x.partes && x.partes.prestadorId === p.id).length) || null },
       { id: 'documentos', label: 'Documentación', n: datos.documentosDe('prestador', p.id).length || null }
     ].map((t) => Object.assign(t, { href: `#prestadores-${p.id}` }));
     st._tabs = tabs.map((t) => t.id);
@@ -602,7 +602,7 @@
       valores: () => tabValores(p, st),
       auditorias: () => `<div class="toolbar"><span class="muted small">Insumo obligatorio de la liquidación: los débitos se aplican solos en la liquidación del período.</span><span class="grow"></span>${puede('auditorias') ? `<button class="btn btn-sm btn-primary" data-action="aud-nueva">${icon('plus', 'i-sm')} Nueva auditoría</button>` : ''}</div>${SALUD.auditoriasUI.tabla(auds, { conPrestador: false })}`,
       liquidaciones: () => `<div class="toolbar"><span class="grow"></span>${puede('liquidaciones') ? `<button class="btn btn-sm btn-primary" data-action="liq-nueva">${icon('plus', 'i-sm')} Nueva liquidación</button>` : ''}</div>${SALUD.liquidacionesUI.tabla(liqs, { conPrestador: false })}`,
-      legales: () => tabLegales(p),
+      legales: () => `${SALUD.juridicoUI ? SALUD.juridicoUI.vinculados('prestadorId', p.id) : ''}${tabLegales(p)}`,
       documentos: () => h.adjuntos({ entidad: 'prestador', id: p.id, titulo: 'Documentación del prestador', vacio: 'Constancias de CUIT e IIBB, seguro de mala praxis, CBU y otros documentos.' })
     };
     return `

@@ -102,6 +102,16 @@
     </div>`;
   }
 
+  function bloqueLegal(db, hoy) {
+    const r = SALUD.juridico.resumen(db, hoy);
+    return `<div class="grid grid-kpi">
+      ${ui.kpi({ label: 'Buzón legal: nuevas', value: `<a class="link" href="#expedientes-buzon">${h.num(r.nuevas)}</a>`, hint: 'Emails, cartas documento y cédulas sin tomar', ic: 'inbox', tone: r.nuevas ? 'magenta' : '' })}
+      ${ui.kpi({ label: 'Expedientes abiertos', value: h.num(r.abiertos), hint: `${r.amparos} amparos · ${r.laborales} laborales`, ic: 'scale' })}
+      ${ui.kpi({ label: 'Afiliados con medida cautelar', value: h.num(r.conBloqueo), hint: 'Sin bajas, suspensiones ni cambio de plan', ic: 'lock', tone: r.conBloqueo ? 'magenta' : '' })}
+      ${ui.kpi({ label: 'Plazos en 7 días', value: h.num(r.plazos7), hint: 'Vencimientos procesales', ic: 'calendar', tone: r.plazos7 ? 'magenta' : '' })}
+    </div>`;
+  }
+
   SALUD.vistas.inicio = {
     titulo: 'Inicio',
     modulo: null,
@@ -135,8 +145,11 @@
       }
       if (datos.puede('comercial')) partes.push(`<h2 class="side-label" style="margin:22px 0 10px">Comercial</h2>${bloqueComercial(db, hoy)}`);
       if (datos.puede('personal')) partes.push(`<h2 class="side-label" style="margin:22px 0 10px">Recursos humanos</h2>${bloquePersonal(db, hoy)}`);
+      if (datos.puede('legal') && SALUD.juridico) partes.push(`<h2 class="side-label" style="margin:22px 0 10px">Legales</h2>${bloqueLegal(db, hoy)}`);
 
-      const alertas = calc.alertas(db, hoy).concat(datos.puede('prestacional') && SALUD.prestacional ? SALUD.prestacional.alertas(db, hoy) : [], datos.puede('comercial') && SALUD.credenciales && db.credenciales ? SALUD.credenciales.alertas(db, hoy) : []).sort((x, y) => (x.nivel === y.nivel ? 0 : x.nivel === 'alta' ? -1 : 1));
+      // Primero lo del área propia del rol (p. ej. Legales ve primero sus plazos)
+      const orden = (a) => { const i = (datos.rolInfo.modulos || []).indexOf(a.modulo); return i < 0 ? 99 : i; };
+      const alertas = calc.alertas(db, hoy).concat(datos.puede('prestacional') && SALUD.prestacional ? SALUD.prestacional.alertas(db, hoy) : [], datos.puede('comercial') && SALUD.credenciales && db.credenciales ? SALUD.credenciales.alertas(db, hoy) : [], datos.puede('legal') && SALUD.juridico ? SALUD.juridico.alertas(db, hoy) : []).filter((a) => !a.modulo || datos.puede(a.modulo)).sort((x, y) => (x.nivel === y.nivel ? orden(x) - orden(y) : x.nivel === 'alta' ? -1 : 1));
       const sugs = [].concat(...Object.keys(SUGERENCIAS).filter((m) => datos.puede(m)).map((m) => SUGERENCIAS[m])).slice(0, 5);
       const ia = h.tarjeta({
         titulo: 'Preguntale al asistente', ic: 'sparkles', sub: 'Consultas, estadísticas, cuentas y consejos con tus datos',

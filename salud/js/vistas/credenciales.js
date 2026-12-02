@@ -109,6 +109,7 @@
         acciones: operar ? `${sinEmitir ? `<button class="btn btn-sm" data-action="emitir-grupo" data-id="${esc(a.id)}">${icon('plus', 'i-sm')} Emitir ${sinEmitir}</button>` : ''}
           ${tarjetas.some((t) => t.credencialId) ? `<button class="btn btn-sm btn-primary" data-action="renovar" data-id="${esc(a.id)}"${pendiente ? ` data-sol="${esc(pendiente.id)}"` : ''}>${icon('user-check', 'i-sm')} Renovar con validación de datos</button>` : ''}` : ''
       })}
+      ${SALUD.juridicoUI ? SALUD.juridicoUI.aviso(a.id) : ''}
       ${pendiente ? `<div class="note mb">${icon('user-check', 'i-sm')}<div class="grow">El afiliado envió sus datos actualizados ${pendiente.origen === 'app' ? 'desde la App' : 'desde el portal'} el ${fechaHora(pendiente.creadoEn)}. Revisalos y renová la credencial.</div>${operar ? `<button class="btn btn-sm btn-primary" data-action="renovar" data-id="${esc(a.id)}" data-sol="${esc(pendiente.id)}">Revisar</button>` : ''}</div>` : vencidas && !pendiente ? `<div class="note mb is-magenta">${icon('alert', 'i-sm')}<div>La renovación <strong>no es automática</strong>: hace falta que el afiliado valide y actualice sus datos de contacto y salud (por teléfono, en la oficina, en el portal o desde la App).</div></div>` : ''}
       <div class="cred-ficha">
         <section class="cred-ficha-izq">

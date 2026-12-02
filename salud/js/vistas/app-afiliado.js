@@ -67,7 +67,7 @@
       : solicitud && solicitud.estado === 'pendiente' ? `<div class="app-banner">${icon('clock', 'i-sm')} Recibimos tus datos. Te avisamos cuando se reactive la credencial.</div>`
         : solicitud && solicitud.estado === 'rechazada' && vencidas.length ? `<div class="app-banner is-error">${icon('alert', 'i-sm')} No pudimos validar tus datos: ${esc(solicitud.motivoRechazo || '')}<button class="app-btn" data-action="app-renovar">Volver a enviar</button></div>`
           : vencidas.length ? `<div class="app-banner is-error">${icon('alert', 'i-sm')} ${vencidas.length === tarjetas.length ? 'Tu credencial venció.' : `${vencidas.length} ${vencidas.length === 1 ? 'credencial venció' : 'credenciales vencieron'}.`} Actualizá tus datos para reactivarla.<button class="app-btn" data-action="app-renovar">Actualizar mis datos</button></div>` : '';
-    return `${banner}
+    return `${st.offline || !SALUD.juridicoUI ? '' : SALUD.juridicoUI.aviso(a.id, { app: true })}${banner}
       <div class="app-carrusel" id="app-carrusel"></div>
       <div class="app-seg" role="tablist">
         <button role="tab" data-action="app-tab" data-tab="qr" class="${st.tab === 'qr' ? 'is-on' : ''}" aria-selected="${st.tab === 'qr'}">${icon('scan', 'i-sm')} QR</button>

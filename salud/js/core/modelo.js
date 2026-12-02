@@ -38,6 +38,11 @@
       corto: 'Prestacional',
       colecciones: ['prestadores', 'habilitaciones', 'contratosPrest', 'listasValores', 'legalesPrest', 'auditorias', 'liquidaciones', 'catalogos']
     },
+    legal: {
+      nombre: 'Legales',
+      corto: 'Legales',
+      colecciones: ['expedientes', 'notificacionesLegales']
+    },
     direccionMedica: {
       nombre: 'Dirección médica',
       corto: 'Dir. médica',
@@ -81,6 +86,8 @@
     venta: 'finanzas',
     afiliado: 'comercial',
     prestador: 'prestacional',
+    expediente: 'legal',
+    notificacionLegal: 'legal',
     profesional: 'comercial',
     oportunidad: 'comercial',
     empresa: null // documentación general: la ven todos los roles con acceso
@@ -91,7 +98,7 @@
     admin: {
       nombre: 'Dirección y administración',
       descripcion: 'Acceso total: finanzas, recursos humanos, prestacional, comercial, usuarios y configuración. Ve los legajos completos; los modifica Recursos humanos. Ve las firmas médicas, pero firma solo el Director médico.',
-      modulos: ['finanzas', 'personal', 'prestacional', 'comercial', 'direccionMedica'],
+      modulos: ['finanzas', 'personal', 'prestacional', 'comercial', 'direccionMedica', 'legal'],
       escritura: true,
       configuracion: true,
       legajos: 'ver',
@@ -122,6 +129,17 @@
       modulos: ['prestacional'],
       escritura: true,
       configuracion: false
+    },
+    legales: {
+      nombre: 'Legales',
+      descripcion: 'Equipo jurídico: expedientes (amparos, juicios laborales, penales, civiles), buzón de notificaciones y cartas documento. Ve afiliados, prestadores y legajos (sin datos de salud del personal) para vincular los casos, sin modificarlos.',
+      modulos: ['legal', 'comercial', 'prestacional', 'personal'],
+      lectura: ['comercial', 'prestacional', 'personal'],
+      escritura: true,
+      configuracion: false,
+      legajos: 'ver',
+      salud: false,
+      juridico: true
     },
     medico: {
       nombre: 'Dirección médica',
@@ -197,7 +215,7 @@
       const list = Array.isArray(db[c]) ? db[c] : [];
       if (c === 'documentos') out[c] = list.filter((d) => puedeVerDocumento(rol, d));
       else if (c === 'personal' && !salud) out[c] = list.map((p) => { const x = Object.assign({}, p); delete x.salud; return x; });
-      else if (c === 'legales' && !salud) out[c] = [];
+      else if (c === 'legales' && !salud && !(rolDe(rol) || {}).juridico) out[c] = [];
       else if (c === 'auditorias' && !puedeEscribir(rol, 'auditorias')) out[c] = list.map((a) => { const x = Object.assign({}, a, { hallazgos: a.hallazgos ? '(reservado)' : '' }); if (x.internacion) x.internacion = Object.assign({}, x.internacion, { diagnostico: '' }); return x; });
       else if (c === 'tokensCredencial') out[c] = list.map((t) => { const x = Object.assign({}, t); delete x.codigoHash; return x; });
       else if (c === 'avisosCredencial') out[c] = list.map((a) => { const x = Object.assign({}, a); delete x._destino; return x; });

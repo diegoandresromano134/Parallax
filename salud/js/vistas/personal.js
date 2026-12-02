@@ -706,7 +706,7 @@
           emptyIcon: 'calendar'
         })}
         ${conv && !conv.sinConvenio && (conv.licencias || []).length ? `<div class="ficha-sec mt"><h3 class="ficha-title">${icon('contract', 'i-sm')} Licencias especiales · ${esc(conv.nombre)}</h3><ul class="mini-list">${conv.licencias.map((l) => `<li><span>${esc(l.tipo)}<span class="sub-line">${esc(l.nota || '')}</span></span><strong>${l.dias} ${Number(l.dias) === 1 ? 'día' : 'días'}</strong></li>`).join('')}</ul></div>` : ''}`,
-      legales: () => SALUD.legales.seccion(p),
+      legales: () => `${SALUD.juridicoUI ? SALUD.juridicoUI.vinculados('personalId', p.id) : ''}${SALUD.legales.seccion(p)}`,
       documentos: () => `${h.adjuntos({ entidad: 'personal', id: p.id, titulo: 'Documentación del legajo', vacio: 'Sin documentos. Adjuntá DNI, CUIL, título, matrícula, contrato, alta temprana, estudios médicos, etc.' })}
         <p class="muted small mt">${icon('info', 'i-sm')} Los certificados médicos se suben en <a class="link" href="#" data-action="ir-ausencias">Ausencias</a>: la IA los lee y quedan registrados solos.</p>`
     };
@@ -716,7 +716,7 @@
       { id: 'emergencias', label: 'Emergencias y salud' },
       { id: 'ausencias', label: 'Ausencias', n: ausAnio.ausencias || null },
       { id: 'contratacion', label: 'Ingreso y contratación' },
-      salud ? { id: 'legales', label: 'Legales', n: datos.where('legales', (r) => r.personalId === p.id).length || null } : null,
+      salud || datos.rolInfo.juridico ? { id: 'legales', label: 'Legales', n: (datos.where('legales', (r) => r.personalId === p.id).length + datos.where('expedientes', (x) => x.partes && x.partes.personalId === p.id).length) || null } : null,
       { id: 'recibos', label: 'Recibos de haberes', n: recibos.length },
       { id: 'licencias', label: 'Licencias y vacaciones' },
       { id: 'documentos', label: 'Documentación', n: datos.documentosDe('personal', p.id).filter((d) => d.categoria !== 'Foto del legajo').length }
