@@ -7,12 +7,12 @@
    semilla → mismos datos). Todos los nombres son inventados.
    ========================================================================== */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./modelo.js'), require('./calculos.js'), require('./prestacional.js'), require('./credenciales.js'), require('./firmas.js'), require('./juridico.js'), require('./voz.js'));
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./modelo.js'), require('./calculos.js'), require('./prestacional.js'), require('./credenciales.js'), require('./firmas.js'), require('./juridico.js'), require('./voz.js'), require('./atencion.js'));
   else {
     root.SALUD = root.SALUD || {};
-    root.SALUD.demo = factory(root.SALUD.modelo, root.SALUD.calculos, root.SALUD.prestacional, root.SALUD.credenciales, root.SALUD.firmas, root.SALUD.juridico, root.SALUD.voz);
+    root.SALUD.demo = factory(root.SALUD.modelo, root.SALUD.calculos, root.SALUD.prestacional, root.SALUD.credenciales, root.SALUD.firmas, root.SALUD.juridico, root.SALUD.voz, root.SALUD.atencion);
   }
-})(typeof self !== 'undefined' ? self : this, function (modelo, calc, prest, cred, firmas, juridico, voz) {
+})(typeof self !== 'undefined' ? self : this, function (modelo, calc, prest, cred, firmas, juridico, voz, atencion) {
   'use strict';
 
   /** Versión de los datos de ejemplo: si cambia, la demostración regenera los guardados en el navegador. */
@@ -690,7 +690,7 @@
     if (cred) credencialesDemo(db, { hoy, semilla, id, ts });
     if (firmas && cred) firmasDemo(db, { hoy, id });
     if (juridico) juridicoDemo(db, { hoy, id, ts });
-    if (voz && cred) atencionDemo(db, { hoy, id, ts, semilla });
+    if (voz && cred) atencionDemo(db, { hoy, id, ts, semilla, at: atencion });
     return db;
   }
 
@@ -804,7 +804,7 @@
   }
 
   /* ---------- Atención al afiliado: datos de contacto, autorizaciones y llamadas del asistente ---------- */
-  function atencionDemo(db, { hoy, id, ts, semilla }) {
+  function atencionDemo(db, { hoy, id, ts, semilla, at }) {
     const rnd = rng(semilla + 7);
     const pick = (arr) => arr[Math.floor(rnd() * arr.length)];
     const ent = (a, b) => a + Math.floor(rnd() * (b - a + 1));
@@ -892,6 +892,87 @@
       db.llamadas.push(ll);
     }
     db.llamadas.sort((x, y) => String(x.inicio).localeCompare(String(y.inicio)));
+    if (at) teleDemo(db, { hoy, id, ts, rnd, pick, ent, individuales });
+  }
+
+  /* ---------- Telemedicina: mascotas, fila en vivo, turnos, historia y registros con consentimiento ---------- */
+  function teleDemo(db, { hoy, id, ts, rnd, pick, ent, individuales }) {
+    const ahora = Date.now();
+    const iso = (msAtras) => new Date(ahora - msAtras).toISOString();
+    const activos = individuales.filter((a) => a.estado === 'activo');
+    // La App muestra primero un grupo de 4 o más: ese grupo tiene mascotas, registros y consentimiento
+    const vitrina = activos.find((a) => (a.integrantes || []).length >= 3) || activos[0];
+    const PERROS = [['Toby', 'Mestizo'], ['Simón', 'Labrador'], ['Rocco', 'Bulldog francés'], ['Lola', 'Caniche'], ['Pancho', 'Golden retriever'], ['Mora', 'Beagle']];
+    const GATOS = [['Luna', 'Común europeo'], ['Milo', 'Siamés'], ['Nina', 'Común europeo'], ['Coco', 'Persa']];
+    const mascota = (a, especie, [nombre, raza]) => { const m = { id: id('mas'), afiliadoId: a.id, nombre, especie, raza, sexo: pick(['M', 'H']), nacimiento: fechas.sumarDias(hoy, -ent(200, 4200)), peso: especie === 'perro' ? ent(4, 34) : ent(3, 6), castrado: rnd() < 0.7, vacunas: [{ nombre: especie === 'perro' ? 'Séxtuple' : 'Triple felina', fecha: fechas.sumarDias(hoy, -ent(20, 300)) }, { nombre: 'Antirrábica', fecha: fechas.sumarDias(hoy, -ent(20, 300)) }], activa: true, creadoEn: ts }; db.mascotas.push(m); return m; };
+    mascota(vitrina, 'perro', PERROS[0]);
+    mascota(vitrina, 'gato', GATOS[0]);
+    activos.filter((a) => a !== vitrina).slice(5, 60).filter(() => rnd() < 0.3).forEach((a) => mascota(a, rnd() < 0.65 ? 'perro' : 'gato', rnd() < 0.65 ? pick(PERROS) : pick(GATOS)));
+
+    // Consentimiento para la lectura con IA y para compartir con telemedicina
+    const conConsentimiento = [vitrina].concat(activos.filter((a) => a !== vitrina).slice(0, 25).filter(() => rnd() < 0.5));
+    conConsentimiento.forEach((a) => { a.consentimientoSalud = { ia: true, telemedicina: true, en: iso(ent(5, 60) * 86400000), version: 'salud-v1', origen: 'app', historial: [] }; });
+
+    // Registros de salud (estudios leídos con IA, alergias, medicación)
+    const reg = (a, pac, o) => db.registrosSalud.push(Object.assign({ id: id('rsa'), afiliadoId: a.id, pacienteId: pac.id, paciente: pac.nombre, documentoId: null, extraido: null, procesadoConIA: false, cargadoEn: ts, origen: 'app', notas: '' }, o));
+    const titularDe = (a) => ({ id: a.id, nombre: `${a.nombre} ${a.apellido}` });
+    conConsentimiento.slice(0, 10).forEach((a, i) => {
+      const t = titularDe(a);
+      reg(a, t, { tipo: 'estudio', titulo: 'Análisis de sangre de rutina', fecha: fechas.sumarDias(hoy, -ent(10, 120)), procesadoConIA: true, extraido: { tipo_estudio: 'Análisis de sangre', fecha: '', resumen: 'La mayoría de los valores están dentro de lo esperable. El colesterol LDL está un poco alto: conviene comentarlo con tu médico.', valores: [{ nombre: 'Hemoglobina', valor: '13,8', unidad: 'g/dL', referencia: '12-16', fuera_de_rango: false }, { nombre: 'Glucemia', valor: '92', unidad: 'mg/dL', referencia: '70-110', fuera_de_rango: false }, { nombre: 'Colesterol LDL', valor: '148', unidad: 'mg/dL', referencia: '< 130', fuera_de_rango: true }, { nombre: 'TSH', valor: '2,1', unidad: 'µUI/mL', referencia: '0,4-4,0', fuera_de_rango: false }], medicamentos: [], para_consultar: ['Colesterol LDL por encima del valor de referencia'] } });
+      if (i % 3 === 0) reg(a, t, { tipo: 'alergia', titulo: 'Alergia a la penicilina', fecha: fechas.sumarDias(hoy, -ent(400, 2000)) });
+      if (i % 2 === 0) reg(a, t, { tipo: 'medicacion', titulo: 'Enalapril 10 mg (1 por día)', fecha: fechas.sumarDias(hoy, -ent(60, 900)) });
+    });
+    const hijo = (vitrina.integrantes || []).find((x) => /hij/i.test(x.vinculo || ''));
+    if (hijo) reg(vitrina, { id: hijo.id, nombre: hijo.nombre }, { tipo: 'vacuna', titulo: 'Calendario de vacunación al día', fecha: fechas.sumarDias(hoy, -40) });
+
+    // Consultas: historia (30 días), fila en vivo, una en curso y turnos
+    const PROF = { humano: [{ id: 'demo-prof-rinaldi', nombre: 'Dra. Paula Rinaldi', matricula: 'MN 120.330' }, { id: 'demo-prof-aguirre', nombre: 'Dr. Tomás Aguirre', matricula: 'MN 118.902' }, { id: 'demo-telemedico', nombre: 'Dr. Guardia virtual (demo)', matricula: 'MN 131.004' }], mascota: [{ id: 'demo-prof-benitez', nombre: 'Vet. Carla Benítez', matricula: 'MP 4.512' }] };
+    const CASOS = {
+      humano: [['Fiebre', ['Dolor de cuerpo'], 5, 38.3, 'Cuadro viral. Paracetamol 500 mg cada 8 h, hidratación y control si sigue más de 72 h.'], ['Tos o dolor de garganta', ['Tos seca'], 3, null, 'Faringitis viral. Gárgaras, miel y control en 5 días.'], ['Diarrea o vómitos', ['Diarrea'], 4, null, 'Gastroenteritis leve. Sales de rehidratación y dieta astringente.'], ['Receta o control de un tratamiento', [], 1, null, 'Se renueva la receta de enalapril 10 mg.'], ['Piel (alergia, erupción)', ['Picazón'], 3, null, 'Dermatitis de contacto. Loratadina 10 mg por 5 días.'], ['Dolor de cabeza', [], 6, null, 'Cefalea tensional. Ibuprofeno 400 mg y pautas de alarma.']],
+      mascota: [['Vómitos o diarrea', ['Vomitó dos veces'], 4, null, 'Ayuno de 12 h, dieta blanda y control si no mejora.'], ['Picazón o piel', ['Se rasca mucho'], 3, null, 'Posible dermatitis alérgica: pipeta antipulgas y control presencial.'], ['No quiere comer', [], 5, null, 'Control presencial en 24 h si no come.']]
+    };
+    let n = 0;
+    const consulta = (a, servicio, pac, o) => {
+      const [motivo, sintomas, intensidad, temperatura, indic] = pick(CASOS[servicio]);
+      const c = Object.assign({
+        id: id('tel'), numero: `TM-${String(++n).padStart(6, '0')}`, servicio, modalidad: 'espontanea', origen: 'app', afiliadoId: a.id, pacienteId: pac.id,
+        paciente: { nombre: pac.nombre, parentesco: pac.parentesco || 'Titular', edad: pac.edad || '', sexo: pac.sexo || '', especie: pac.especie || 'humano', raza: pac.raza || '', peso: pac.peso || null },
+        triage: { motivo, sintomas, intensidad, temperatura, desdeHoras: ent(4, 60), texto: '', alarmas: [], prioridad: intensidad >= 6 ? 'media' : 'baja', resumen: [motivo, sintomas.join(', '), `intensidad ${intensidad}/10`].filter(Boolean).join(' · '), recomendacion: '' },
+        prioridad: intensidad >= 6 ? 'media' : 'baja', estado: 'finalizada', ingresoFila: null, turno: null, compartirRegistros: !!(a.consentimientoSalud && a.consentimientoSalud.telemedicina),
+        profesional: null, inicioAtencion: null, finAtencion: null, sala: null, nota: null, calificacion: null, historial: [], creadoEn: ts
+      }, o);
+      if (c.estado === 'finalizada') c.nota = c.nota || { diagnostico: '', indicaciones: indic, receta: '', derivacion: '' };
+      db.consultasTele.push(c);
+      return c;
+    };
+    const pacHumano = (a) => ({ id: a.id, nombre: `${a.nombre} ${a.apellido}`, parentesco: 'Titular', edad: a.nacimiento ? `${fechas.edad(a.nacimiento)} años` : '', sexo: a.sexo });
+    const pacMascota = (m) => ({ id: m.id, nombre: m.nombre, parentesco: 'Mascota', especie: m.especie, raza: m.raza, peso: m.peso, edad: `${Math.max(1, Math.round(fechas.dias(m.nacimiento, hoy) / 365))} años` });
+    // Historia
+    for (let k = 0; k < 42; k++) {
+      const mas = k % 6 === 5 && db.mascotas.length ? pick(db.mascotas) : null;
+      const a = mas ? db.afiliados.find((x) => x.id === mas.afiliadoId) : pick(activos);
+      const servicio = mas ? 'mascota' : 'humano';
+      const espera = ent(3, 25) * 60000;
+      const fin = iso(ent(2, 30 * 24) * 3600000);
+      const inicio = new Date(Date.parse(fin) - ent(8, 18) * 60000).toISOString();
+      const ingreso = new Date(Date.parse(inicio) - espera).toISOString();
+      consulta(a, servicio, mas ? pacMascota(mas) : pacHumano(a), { ingresoFila: ingreso, inicioAtencion: inicio, finAtencion: fin, profesional: pick(PROF[servicio]), sala: 'sgs-demo', calificacion: ent(4, 5), creadoEn: ingreso, historial: [{ estado: 'en_espera', en: ingreso }, { estado: 'en_curso', en: inicio }, { estado: 'finalizada', en: fin }] });
+    }
+    consulta(vitrina, 'humano', pacHumano(vitrina), { ingresoFila: iso(9 * 86400000 + 900000), inicioAtencion: iso(9 * 86400000), finAtencion: iso(9 * 86400000 - 720000), profesional: PROF.humano[0], nota: { diagnostico: 'Angina viral', indicaciones: 'Ibuprofeno 400 mg cada 8 h por 3 días, líquidos y reposo. Si aparece fiebre alta, nueva consulta.', receta: 'Ibuprofeno 400 mg x 10 comprimidos', derivacion: '' }, calificacion: 5 });
+    // Derivadas a guardia por signos de alarma
+    activos.slice(80, 83).forEach((a, k) => consulta(a, 'humano', pacHumano(a), { estado: 'derivada_guardia', prioridad: 'alarma', triage: { motivo: 'Otro', sintomas: [], intensidad: 9, temperatura: null, desdeHoras: 1, texto: k === 0 ? 'Dolor de pecho que se va al brazo' : 'Me falta el aire', alarmas: [k === 0 ? 'pecho' : 'respirar'], prioridad: 'alarma', resumen: 'Signos de alarma', recomendacion: 'Guardia o 107' }, nota: null, creadoEn: iso(ent(1, 6) * 86400000) }));
+    // Fila en vivo (la demostración la reacomoda al abrir la pantalla: ver telemedicina)
+    const fila = activos.filter((a) => a !== vitrina).slice(30, 34);
+    [['alta', 4, 'Fiebre', 39.6, 8], ['media', 9, 'Dolor abdominal', null, 6], ['baja', 15, 'Receta o control de un tratamiento', null, 1], ['media', 22, 'Tos o dolor de garganta', 38.1, 5]].forEach(([prioridad, min, motivo, temperatura, intensidad], k) => {
+      const a = fila[k];
+      consulta(a, 'humano', pacHumano(a), { estado: 'en_espera', prioridad, ingresoFila: iso(min * 60000), nota: null, creadoEn: iso(min * 60000), triage: { motivo, sintomas: [], intensidad, temperatura, desdeHoras: ent(6, 48), texto: '', alarmas: [], prioridad, resumen: [motivo, temperatura ? `${String(temperatura).replace('.', ',')} °C` : '', `intensidad ${intensidad}/10`].filter(Boolean).join(' · '), recomendacion: '' }, historial: [{ estado: 'en_espera', en: iso(min * 60000) }] });
+    });
+    const masFila = db.mascotas.find((m) => m.afiliadoId !== vitrina.id);
+    if (masFila) consulta(db.afiliados.find((x) => x.id === masFila.afiliadoId), 'mascota', pacMascota(masFila), { estado: 'en_espera', prioridad: 'media', ingresoFila: iso(6 * 60000), nota: null, creadoEn: iso(6 * 60000), historial: [{ estado: 'en_espera', en: iso(6 * 60000) }] });
+    const enCurso = activos[40];
+    consulta(enCurso, 'humano', pacHumano(enCurso), { estado: 'en_curso', prioridad: 'media', ingresoFila: iso(18 * 60000), inicioAtencion: iso(5 * 60000), profesional: PROF.humano[0], sala: 'sgs-demo-en-curso', nota: null, creadoEn: iso(18 * 60000) });
+    // Turnos programados (mañana)
+    activos.slice(44, 47).forEach((a, k) => { const turno = new Date(`${fechas.sumarDias(hoy, 1)}T${String(10 + k * 2).padStart(2, '0')}:00:00-03:00`).toISOString(); consulta(a, 'humano', pacHumano(a), { modalidad: 'programada', estado: 'programada', turno, nota: null, creadoEn: iso(86400000) }); });
   }
 
   /* ---------- Dirección médica: firmas de liquidaciones y compras ----------

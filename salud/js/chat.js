@@ -146,7 +146,7 @@
   function transporteDemo() {
     const KEY = 'gestion-salud.chat.v1';
     const yo = datos.usuario;
-    const AREA = { admin: 'Dirección', contable: 'Administración contable', rrhh: 'Recursos humanos', comercial: 'Comercial', prestaciones: 'Prestaciones médicas', medico: 'Dirección médica', legales: 'Legales', consulta: 'Mesa de ayuda' };
+    const AREA = { admin: 'Dirección', contable: 'Administración contable', rrhh: 'Recursos humanos', comercial: 'Comercial', prestaciones: 'Prestaciones médicas', medico: 'Dirección médica', legales: 'Legales', telemedico: 'Guardia virtual', consulta: 'Mesa de ayuda' };
     const ROLES = (SALUD.modelo && SALUD.modelo.ROLES) || {};
     const FICT = [
       { id: 'demo-emp-lucia', nombre: 'Lucía Fernández', rol: 'prestaciones', area: 'Credenciales', estado: 'activo', min: 1 },

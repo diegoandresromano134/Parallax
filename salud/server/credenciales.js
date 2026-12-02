@@ -597,7 +597,7 @@ function crearCredenciales(o) {
 
   function cerrar() { if (reloj) clearInterval(reloj); }
 
-  return { apiPublica, apiPanel, programar, revisarVencimientos, validar, generarToken, qrActual, emitir, renovar, crearSolicitud, cerrar, clavePublica: () => FIRMA.publicaPem, _secretoQR: secretoQR };
+  return { apiPublica, apiPanel, programar, revisarVencimientos, validar, generarToken, qrActual, emitir, renovar, crearSolicitud, cerrar, sesionApp, cors, clavePublica: () => FIRMA.publicaPem, _secretoQR: secretoQR };
 }
 
 module.exports = { crearCredenciales };

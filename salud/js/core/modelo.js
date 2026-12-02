@@ -73,7 +73,7 @@
    */
   const SOLO_SERVIDOR = ['credenciales', 'renovacionesCredencial', 'tokensCredencial', 'validacionesCredencial', 'avisosCredencial', 'firmas',
     // Registro de llamadas del asistente telefónico y registros de salud del afiliado (con su consentimiento)
-    'llamadas', 'registrosSalud'];
+    'llamadas', 'registrosSalud', 'consultasTele'];
 
   /** Colecciones del legajo: solo las modifica Recursos humanos. */
   const LEGAJO = ['personal', 'ausencias', 'legales'];
@@ -209,6 +209,8 @@
   const esDocSalud = (doc) => !!doc && (doc.entidad === 'ausencia' || doc.entidad === 'legal' || DOC_SALUD.includes(doc.categoria));
   const puedeVerDocumento = (rol, doc) => {
     if (!doc) return false;
+    // Estudios que carga el afiliado: solo él (App) y el profesional que lo atiende, por su ruta propia
+    if (doc.entidad === 'registroSalud') return false;
     const m = ENTIDADES_DOC[doc.entidad];
     if (esDocSalud(doc) && !veSalud(rol)) return false;
     return m === undefined ? rol === 'admin' : m === null ? !!rolDe(rol) : puede(rol, m);
@@ -239,6 +241,11 @@
       else if (c === 'tokensCredencial') out[c] = list.map((t) => { const x = Object.assign({}, t); delete x.codigoHash; return x; });
       else if (c === 'avisosCredencial') out[c] = list.map((a) => { const x = Object.assign({}, a); delete x._destino; return x; });
       else if (c === 'firmas') out[c] = list.map(sinClave);
+      // Registros de salud del afiliado: no viajan con los datos del panel; el profesional los ve solo dentro de la consulta y con consentimiento
+      else if (c === 'registrosSalud') out[c] = [];
+      // Notas clínicas de telemedicina: solo para los profesionales de telemedicina
+      else if (c === 'consultasTele' && !(rolDe(rol) || {}).modulos.includes('telemedicina')) out[c] = [];
+      else if (c === 'consultasTele' && rol !== 'telemedico') out[c] = list.map((x) => Object.assign({}, x, { nota: x.nota ? { reservado: true } : null }));
       else if (c === 'ausencias' && !salud) out[c] = list.map((a) => { const x = {}; AUSENCIA_BASICA.forEach((k) => { if (a[k] !== undefined) x[k] = a[k]; }); x.conCertificado = !!a.certificadoId; return x; });
       else out[c] = list;
     });

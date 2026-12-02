@@ -179,7 +179,7 @@
 .app-seguridad .cred-token { justify-self: stretch; justify-items: center; text-align: center; }
 .app-seguridad .cred-token.is-activo { justify-items: stretch; }
 .app-nota { font-size: 11.5px; color: var(--muted); text-align: center; margin: 0; }
-.app-menu { display: grid; grid-template-columns: repeat(3, 1fr); padding: 10px 10px 22px; border-top: 1px solid var(--border); background: rgba(0, 0, 0, 0.35); }
+.app-menu { display: grid; grid-template-columns: repeat(5, 1fr); padding: 8px 6px 20px; border-top: 1px solid var(--border); background: rgba(0, 0, 0, 0.35); }
 .app-menu span { display: grid; justify-items: center; gap: 3px; font-size: 10.5px; color: var(--muted); }
 .app-menu span.is-on { color: var(--cyan); }
 .app-form { display: grid; gap: 10px; }

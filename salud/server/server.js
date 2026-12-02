@@ -42,6 +42,7 @@ const { crearCredenciales } = require('./credenciales.js');
 const { crearFirmas } = require('./firmas.js');
 const { crearJuridico } = require('./juridico.js');
 const { crearVoz } = require('./voz.js');
+const { crearAtencion } = require('./atencion.js');
 const juridicoCore = require('../js/core/juridico.js');
 
 const APP = path.resolve(__dirname, '..');           // carpeta de la aplicación
@@ -356,6 +357,8 @@ function guardarArchivo(buf, meta) {
 const juridico = crearJuridico({ db: () => db, guardar: saveDb, registrar, uid, limitado: limited, guardarArchivo, http: { json, fail, readJsonBody } });
 
 /* ---------- Asistente telefónico con IA (Vapi o Retell) ---------- */
+/* ---------- App del afiliado (trámites, registros) y telemedicina ---------- */
+const atencion = crearAtencion({ db: () => db, guardar: saveDb, registrar, uid, limitado: limited, guardarArchivo, rutaArchivo: (doc) => path.join(FILES_DIR, safeId(doc.id)), agente, http: { json, fail, readJsonBody, SECURITY_HEADERS } });
 const voz = crearVoz({ db: () => db, guardar: saveDb, registrar, uid, limitado: limited, mensajeria, empresa: () => ((db.config || {}).empresa || {}).nombre, http: { json, fail, readBody } });
 
 /* ---------- Archivos estáticos ---------- */
@@ -597,6 +600,12 @@ async function handleApi(req, res, url) {
   }
 
   /* ----- App del afiliado, validación de prestadores y webhook de WhatsApp (autenticación propia, sin la sesión del panel) ----- */
+  if (p.startsWith('app/v1/') && atencion.RUTAS_APP.test(p.slice('app/v1/'.length))) {
+    credenciales.cors(req, res);
+    if (req.method === 'OPTIONS') { res.writeHead(204, SECURITY_HEADERS); res.end(); return undefined; }
+    await atencion.apiApp(req, res, url, p.slice('app/v1/'.length), credenciales.sesionApp(req));
+    return undefined;
+  }
   if (p.startsWith('app/') || p.startsWith('validacion/') || p.startsWith('webhooks/')) {
     if (await credenciales.apiPublica(req, res, url, p, ip)) return undefined;
   }
@@ -621,6 +630,8 @@ async function handleApi(req, res, url) {
   if (p.startsWith('firmas/')) return firmas.api(req, res, url, p.slice('firmas/'.length), user);
 
   /* ----- Asistente telefónico: configuración y probador del flujo (Comercial y Dirección) ----- */
+  /* ----- Atención al afiliado en su nombre y telemedicina (profesionales) ----- */
+  if (p.startsWith('atencion/')) return atencion.apiPanel(req, res, url, p.slice('atencion/'.length), user, { comercialEscribe: modelo.puedeEscribir(user.rol, 'afiliados'), tele: modelo.puede(user.rol, 'telemedicina'), teleEscribe: !!rol.escritura && !(rol.lectura || []).includes('telemedicina'), telemedico: user.rol === 'telemedico' });
   if (p.startsWith('voz/')) return voz.apiPanel(req, res, url, p.slice('voz/'.length), user, { ver: modelo.puede(user.rol, 'comercial'), operar: modelo.puedeEscribir(user.rol, 'afiliados') });
 
   if (p.startsWith('credenciales/')) {
@@ -960,4 +971,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { server, chat, credenciales, firmas, juridico, voz, _db: () => db }; // _db: solo para las pruebas
+module.exports = { server, chat, credenciales, firmas, juridico, voz, atencion, _db: () => db }; // _db: solo para las pruebas

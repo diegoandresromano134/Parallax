@@ -107,6 +107,8 @@
     if (db.firmas && datos.puede('direccionMedica')) contar('#count-firmas', db.firmas.filter((f) => f.estado === 'pendiente').length);
     if (db.renovacionesCredencial) contar('#count-credenciales', db.renovacionesCredencial.filter((r) => r.estado === 'pendiente').length);
     if (db.notificacionesLegales && datos.puede('legal')) contar('#count-legales', db.notificacionesLegales.filter((n) => n.estado === 'nueva').length);
+    if (db.autorizaciones && datos.puede('prestacional')) contar('#count-autorizaciones', db.autorizaciones.filter((x) => x.estado === 'pendiente').length);
+    if (db.consultasTele && datos.puede('telemedicina')) contar('#count-tele', db.consultasTele.filter((x) => x.estado === 'en_espera').length);
     if (db.liquidaciones) contar('#count-liquidaciones', db.liquidaciones.filter((q) => q.estado === 'Borrador' || q.estado === 'En revisión').length);
   }
 

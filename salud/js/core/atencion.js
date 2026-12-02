@@ -131,7 +131,7 @@
       { id: 'pecho', texto: 'Dolor de pecho opresivo, que se va al brazo o a la mandíbula', claves: ['dolor de pecho', 'dolor en el pecho', 'opresion en el pecho', 'infarto'] },
       { id: 'respirar', texto: 'Falta de aire importante o labios morados', claves: ['no puedo respirar', 'falta de aire', 'me ahogo', 'labios morados'] },
       { id: 'acv', texto: 'Cara torcida, brazo o pierna sin fuerza, o dificultad para hablar', claves: ['cara torcida', 'no puede hablar', 'no puedo hablar', 'perdio fuerza', 'acv', 'paralisis'] },
-      { id: 'conciencia', texto: 'Desmayo, convulsión o confusión repentina', claves: ['desmayo', 'se desmayo', 'convulsion', 'convulsiona', 'inconsciente', 'no reacciona'] },
+      { id: 'conciencia', texto: 'Desmayo, convulsión o confusión repentina', claves: ['desmay', 'convuls', 'inconsciente', 'no reacciona', 'perdi el conocimiento', 'perdio el conocimiento'] },
       { id: 'sangrado', texto: 'Sangrado abundante que no para', claves: ['sangrado abundante', 'no para de sangrar', 'hemorragia', 'vomito con sangre'] },
       { id: 'bebe', texto: 'Bebé de menos de 3 meses con fiebre', claves: [] },
       { id: 'suicidio', texto: 'Pensamientos de hacerse daño', claves: ['suicid', 'quitarme la vida', 'hacerme dano', 'matarme'] }
@@ -155,10 +155,12 @@
    * síntomas marcados, intensidad 1-10, desde cuándo, temperatura y texto libre.
    * @returns {{prioridad: 'alarma'|'alta'|'media'|'baja', alarmas: object[], recomendacion: string, resumen: string}}
    */
-  function triage({ especie = 'humano', edadMeses = null, motivo = '', sintomas = [], intensidad = 0, desdeHoras = null, temperatura = null, texto = '', alarmasMarcadas = [] } = {}) {
+  function triage({ especie = 'humano', edadMeses = null, motivo = '', sintomas = [], intensidad = 0, desdeHoras = null, temperatura = null, texto = '', alarmasMarcadas = [], alarmas: alarmasIds = [] } = {}) {
     const tipo = especie === 'humano' ? 'humano' : 'mascota';
     const t = norm(`${motivo} ${sintomas.join(' ')} ${texto}`);
-    const alarmas = ALARMAS[tipo].filter((a) => alarmasMarcadas.includes(a.id) || a.claves.some((k) => t.includes(k)));
+    // Las que marcó el afiliado (por id) y las que surgen del texto
+    const marcadas = [].concat(alarmasMarcadas || [], Array.isArray(alarmasIds) ? alarmasIds.filter((x) => typeof x === 'string') : []);
+    const alarmas = ALARMAS[tipo].filter((a) => marcadas.includes(a.id) || a.claves.some((k) => t.includes(k)));
     if (tipo === 'humano' && edadMeses != null && edadMeses < 3 && (Number(temperatura) >= 38 || /fiebre/.test(t)) && !alarmas.some((a) => a.id === 'bebe')) alarmas.push(ALARMAS.humano.find((a) => a.id === 'bebe'));
     let prioridad = 'baja';
     if (alarmas.length) prioridad = 'alarma';
@@ -195,9 +197,153 @@
     const dur = DURACION[c.servicio] || 12;
     const enCurso = L(db, 'consultasTele').filter((x) => x.servicio === c.servicio && x.estado === 'en_curso');
     const restante = enCurso.length ? Math.max(0, dur - Math.round((Date.parse(ahora) - Date.parse(enCurso[0].inicioAtencion || ahora)) / 60000)) : 0;
-    const minutos = Math.max(1, Math.round((i / conectados) * dur + (enCurso.length >= conectados ? restante : 0)));
+    // Los primeros «conectados» de la fila entran apenas se libera un profesional; después, de a tandas
+    const minutos = Math.max(1, Math.floor(i / conectados) * dur + (enCurso.length >= conectados ? restante : 0));
     return { posicion: i + 1, delante: i, minutos, estado: c.estado, conectados };
   }
 
-  return { norm, SINONIMOS, gruposDe, entradas, cartilla, ESTADOS_AUT, ORIGENES_AUT, autorizacionesDe, diasDesde, nuevaAutorizacion, ALARMAS, MOTIVOS, PRIORIDADES, triage, DURACION, cola, posicion };
+  /* ---------- Pacientes, consentimiento, consultas y registros ---------- */
+  const W = (db, c) => { if (!Array.isArray(db[c])) db[c] = []; return db[c]; };
+  const ESPECIES = { perro: 'Perro', gato: 'Gato', otro: 'Otra mascota' };
+  const ESTADOS_TELE = {
+    programada: { nombre: 'Turno programado', tono: 'outline' }, en_espera: { nombre: 'En sala de espera', tono: 'grad' }, en_curso: { nombre: 'En videollamada', tono: 'cyan' },
+    finalizada: { nombre: 'Finalizada', tono: 'outline' }, derivada_guardia: { nombre: 'Derivada a guardia', tono: 'magenta' }, cancelada: { nombre: 'Cancelada', tono: 'outline' }, ausente: { nombre: 'No se conectó', tono: 'outline' }
+  };
+  const TIPOS_REGISTRO = { estudio: 'Estudio o análisis', receta: 'Receta', vacuna: 'Vacuna', alergia: 'Alergia', medicacion: 'Medicación habitual', antecedente: 'Antecedente', consulta: 'Consulta de telemedicina' };
+  /** Versión del texto de consentimiento que acepta el afiliado (si cambia el texto, se vuelve a pedir). */
+  const CONSENTIMIENTO_VERSION = 'salud-v1';
+  const CONSENTIMIENTO_TEXTO = {
+    ia: 'Autorizo que mis estudios y documentos de salud se lean con inteligencia artificial para ordenarlos y resumirlos. Se procesan solo para mí y para los profesionales que me atienden; no se usan para entrenar modelos ni se comparten con terceros. Puedo revocarlo cuando quiera (Ley 25.326 de Protección de Datos Personales).',
+    telemedicina: 'Autorizo que el profesional que me atienda por telemedicina vea mis registros de salud y mis consultas anteriores, solo durante la consulta.'
+  };
+  function edadMeses(nacimiento, hoy) {
+    if (!nacimiento) return null;
+    const [y, m, d] = String(nacimiento).slice(0, 10).split('-').map(Number);
+    const [hy, hm, hd] = String(hoy).slice(0, 10).split('-').map(Number);
+    return Math.max(0, (hy - y) * 12 + (hm - m) - (hd < d ? 1 : 0));
+  }
+  const edadTexto = (meses) => (meses == null ? '' : meses < 24 ? `${meses} ${meses === 1 ? 'mes' : 'meses'}` : `${Math.floor(meses / 12)} años`);
+  /** Personas del grupo y mascotas del afiliado (para elegir a quién atienden). */
+  function pacientes(db, a, hoy = fechas.hoy()) {
+    if (!a) return { humanos: [], mascotas: [] };
+    const humanos = [{ id: a.id, nombre: `${a.nombre} ${a.apellido}`, parentesco: 'Titular', edadMeses: edadMeses(a.nacimiento, hoy), sexo: a.sexo || '' }]
+      .concat((a.integrantes || []).map((x, k) => ({ id: x.id || `${a.id}-m${k}`, nombre: x.nombre, parentesco: x.vinculo || 'Integrante', edadMeses: edadMeses(x.nacimiento, hoy), sexo: x.sexo || '' })));
+    const mascotas = L(db, 'mascotas').filter((m) => m.afiliadoId === a.id && m.activa !== false).map((m) => ({ id: m.id, nombre: m.nombre, especie: m.especie, raza: m.raza || '', edadMeses: edadMeses(m.nacimiento, hoy), sexo: m.sexo || '', peso: m.peso || null }));
+    return { humanos, mascotas };
+  }
+  const consentimiento = (a) => Object.assign({ ia: false, telemedicina: false, en: null, version: null }, (a && a.consentimientoSalud) || {});
+  /** Registra o revoca el consentimiento (queda la fecha y la versión del texto aceptado). */
+  function consentir(a, { ia, telemedicina, origen = 'app' }, { ahora = new Date().toISOString() } = {}) {
+    const antes = consentimiento(a);
+    const c = { ia: !!ia, telemedicina: !!telemedicina, en: ahora, version: CONSENTIMIENTO_VERSION, origen, historial: (antes.historial || []).concat([{ ia: !!ia, telemedicina: !!telemedicina, en: ahora, origen }]).slice(-20) };
+    a.consentimientoSalud = c;
+    return c;
+  }
+
+  /** Consulta nueva (espontánea o programada). El triage lo recalcula siempre quien guarda (no se confía en el cliente). */
+  function nuevaConsulta(db, a, { pacienteId, servicio = 'humano', modalidad = 'espontanea', turno = null, triage: t = {}, origen = 'app' }, { nuevoId, ahora = new Date().toISOString(), hoy = fechas.hoy() } = {}) {
+    const ps = pacientes(db, a, hoy);
+    const p = (servicio === 'humano' ? ps.humanos : ps.mascotas).find((x) => x.id === pacienteId);
+    if (!p) throw Object.assign(new Error(servicio === 'humano' ? 'Elegí a una persona de tu grupo familiar.' : 'Elegí a una de tus mascotas.'), { status: 400 });
+    const activa = L(db, 'consultasTele').find((c) => c.pacienteId === p.id && ['en_espera', 'en_curso'].includes(c.estado));
+    if (activa && modalidad === 'espontanea' && !(t.alarmas || []).length) throw Object.assign(new Error(`${p.nombre} ya está en la sala de espera.`), { status: 409, consultaId: activa.id });
+    const tr = triage(Object.assign({}, t, { especie: servicio === 'humano' ? 'humano' : p.especie, edadMeses: p.edadMeses }));
+    // Con signos de alarma no hay turno ni fila: se deriva a la guardia
+    if (tr.prioridad === 'alarma') modalidad = 'espontanea';
+    if (modalidad === 'programada') {
+      if (!turno || Date.parse(turno) <= Date.parse(ahora)) throw Object.assign(new Error('Elegí un turno disponible.'), { status: 400 });
+      if (L(db, 'consultasTele').some((c) => c.servicio === servicio && c.estado === 'programada' && c.turno === turno)) throw Object.assign(new Error('Ese turno se acaba de ocupar. Elegí otro.'), { status: 409 });
+    }
+    const n = W(db, 'consultasTele').length + 1;
+    return {
+      id: nuevoId('tel'), numero: `TM-${String(n).padStart(6, '0')}`, servicio, modalidad, origen, afiliadoId: a.id, pacienteId: p.id,
+      paciente: { nombre: p.nombre, parentesco: p.parentesco || '', edad: edadTexto(p.edadMeses), sexo: p.sexo || '', especie: p.especie || 'humano', raza: p.raza || '', peso: p.peso || null },
+      triage: Object.assign({ motivo: t.motivo || '', sintomas: t.sintomas || [], intensidad: Number(t.intensidad) || 0, temperatura: t.temperatura != null && t.temperatura !== '' ? Number(t.temperatura) : null, desdeHoras: t.desdeHoras != null && t.desdeHoras !== '' ? Number(t.desdeHoras) : null, texto: String(t.texto || '').slice(0, 1000) }, { alarmas: tr.alarmas.map((x) => x.id), prioridad: tr.prioridad, resumen: tr.resumen, recomendacion: tr.recomendacion }),
+      prioridad: tr.prioridad,
+      estado: tr.prioridad === 'alarma' ? 'derivada_guardia' : modalidad === 'programada' ? 'programada' : 'en_espera',
+      ingresoFila: modalidad === 'espontanea' && tr.prioridad !== 'alarma' ? ahora : null, turno: modalidad === 'programada' ? turno : null,
+      compartirRegistros: consentimiento(a).telemedicina,
+      profesional: null, inicioAtencion: null, finAtencion: null, sala: null, nota: null, calificacion: null,
+      historial: [{ estado: tr.prioridad === 'alarma' ? 'derivada_guardia' : modalidad === 'programada' ? 'programada' : 'en_espera', en: ahora }], creadoEn: ahora
+    };
+  }
+  const paso = (c, estado, ahora, extra = {}) => { c.estado = estado; c.historial = (c.historial || []).concat([Object.assign({ estado, en: ahora }, extra)]); return c; };
+  /** El profesional toma la consulta (la siguiente de la fila o un turno programado que ya empieza). */
+  function tomar(db, c, profesional, { ahora = new Date().toISOString() } = {}) {
+    if (!c) throw Object.assign(new Error('No existe esa consulta.'), { status: 404 });
+    const turnoListo = c.estado === 'programada' && Date.parse(c.turno) - Date.parse(ahora) <= 15 * 60000;
+    if (c.estado !== 'en_espera' && !turnoListo) throw Object.assign(new Error(c.estado === 'en_curso' ? 'Esa consulta ya la está atendiendo otro profesional.' : c.estado === 'programada' ? 'El turno todavía no empezó.' : 'La consulta ya no está en la sala de espera.'), { status: 409 });
+    c.profesional = { id: profesional.id, nombre: profesional.nombre, matricula: profesional.matricula || '' };
+    c.inicioAtencion = ahora;
+    c.sala = `sgs-${c.id}`;
+    return paso(c, 'en_curso', ahora, { por: profesional.nombre });
+  }
+  function finalizar(c, profesionalId, { diagnostico = '', indicaciones = '', receta = '', derivacion = '', guardia = false } = {}, { ahora = new Date().toISOString() } = {}) {
+    if (!c || c.estado !== 'en_curso') throw Object.assign(new Error('La consulta no está en curso.'), { status: 409 });
+    if (c.profesional && profesionalId && c.profesional.id !== profesionalId) throw Object.assign(new Error('Solo la puede cerrar quien la atiende.'), { status: 403 });
+    c.nota = { diagnostico: String(diagnostico).slice(0, 2000), indicaciones: String(indicaciones).slice(0, 4000), receta: String(receta).slice(0, 2000), derivacion: String(derivacion).slice(0, 500) };
+    c.finAtencion = ahora;
+    return paso(c, guardia ? 'derivada_guardia' : 'finalizada', ahora);
+  }
+  function cancelar(c, { ahora = new Date().toISOString(), por = 'afiliado', ausente = false } = {}) {
+    if (!c || !(['en_espera', 'programada'].includes(c.estado) || (ausente && c.estado === 'en_curso'))) throw Object.assign(new Error('Esa consulta ya no se puede cancelar.'), { status: 409 });
+    return paso(c, ausente ? 'ausente' : 'cancelada', ahora, { por });
+  }
+  /** Turnos libres de los próximos días (9 a 19 h de Buenos Aires; cada 20 min personas, cada 30 mascotas). */
+  function turnos(db, servicio = 'humano', { ahora = new Date().toISOString(), dias = 3 } = {}) {
+    const cada = servicio === 'humano' ? 20 : 30;
+    const ocupados = new Set(L(db, 'consultasTele').filter((c) => c.servicio === servicio && c.estado === 'programada').map((c) => c.turno));
+    const hoyAR = new Date(Date.parse(ahora) - 3 * 3600000).toISOString().slice(0, 10);
+    const out = [];
+    for (let k = 0; k < dias + 2 && out.length < dias * 8; k++) {
+      const dia = fechas.sumarDias(hoyAR, k);
+      const dow = new Date(`${dia}T12:00:00Z`).getUTCDay();
+      if (dow === 0) continue; // domingo sin turnos programados (la guardia espontánea atiende siempre)
+      const libres = [];
+      for (let min = 9 * 60; min < 19 * 60; min += cada) {
+        const iso = new Date(`${dia}T${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}:00-03:00`).toISOString();
+        if (Date.parse(iso) > Date.parse(ahora) + 30 * 60000 && !ocupados.has(iso)) libres.push(iso);
+      }
+      // Se ofrecen algunos por día, repartidos
+      const paso2 = Math.max(1, Math.floor(libres.length / 8));
+      libres.filter((x, i) => i % paso2 === 0).slice(0, 8).forEach((x) => out.push(x));
+    }
+    return out;
+  }
+  /** Historia que ve el profesional durante la consulta (solo con el consentimiento del afiliado). */
+  function historia(db, c) {
+    if (!c.compartirRegistros) return { permitido: false, motivo: 'El afiliado no autorizó compartir sus registros de salud.', registros: [], consultas: [] };
+    return {
+      permitido: true,
+      registros: L(db, 'registrosSalud').filter((r) => r.afiliadoId === c.afiliadoId && r.pacienteId === c.pacienteId).sort((x, y) => String(y.fecha).localeCompare(String(x.fecha))),
+      consultas: L(db, 'consultasTele').filter((x) => x.pacienteId === c.pacienteId && x.id !== c.id && x.estado === 'finalizada').sort((x, y) => String(y.finAtencion).localeCompare(String(x.finAtencion))).slice(0, 10)
+    };
+  }
+  /** Registro de salud que carga el afiliado (el archivo y la lectura con IA los agrega quien guarda). */
+  function nuevoRegistro(db, a, { pacienteId, tipo = 'estudio', titulo = '', fecha = '', notas = '' }, { nuevoId, ahora = new Date().toISOString(), hoy = fechas.hoy() } = {}) {
+    const p = pacientes(db, a, hoy);
+    const pac = p.humanos.concat(p.mascotas).find((x) => x.id === pacienteId) || p.humanos[0];
+    return { id: nuevoId('rsa'), afiliadoId: a.id, pacienteId: pac.id, paciente: pac.nombre, tipo: TIPOS_REGISTRO[tipo] ? tipo : 'estudio', titulo: String(titulo || TIPOS_REGISTRO[tipo] || 'Registro').slice(0, 160), fecha: fecha || hoy, notas: String(notas || '').slice(0, 1000), documentoId: null, extraido: null, procesadoConIA: false, cargadoEn: ahora, origen: 'app' };
+  }
+  /** Indicadores de la guardia virtual. */
+  function resumenTele(db, hoy = fechas.hoy()) {
+    const l = L(db, 'consultasTele');
+    const deHoy = (iso) => iso && new Date(Date.parse(iso) - 3 * 3600000).toISOString().slice(0, 10) === hoy;
+    const atendidas = l.filter((c) => c.estado === 'finalizada' && deHoy(c.finAtencion));
+    const esperas = atendidas.filter((c) => c.ingresoFila && c.inicioAtencion).map((c) => (Date.parse(c.inicioAtencion) - Date.parse(c.ingresoFila)) / 60000);
+    return {
+      esperaHumano: cola(db, 'humano').length, esperaMascota: cola(db, 'mascota').length,
+      enCurso: l.filter((c) => c.estado === 'en_curso').length,
+      atendidasHoy: atendidas.length,
+      guardiaHoy: l.filter((c) => c.estado === 'derivada_guardia' && deHoy(c.creadoEn)).length,
+      programadasHoy: l.filter((c) => c.estado === 'programada' && deHoy(c.turno)).length,
+      esperaMedia: esperas.length ? Math.round(esperas.reduce((s, x) => s + x, 0) / esperas.length) : 0
+    };
+  }
+
+  return {
+    norm, SINONIMOS, gruposDe, entradas, cartilla, ESTADOS_AUT, ORIGENES_AUT, autorizacionesDe, diasDesde, nuevaAutorizacion, ALARMAS, MOTIVOS, PRIORIDADES, triage, DURACION, cola, posicion,
+    ESPECIES, ESTADOS_TELE, TIPOS_REGISTRO, CONSENTIMIENTO_VERSION, CONSENTIMIENTO_TEXTO, edadMeses, edadTexto, pacientes, consentimiento, consentir,
+    nuevaConsulta, tomar, finalizar, cancelar, turnos, historia, nuevoRegistro, resumenTele
+  };
 });

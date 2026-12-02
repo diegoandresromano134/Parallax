@@ -51,3 +51,139 @@ details > summary { cursor: pointer; }
   .voz-sim { grid-template-columns: 1fr; }
   .voz-llamada { min-height: 0; }
 }
+
+/* ==========================================================================
+   App del afiliado: inicio, cartilla, trámites, salud y telemedicina
+   ========================================================================== */
+.app-menu button { display: grid; justify-items: center; gap: 3px; border: 0; background: none; color: var(--muted); font: 500 10px var(--font-ui); cursor: pointer; padding: 4px 0; }
+.app-menu button.is-on { color: var(--cyan); }
+.app-menu button:disabled { opacity: 0.35; cursor: default; }
+.app-cuerpo { overflow-y: auto; max-height: 640px; scrollbar-width: none; }
+.app-cuerpo::-webkit-scrollbar { display: none; }
+.app-titulo { margin: 0; font-size: 18px; }
+.app-pregunta { margin: 4px 0 0; font-size: 13px; font-weight: 600; }
+.app-link { border: 0; background: none; color: var(--cyan); font: 600 12.5px var(--font-ui); cursor: pointer; padding: 4px 0; text-decoration: none; justify-self: center; }
+.app-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; text-decoration: none; }
+.app-btn:disabled { opacity: 0.4; cursor: default; }
+.app-btn.is-alerta { background: #ff5d6c; color: #fff; }
+.app-btn.is-ancho { width: 100%; padding: 13px; }
+.app-tarjeta { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; text-align: left; width: 100%; padding: 13px 14px; border-radius: 16px; border: 1px solid var(--border); background: rgba(255, 255, 255, 0.04); color: var(--text); cursor: pointer; font: inherit; }
+.app-tarjeta strong { display: block; font-size: 14px; }
+.app-tarjeta small { color: var(--muted); font-size: 12px; }
+.app-tarjeta > .i:first-child { color: var(--cyan); }
+.app-tarjeta.is-activa { border-color: rgba(62, 230, 196, 0.45); background: var(--cyan-a10); }
+.app-accesos { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.app-accesos button { display: grid; justify-items: start; gap: 2px; padding: 14px 12px; border-radius: 18px; border: 1px solid var(--border); background: linear-gradient(160deg, rgba(62, 230, 196, 0.1), rgba(255, 255, 255, 0.02)); color: var(--text); text-align: left; cursor: pointer; font: inherit; }
+.app-accesos button .i { color: var(--cyan); width: 22px; height: 22px; margin-bottom: 6px; }
+.app-accesos strong { font-size: 13.5px; }
+.app-accesos small { color: var(--muted); font-size: 11px; }
+.app-seccion { display: grid; gap: 8px; }
+.app-seccion > header { display: flex; justify-content: space-between; align-items: center; }
+.app-seccion h3 { margin: 0; font-size: 14px; display: inline-flex; gap: 6px; align-items: center; }
+.app-lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.app-lista > li { display: flex; justify-content: space-between; gap: 10px; align-items: center; padding: 11px 12px; border-radius: 14px; background: rgba(255, 255, 255, 0.04); }
+.app-lista > li.is-columna { display: grid; gap: 6px; }
+.app-lista strong { display: block; font-size: 13px; }
+.app-lista small { display: flex; gap: 4px; align-items: center; color: var(--muted); font-size: 11.5px; }
+.app-lista.is-cartilla > li { align-items: flex-start; }
+.app-fila { display: flex; justify-content: space-between; gap: 10px; align-items: center; }
+.app-acciones-mini { display: flex; gap: 6px; }
+.app-acciones-mini .app-btn { padding: 8px; }
+.app-chip { display: inline-flex; align-items: center; white-space: nowrap; padding: 4px 9px; border-radius: 999px; font-size: 11px; font-weight: 600; background: rgba(255, 255, 255, 0.08); color: var(--text-2); border: 0; font-family: var(--font-ui); }
+.app-chip.is-ok { background: rgba(62, 230, 196, 0.16); color: var(--cyan); }
+.app-chip.is-mal { background: rgba(255, 93, 108, 0.16); color: #ff8a95; }
+.app-chip.is-espera { background: rgba(242, 192, 99, 0.16); color: var(--amber, #f2c063); }
+.app-chip.is-boton { cursor: pointer; padding: 8px 12px; font-size: 12px; }
+.app-chip.is-boton:hover { background: rgba(62, 230, 196, 0.16); color: var(--text); }
+.app-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.app-buscar { display: grid; gap: 8px; }
+.app-aviso { margin: 0; font-size: 12px; color: #ffb3bb; display: flex; gap: 6px; align-items: flex-start; }
+.app-nota.is-izq { text-align: left; }
+.app-resumen { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--text-2); }
+.app-valores { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+.app-valores td { padding: 4px 2px; border-bottom: 1px solid var(--border); }
+.app-valores td:nth-child(2) { font-weight: 600; white-space: nowrap; }
+.app-valores td:nth-child(3) { color: var(--muted); text-align: right; }
+.app-valores tr.is-fuera td:nth-child(2) { color: #ff8a95; }
+.app-switch { display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: start; font-size: 12px; }
+.app-switch input { margin-top: 3px; accent-color: var(--cyan); width: 18px; height: 18px; }
+.app-switch strong { display: block; font-size: 13px; color: var(--text); }
+.app-switch small { display: block; color: var(--muted); line-height: 1.45; margin-top: 2px; }
+.app-consentimiento { padding: 12px; border-radius: 16px; border: 1px solid var(--border); }
+.app-form select.input, .app-form textarea.input { width: 100%; }
+
+/* Telemedicina */
+.app-seg button:disabled { opacity: 0.4; }
+.app-pacientes { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
+.app-pacientes button { display: grid; justify-items: center; gap: 3px; padding: 12px 6px; border-radius: 16px; border: 1px solid var(--border); background: rgba(255, 255, 255, 0.03); color: var(--text); cursor: pointer; font: inherit; }
+.app-pacientes button.is-on { border-color: var(--cyan); background: var(--cyan-a10); }
+.app-pacientes strong { font-size: 13px; }
+.app-pacientes small { color: var(--muted); font-size: 10.5px; text-align: center; }
+.app-avatar { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: linear-gradient(140deg, var(--cyan-deep), #1d5c74); color: #fff; font-weight: 700; font-size: 16px; }
+.app-avatar.is-grande { width: 84px; height: 84px; font-size: 34px; }
+.app-triage { display: flex; flex-direction: column; gap: 8px; }
+.app-bot, .app-yo { max-width: 85%; padding: 9px 12px; border-radius: 16px; font-size: 13px; line-height: 1.45; }
+.app-bot { align-self: flex-start; background: rgba(255, 255, 255, 0.07); border-bottom-left-radius: 5px; }
+.app-bot.is-primero { background: var(--cyan-a10); }
+.app-yo { align-self: flex-end; background: var(--cyan); color: #04110e; font-weight: 600; border-bottom-right-radius: 5px; }
+.app-entrada { display: grid; gap: 8px; margin-top: 4px; }
+.app-alarmas { display: grid; gap: 8px; font-size: 12.5px; }
+.app-alarmas .check span { line-height: 1.4; }
+.app-rango { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center; }
+.app-rango input { accent-color: var(--cyan); }
+.app-rango output { font: 700 22px var(--font-ui); min-width: 28px; text-align: right; }
+.app-progreso { height: 4px; border-radius: 4px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
+.app-progreso span { display: block; height: 100%; background: var(--cyan); transition: width 0.3s; }
+.app-turnos { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.app-turnos button { padding: 10px 6px; border-radius: 12px; border: 1px solid var(--border); background: rgba(255, 255, 255, 0.03); color: var(--text); font: 600 12px var(--font-ui); cursor: pointer; text-transform: capitalize; }
+.app-turnos button.is-on { border-color: var(--cyan); background: var(--cyan-a10); }
+.app-alarma { display: grid; justify-items: center; text-align: center; gap: 10px; padding: 26px 8px; }
+.app-alarma > .i { width: 48px; height: 48px; color: #ff5d6c; }
+.app-alarma h3 { margin: 0; color: #ff8a95; }
+.app-espera { display: grid; justify-items: center; text-align: center; gap: 10px; padding-top: 10px; }
+.app-espera h3 { margin: 4px 0 0; }
+.app-espera p { margin: 0; font-size: 13px; color: var(--text-2); }
+.app-pulso { position: relative; display: grid; place-items: center; width: 132px; height: 132px; border-radius: 50%; background: radial-gradient(circle, rgba(62, 230, 196, 0.28), rgba(62, 230, 196, 0.06) 70%); }
+.app-pulso::before { content: ''; position: absolute; inset: -8px; border-radius: 50%; border: 2px solid rgba(62, 230, 196, 0.35); animation: app-pulso 2s ease-out infinite; }
+.app-pulso span { font: 700 40px var(--font-ui); line-height: 1; }
+.app-pulso small { position: absolute; bottom: 30px; font-size: 11px; color: var(--muted); }
+@keyframes app-pulso { from { transform: scale(0.92); opacity: 1; } to { transform: scale(1.18); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .app-pulso::before { animation: none; } }
+.app-eta { display: inline-flex; gap: 6px; align-items: center; padding: 8px 12px; border-radius: 999px; background: rgba(255, 255, 255, 0.06); font-size: 12.5px; }
+.app-tips { margin: 0; padding: 0 0 0 18px; text-align: left; font-size: 12px; color: var(--muted); display: grid; gap: 4px; justify-self: stretch; }
+.app-prueba-cam { width: 120px; height: 160px; object-fit: cover; border-radius: 14px; background: #000; transform: scaleX(-1); }
+.app-video { position: relative; min-height: 470px; border-radius: 22px; overflow: hidden; background: radial-gradient(circle at 50% 35%, #1c3b44, #05090a 75%); display: grid; place-items: center; }
+.app-video-remoto { display: grid; justify-items: center; gap: 6px; text-align: center; }
+.app-video-remoto small { color: var(--text-2); font-size: 12px; }
+.app-video-sala { opacity: 0.6; }
+.app-video-propio { position: absolute; top: 12px; right: 12px; width: 84px; height: 120px; border-radius: 12px; object-fit: cover; background: #111; border: 1px solid rgba(255, 255, 255, 0.2); transform: scaleX(-1); }
+.app-video-controles { position: absolute; bottom: 16px; display: flex; gap: 14px; }
+.app-redondo { width: 50px; height: 50px; border-radius: 50%; border: 0; background: rgba(255, 255, 255, 0.16); color: #fff; display: grid; place-items: center; cursor: pointer; }
+.app-redondo.is-colgar { background: #ff5d6c; transform: rotate(135deg); }
+.app-estrellas { display: flex; gap: 4px; }
+.app-estrellas button { border: 0; background: none; font-size: 28px; color: rgba(255, 255, 255, 0.2); cursor: pointer; padding: 0 2px; }
+.app-estrellas button.is-on { color: #f2c063; }
+.app-ok.is-izq { text-align: left; justify-items: start; padding: 16px 4px; }
+.app-ok.is-izq p { margin: 0; font-size: 13px; line-height: 1.5; }
+
+/* ==========================================================================
+   Guardia virtual (panel de los profesionales)
+   ========================================================================== */
+.tele-filas { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+.tele-fila li { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--border); }
+.tele-fila li:last-child { border-bottom: 0; }
+.tele-fila ol { list-style: none; margin: 0; padding: 0; }
+.tele-pos { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--surface-2); font-weight: 700; }
+.tele-pos.prio-alta { background: rgba(240, 113, 138, 0.2); color: var(--magenta); }
+.tele-consulta { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+.tele-video { position: relative; aspect-ratio: 16 / 10; border-radius: 16px; overflow: hidden; background: radial-gradient(circle at 50% 40%, #1c3b44, #05090a 75%); display: grid; place-items: center; text-align: center; }
+.tele-video small { display: block; color: var(--text-2); }
+.tele-video video { position: absolute; right: 12px; bottom: 12px; width: 150px; border-radius: 10px; transform: scaleX(-1); background: #000; }
+.tele-triage { margin: 0; padding: 12px; border-radius: 12px; background: var(--surface-2); font-size: 13.5px; }
+.tele-reg { padding: 10px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+.tele-reg:last-child { border-bottom: 0; }
+@media (max-width: 1000px) { .tele-filas, .tele-consulta { grid-template-columns: 1fr; } }
+
+/* La burbuja del chat no tapa el menú del teléfono */
+body.con-chat .app-layout { padding-right: 76px; }
+@media (max-width: 900px) { body.con-chat .app-layout { padding-right: 0; } }

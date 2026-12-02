@@ -8,6 +8,7 @@
      exportable guardada en el dispositivo) y se puede mostrar sin señal.
    · Credencial vencida: «Actualizá tus datos» → pedido de renovación que
      revisa Comercial (no hay reactivación automática).
+   · Inicio, Cartilla, Trámites, Salud y Telemedicina: js/app-pantallas.js.
    La App instalada hace lo mismo contra la API /api/app/v1 (ver docs).
    ========================================================================== */
 (function (root) {
@@ -59,6 +60,8 @@
     return (l.find((p) => p.tarjetas.length >= 4 && p.tarjetas.every((t) => C.valida(t.estado))) || l.find((p) => p.tarjetas.length >= 3) || l[0] || {}).afiliado;
   }
 
+  const MENU = [['inicio', 'Inicio', 'grid'], ['credencial', 'Credencial', 'id-card'], ['cartilla', 'Cartilla', 'map-pin'], ['tramites', 'Trámites', 'file-check'], ['salud', 'Salud', 'heart']];
+
   /* ---------- Pantallas dentro del teléfono ---------- */
   function pantallaCredencial(st, a, tarjetas, solicitud) {
     const vencidas = tarjetas.filter((t) => t.estado === 'vencida');
@@ -101,7 +104,7 @@
     render(ctx) {
       const st = ctx.state;
       st.tab = st.tab || 'qr';
-      st.pantalla = st.pantalla || 'credencial';
+      st.pantalla = st.pantalla || 'inicio';
       if (!st.afiliadoId || !C.titularDe(datos.db, st.afiliadoId)) { const a0 = elegirInicial(); st.afiliadoId = a0 ? a0.id : null; }
       const a = st.afiliadoId ? C.titularDe(datos.db, st.afiliadoId) : null;
       const lista = titulares();
@@ -128,8 +131,8 @@
             <div class="app-pantalla">
               <div class="app-estado"><span>${String(hora.getHours()).padStart(2, '0')}:${String(hora.getMinutes()).padStart(2, '0')}</span><span class="app-isla"></span><span>${st.offline ? `${icon('wifi', 'i-sm app-sin')} Sin señal` : `${icon('wifi', 'i-sm')} 5G`}</span></div>
               <header class="app-cab"><img src="img/icono.svg" alt="" width="26" height="26"><div><small>${esc((datos.config().empresa || {}).nombre || '')}</small><strong>${a ? `Hola, ${esc(a.nombre)}` : 'Mi credencial'}</strong></div></header>
-              <div class="app-cuerpo">${!a ? '<p class="app-nota">No hay afiliados con credencial emitida.</p>' : st.pantalla === 'renovar' ? pantallaRenovar(a) : st.pantalla === 'enviado' ? `<div class="app-ok">${icon('check-circle')}<h3>¡Listo!</h3><p>Recibimos tus datos. Comercial los valida y te avisamos por email y WhatsApp cuando tu credencial esté activa de nuevo.</p><button class="app-btn" data-action="app-volver">Volver</button></div>` : pantallaCredencial(st, a, st.offline && st.cache ? st.cache.tarjetas : tarjetas, solicitud)}</div>
-              <nav class="app-menu"><span class="is-on">${icon('id-card', 'i-sm')}Credencial</span><span>${icon('file-check', 'i-sm')}Autorizaciones</span><span>${icon('coins', 'i-sm')}Reintegros</span></nav>
+              <div class="app-cuerpo">${!a ? '<p class="app-nota">No hay afiliados con credencial emitida.</p>' : st.pantalla === 'renovar' ? pantallaRenovar(a) : st.pantalla === 'enviado' ? `<div class="app-ok">${icon('check-circle')}<h3>¡Listo!</h3><p>Recibimos tus datos. Comercial los valida y te avisamos por email y WhatsApp cuando tu credencial esté activa de nuevo.</p><button class="app-btn" data-action="app-volver">Volver</button></div>` : st.pantalla === 'credencial' || st.offline ? pantallaCredencial(st, a, st.offline && st.cache ? st.cache.tarjetas : tarjetas, solicitud) : SALUD.appPantallas.render(st)}</div>
+              <nav class="app-menu">${MENU.map(([p, txt, ic]) => `<button data-action="app-ir" data-p="${p}" class="${(st.pantalla === p || (p === 'inicio' && st.pantalla === 'tele') || (p === 'credencial' && ['renovar', 'enviado'].includes(st.pantalla))) ? 'is-on' : ''}"${st.offline && p !== 'credencial' ? ' disabled' : ''}>${icon(ic, 'i-sm')}${txt}</button>`).join('')}</nav>
             </div>
           </div>
         </div>`;
@@ -137,7 +140,8 @@
     async montar(ctx) {
       const st = ctx.state;
       const a = st.afiliadoId ? C.titularDe(datos.db, st.afiliadoId) : null;
-      if (!a || st.pantalla !== 'credencial') return;
+      if (a && st.pantalla !== 'credencial' && !st.offline && !['renovar', 'enviado'].includes(st.pantalla)) { SALUD.appPantallas.montar(ctx); return; }
+      if (!a || (st.pantalla !== 'credencial' && !st.offline)) return;
       const enLinea = C.tarjetas(datos.db, a, h.hoy()).filter((t) => t.credencialId);
       let tarjetas = enLinea;
       if (st.offline) {
@@ -166,7 +170,8 @@
       };
       UI().carrusel(el, tarjetas, { empresa: (datos.config().empresa || {}).nombre || '', inicio: st.sel[a.id] || 0, onCambio: (i, t) => { st.sel[a.id] = i; st.actual = t; seguridad(t); } });
     },
-    acciones: {
+    acciones: Object.assign({}, SALUD.appPantallas.acciones, {
+      'app-ir': (el, e, ctx) => { Object.assign(ctx.state, { pantalla: el.dataset.p, tele: null, tramite: el.dataset.nuevo ? 'nuevo' : null, registro: null, ultimoTramite: null, ultimoRegistro: null }); SALUD.appPantallas.recargar(ctx); },
       'app-tab': (el, e, ctx) => { ctx.state.tab = el.dataset.tab; ctx.render(); },
       'app-renovar': (el, e, ctx) => { ctx.state.pantalla = 'renovar'; ctx.render(); },
       'app-volver': (el, e, ctx) => { ctx.state.pantalla = 'credencial'; ctx.render(); },
@@ -178,9 +183,9 @@
         const contacto = { telefono: document.getElementById('app-tel').value.trim(), email: document.getElementById('app-email').value.trim(), domicilio: document.getElementById('app-dom').value.trim(), localidad: document.getElementById('app-loc').value.trim() };
         try { await svc().solicitar(st.afiliadoId, { contacto, salud, confirmo: true }, 'app'); st.pantalla = 'enviado'; ctx.render(); } catch (err) { ui.toast(err.message, 'warn'); }
       }
-    },
+    }),
     cambios: {
-      'app-titular': (el, e, ctx) => { Object.assign(ctx.state, { afiliadoId: el.value, pantalla: 'credencial', cache: null }); ctx.render(); },
+      'app-titular': (el, e, ctx) => { Object.assign(ctx.state, { afiliadoId: el.value, pantalla: 'inicio', cache: null, d: null, tele: null, tramite: null, registro: null, cargado: null }); ctx.render(); },
       'app-offline': (el, e, ctx) => { Object.assign(ctx.state, { offline: el.checked, cache: null }); ctx.render(); }
     }
   };

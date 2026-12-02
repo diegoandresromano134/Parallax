@@ -25,6 +25,7 @@
     prestaciones: { usuario: 'prestaciones', nombre: 'Prestaciones (demo)', rol: 'prestaciones' },
     medico: { usuario: 'medico', nombre: 'Dra. Directora médica (demo)', rol: 'medico' },
     legales: { usuario: 'legales', nombre: 'Dra. Legales (demo)', rol: 'legales' },
+    telemedico: { usuario: 'telemedicina', nombre: 'Dr. Guardia virtual (demo)', rol: 'telemedico' },
     consulta: { usuario: 'consulta', nombre: 'Solo lectura (demo)', rol: 'consulta' }
   };
 
