@@ -287,7 +287,10 @@
         vista = full;
       } else {
         full = ls.get(KEY_DB);
-        if (!full || full.version !== modelo.SCHEMA) {
+        // Datos de ejemplo de una versión anterior (sin los módulos nuevos): se regeneran.
+        // Si alguien vació la base para cargar datos reales, no tiene meta.demo y no se toca.
+        const ejemploViejo = full && full.meta && full.meta.demo && full.meta.demoVersion !== SALUD.demo.VERSION;
+        if (!full || full.version !== modelo.SCHEMA || ejemploViejo) {
           full = SALUD.demo.generar();
           persistirDemo();
         }

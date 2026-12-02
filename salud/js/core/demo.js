@@ -15,6 +15,9 @@
 })(typeof self !== 'undefined' ? self : this, function (modelo, calc, prest) {
   'use strict';
 
+  /** Versión de los datos de ejemplo: si cambia, la demostración regenera los guardados en el navegador. */
+  const VERSION = 2; // 2: legajos completos, vacaciones, legales y módulo prestacional
+
   const { fechas, r2 } = calc;
 
   function rng(seed) {
@@ -328,7 +331,7 @@
     const pasado = (f) => f <= hoy;
 
     const db = modelo.baseVacia();
-    db.meta = { rev: 0, demo: true, creado: ts, semilla };
+    db.meta = { rev: 0, demo: true, demoVersion: VERSION, creado: ts, semilla };
     const cfg = db.config;
     cfg.empresa = Object.assign(cfg.empresa, { nombre: 'Mi empresa de salud', razonSocial: '', cuit: '', domicilio: '', art: 'ART de ejemplo S.A.', artPoliza: '40.118', artTelefono: '0800 555 0278', emergencias: 'Área protegida de ejemplo', emergenciasTelefono: '0800 555 0911' });
     cfg.alertas.siniestralidadMax = 80;
@@ -687,5 +690,5 @@
     return db;
   }
 
-  return { generar };
+  return { generar, VERSION };
 });
