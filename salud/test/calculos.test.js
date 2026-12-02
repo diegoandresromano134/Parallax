@@ -252,3 +252,77 @@ test('legales: solo RR. HH. los modifica; Contabilidad no los ve', () => {
   assert.equal(modelo.puedeAdjuntar('rrhh', 'legal', 'Telegrama'), true);
   assert.equal(modelo.puedeAdjuntar('admin', 'legal', 'Telegrama'), false);
 });
+
+const prest = require('../js/core/prestacional.js');
+const r2 = calc.r2;
+
+function basePrestacional() {
+  const db = base();
+  db.prestadores = [{ id: 'p1', razonSocial: 'Sanatorio X', tipo: 'Sanatorio' }];
+  db.listasValores = [
+    { id: 'l1', prestadorId: 'p1', grupo: 'Valores generales', version: 1, estado: 'aprobada', vigenciaDesde: '2026-01-01', items: [{ codigo: '42.01.01', descripcion: 'Consulta', valor: 10000 }, { codigo: '34.02.01', descripcion: 'Ecografía', valor: 30000, requiereAutorizacion: true }, { codigo: '99', descripcion: 'Discontinuada', valor: 5 }] },
+    { id: 'l2', prestadorId: 'p1', grupo: 'Valores generales', version: 2, estado: 'pendiente', vigenciaDesde: '2026-07-01', items: [{ codigo: '420101', descripcion: 'Consulta', valor: 11250 }, { codigo: '34.02.01', descripcion: 'Ecografía', valor: 28500, requiereAutorizacion: true }, { codigo: 'N1', descripcion: 'Nueva', valor: 500 }] }
+  ];
+  return db;
+}
+
+test('prestacional: importes, planillas y detección de columnas', () => {
+  assert.equal(prest.importe('$ 12.345,67'), 12345.67);
+  assert.equal(prest.importe('1,234.50'), 1234.5);
+  assert.equal(prest.importe('1.234.567'), 1234567);
+  const filas = prest.leerCsv('Listado de valores\nCódigo;Descripción de la práctica;Valor\n42.01.01;Consulta;"$ 12.500,00"\n34.02.01;Ecografía;45.000\n;Subtotal;1\n');
+  const m = prest.detectarColumnas(filas);
+  assert.deepEqual(m, { filaEncabezado: 1, columnas: { codigo: 0, descripcion: 1, valor: 2 } });
+  const items = prest.itemsDesdeFilas(filas, m);
+  assert.deepEqual(items.map((i) => [i.codigo, i.valor]), [['42.01.01', 12500], ['34.02.01', 45000]]);
+});
+
+test('prestacional: valor vigente solo de versiones aprobadas y comparativo exacto', () => {
+  const db = basePrestacional();
+  assert.equal(prest.valorVigente(db, 'p1', '420101', '2026-08-01').valor, 10000); // la v2 está pendiente
+  const c = prest.comparar(db.listasValores[0], db.listasValores[1], { meses: 6, porCodigo: { 420101: 60, 340201: 6 } });
+  const consulta = c.items.find((i) => prest.normCodigo(i.codigo) === '420101');
+  assert.equal(consulta.variacionPct, 12.5);
+  assert.equal(c.items.find((i) => i.codigo === '34.02.01').variacionPct, -5);
+  assert.equal(c.resumen.nuevos, 1);
+  assert.equal(c.resumen.eliminados, 1);
+  assert.equal(c.resumen.promedioPct, 3.75);
+  assert.equal(c.resumen.impactoMensual, r2((60 * 1250 + 6 * -1500) / 6));
+  const { ops } = prest.opsAprobarLista(db, 'l2', 'prestaciones');
+  ops.forEach((o) => Object.assign(db.listasValores.find((l) => l.id === o.id), o.patch));
+  assert.equal(db.listasValores[0].vigenciaHasta, '2026-06-30');
+  assert.equal(prest.valorVigente(db, 'p1', '42.01.01', '2026-06-30').valor, 10000);
+  assert.equal(prest.valorVigente(db, 'p1', '42.01.01', '2026-07-01').valor, 11250);
+  assert.equal(prest.estadoLista(db.listasValores[0], '2026-12-01'), 'historica');
+  assert.equal(prest.estadoLista(db.listasValores[1], '2026-12-01'), 'vigente');
+});
+
+test('prestacional: liquidación con débitos, auditorías y factura en gastos', () => {
+  const db = basePrestacional();
+  db.listasValores[1].estado = 'aprobada';
+  db.listasValores[0].vigenciaHasta = '2026-06-30';
+  db.auditorias = [{ id: 'a1', prestadorId: 'p1', periodo: '2026-08', tipo: 'Compartida', afiliado: 'AF-12345 Juan Pérez', debitos: [{ concepto: 'Día no justificado', importe: 20000 }] }];
+  db.liquidaciones = [{ id: 'q1', prestadorId: 'p1', periodo: '2026-08', tipo: 'Internación', estado: 'Borrador', factura: { tipo: 'Factura B', puntoVenta: '0003', numero: '00001234', fecha: '2026-08-31', importe: 200000 }, lineas: [
+    { fecha: '2026-08-03', afiliado: 'AF-12345 Juan Pérez', codigo: '42.01.01', cantidad: 2, importe: 24000 },
+    { fecha: '2026-08-03', afiliado: 'Juan Pérez AF-12345', codigo: '42.01.01', cantidad: 2, importe: 24000 },
+    { fecha: '2026-08-04', afiliado: 'AF-777 Ana Ruiz', codigo: '34.02.01', cantidad: 1, importe: 28500 },
+    { fecha: '2026-08-05', afiliado: 'AF-777 Ana Ruiz', codigo: 'XX', cantidad: 1, importe: 1000 }
+  ] }];
+  const v = prest.valorizar(db, db.liquidaciones[0]);
+  assert.deepEqual(v.lineas.map((l) => [l.debito, l.motivo]), [[1500, 'Valor superior al convenio'], [24000, 'Prestación duplicada'], [28500, 'Sin autorización previa'], [1000, 'Práctica sin valor en el convenio']]);
+  assert.deepEqual(v.alertas.sinAuditoria, ['AF-777 Ana Ruiz']);
+  assert.equal(v.totales.debitosAuditoria, 20000);
+  assert.ok(prest.opsAprobarLiquidacion(db, 'q1').error);
+  db.auditorias.push({ id: 'a2', prestadorId: 'p1', periodo: '2026-08', tipo: 'Compartida', afiliado: 'Ana Ruiz (AF-777)', debitos: [] });
+  let n = 0;
+  const r = prest.opsAprobarLiquidacion(db, 'q1', { usuario: 'prestaciones', nuevoId: (p) => `${p}_${++n}` });
+  assert.ok(!r.error, r.error);
+  const gasto = r.ops.find((o) => o.op === 'insert' && o.col === 'gastos').rec;
+  assert.equal(gasto.total, r2(77500 - 1500 - 24000 - 28500 - 1000 - 20000));
+  assert.equal(gasto.categoriaId, 'prestaciones');
+  assert.equal(gasto.liquidacionId, 'q1');
+  assert.ok(r.ops.some((o) => o.col === 'proveedores'));
+  assert.ok(r.ops.some((o) => o.col === 'auditorias' && o.id === 'a1'));
+  assert.equal(modelo.puedeEscribir('contable', 'liquidaciones'), false);
+  assert.equal(modelo.puedeEscribir('prestaciones', 'listasValores'), true);
+});

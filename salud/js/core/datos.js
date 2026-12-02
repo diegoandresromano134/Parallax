@@ -22,6 +22,7 @@
     contable: { usuario: 'contable', nombre: 'Contabilidad (demo)', rol: 'contable' },
     rrhh: { usuario: 'rrhh', nombre: 'RR. HH. (demo)', rol: 'rrhh' },
     comercial: { usuario: 'comercial', nombre: 'Comercial (demo)', rol: 'comercial' },
+    prestaciones: { usuario: 'prestaciones', nombre: 'Prestaciones (demo)', rol: 'prestaciones' },
     consulta: { usuario: 'consulta', nombre: 'Solo lectura (demo)', rol: 'consulta' }
   };
 

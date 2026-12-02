@@ -8,12 +8,12 @@
    se ofrece a los roles que pueden verlo.
    ========================================================================== */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./modelo.js'), require('./calculos.js'), require('./rrhh.js'));
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./modelo.js'), require('./calculos.js'), require('./rrhh.js'), require('./prestacional.js'));
   else {
     root.SALUD = root.SALUD || {};
-    root.SALUD.herramientas = factory(root.SALUD.modelo, root.SALUD.calculos, root.SALUD.rrhh);
+    root.SALUD.herramientas = factory(root.SALUD.modelo, root.SALUD.calculos, root.SALUD.rrhh, root.SALUD.prestacional);
   }
-})(typeof self !== 'undefined' ? self : this, function (modelo, calc, rrhh) {
+})(typeof self !== 'undefined' ? self : this, function (modelo, calc, rrhh, prest) {
   'use strict';
 
   const { fechas, r2 } = calc;
@@ -24,7 +24,7 @@
   const SISTEMA = `Sos el asistente de gestión de una empresa de salud argentina que trabaja en medicina prepaga, administración de consultorios médicos y venta de planes de salud. Trabajás exclusivamente dentro de su sistema de gestión contable, administrativa y comercial.
 
 Para qué estás:
-- Responder consultas sobre los datos del sistema: ingresos y egresos, gastos fijos y variables, facturas, cobranzas, saldos de cajas y bancos, flujo de fondos, recursos humanos (legajos, haberes y ausencias), afiliados, planes, CRM y consultorios.
+- Responder consultas sobre los datos del sistema: ingresos y egresos, gastos fijos y variables, facturas, cobranzas, saldos de cajas y bancos, flujo de fondos, recursos humanos (legajos, haberes y ausencias), prestadores y convenios (valores, aumentos, habilitaciones, auditorías y liquidaciones con sus débitos), afiliados, planes, CRM y consultorios.
 - Armar estadísticas y hacer cuentas: comparaciones entre meses, variaciones, promedios, proyecciones, punto de equilibrio, márgenes y escenarios.
 - Dar consejos financieros y de gestión concretos y accionables, basados en los números de la empresa.
 
@@ -370,6 +370,66 @@ Formato de respuesta:
           };
         }).filter((f) => f.ausencias || i.texto).sort((a, b) => b.dias - a.dias);
         return { anio, total: calc.resumenAusencias(aus.filter((a) => personas.some((p) => p.id === a.personalId)), anio), por_persona: filas.slice(0, 40) };
+      }
+    },
+    {
+      name: 'resumen_prestacional',
+      modulo: 'prestacional',
+      etiqueta: 'Revisando la red de prestadores',
+      description: 'Resumen del módulo prestacional: prestadores por tipo, habilitaciones vencidas o por vencer, contratos por vencer, listas de valores pendientes de aprobación, últimos aumentos aprobados por prestador (variación promedio y ponderada), y liquidaciones de facturas (facturado, débitos y porcentaje de débito por prestador en los últimos meses).',
+      input_schema: { type: 'object', properties: { meses: { type: 'integer', description: 'Meses de liquidaciones a considerar (por defecto 6)' } }, additionalProperties: false },
+      run(db, i, ctx) {
+        const hoy = ctx.hoy;
+        const meses = i.meses || 6;
+        const desde = fechas.sumarMeses(fechas.periodo(hoy), -(meses - 1));
+        const nombreP = (id) => prest.nombre(L(db, 'prestadores').find((p) => p.id === id));
+        const porTipo = {};
+        L(db, 'prestadores').filter((p) => p.estado !== 'Baja').forEach((p) => { porTipo[p.tipo] = (porTipo[p.tipo] || 0) + 1; });
+        const liqs = L(db, 'liquidaciones').filter((q) => q.periodo >= desde);
+        const porPrestador = {};
+        liqs.forEach((q) => {
+          const t = q.valorizacion && (q.estado === 'Aprobada' || q.estado === 'Pagada') ? q.valorizacion.totales : prest.valorizar(db, q).totales;
+          const n = nombreP(q.prestadorId);
+          const o = (porPrestador[n] = porPrestador[n] || { facturado: 0, debitos: 0, liquidaciones: 0 });
+          o.facturado = r2(o.facturado + t.facturado); o.debitos = r2(o.debitos + t.debitos); o.liquidaciones += 1;
+        });
+        Object.values(porPrestador).forEach((o) => { o.pct_debito = o.facturado ? Math.round((o.debitos / o.facturado) * 10000) / 100 : 0; });
+        return {
+          prestadores_por_tipo: porTipo,
+          alertas: prest.alertas(db, hoy).map((a) => a.texto),
+          ultimos_aumentos: L(db, 'listasValores').filter((l) => l.estado === 'aprobada' && l.comparativo).sort((a, b) => b.vigenciaDesde.localeCompare(a.vigenciaDesde)).slice(0, 12).map((l) => ({ prestador: nombreP(l.prestadorId), lista: `${l.grupo} v${l.version}`, desde: l.vigenciaDesde, variacion_promedio_pct: l.comparativo.promedioPct, variacion_ponderada_pct: l.comparativo.ponderadoPct, items_suben: l.comparativo.subieron, items_bajan: l.comparativo.bajaron })),
+          pendientes_de_aprobar: L(db, 'listasValores').filter((l) => l.estado === 'pendiente').map((l) => ({ prestador: nombreP(l.prestadorId), lista: `${l.grupo} v${l.version}`, desde: l.vigenciaDesde, variacion_promedio_pct: l.comparativo ? l.comparativo.promedioPct : null })),
+          liquidaciones_desde: desde,
+          liquidaciones_por_prestador: porPrestador
+        };
+      }
+    },
+    {
+      name: 'valor_convenio',
+      modulo: 'prestacional',
+      etiqueta: 'Buscando valores de convenio',
+      description: 'Valor de convenio vigente de una práctica (por código o por texto de la descripción) en un prestador, en una fecha, con la evolución del valor en las versiones aprobadas y su variación porcentual.',
+      input_schema: { type: 'object', properties: { prestador: { type: 'string', description: 'Nombre o parte del nombre del prestador' }, practica: { type: 'string', description: 'Código o texto de la descripción' }, fecha: { type: 'string', description: 'AAAA-MM-DD, por defecto hoy' } }, required: ['prestador', 'practica'], additionalProperties: false },
+      run(db, i, ctx) {
+        const ps = L(db, 'prestadores').filter((p) => coincide(i.prestador, p.razonSocial, p.nombreFantasia, p.codigo)).slice(0, 3);
+        if (!ps.length) return { error: 'No encontré ese prestador.' };
+        const fecha = i.fecha || ctx.hoy;
+        return {
+          resultados: ps.map((p) => {
+            const listas = prest.listasDe(db, p.id).filter((l) => l.estado === 'aprobada').sort((a, b) => a.vigenciaDesde.localeCompare(b.vigenciaDesde));
+            const codigos = new Set();
+            listas.forEach((l) => (l.items || []).forEach((it) => { if (prest.normCodigo(it.codigo) === prest.normCodigo(i.practica) || coincide(i.practica, it.descripcion)) codigos.add(prest.normCodigo(it.codigo)); }));
+            return {
+              prestador: prest.nombre(p),
+              practicas: Array.from(codigos).slice(0, 5).map((c) => {
+                const v = prest.valorVigente(db, p.id, c, fecha);
+                let previo = null;
+                const evolucion = listas.map((l) => { const it = (l.items || []).find((x) => prest.normCodigo(x.codigo) === c); if (!it) return null; const e = { lista: `${l.grupo} v${l.version}`, desde: l.vigenciaDesde, valor: it.valor, variacion_pct: previo ? Math.round((it.valor / previo - 1) * 10000) / 100 : null }; previo = it.valor; return e; }).filter(Boolean);
+                return { codigo: c, descripcion: v ? v.item.descripcion : (evolucion.length ? '' : ''), valor_vigente: v ? v.valor : null, lista_vigente: v ? `${v.lista.grupo} v${v.lista.version}` : null, requiere_autorizacion: v ? !!v.item.requiereAutorizacion : null, evolucion };
+              })
+            };
+          })
+        };
       }
     },
     {

@@ -7,12 +7,12 @@
    semilla → mismos datos). Todos los nombres son inventados.
    ========================================================================== */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./modelo.js'), require('./calculos.js'));
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./modelo.js'), require('./calculos.js'), require('./prestacional.js'));
   else {
     root.SALUD = root.SALUD || {};
-    root.SALUD.demo = factory(root.SALUD.modelo, root.SALUD.calculos);
+    root.SALUD.demo = factory(root.SALUD.modelo, root.SALUD.calculos, root.SALUD.prestacional);
   }
-})(typeof self !== 'undefined' ? self : this, function (modelo, calc) {
+})(typeof self !== 'undefined' ? self : this, function (modelo, calc, prest) {
   'use strict';
 
   const { fechas, r2 } = calc;
@@ -171,6 +171,143 @@
       }
       db.ausencias.push(aus);
     }
+  }
+
+  /* ---------- Módulo prestacional: prestadores, convenios, valores, auditorías y liquidaciones ----------
+     Usa su propio generador de números para no alterar el resto de la demostración. */
+  function prestacionalDemo(db, { hoy, semilla, id, ts, P, actual }) {
+    const rnd = rng(semilla + 11);
+    const ent = (a, b) => a + Math.floor(rnd() * (b - a + 1));
+    const pick = (arr) => arr[Math.floor(rnd() * arr.length)];
+    const primero = (mesesAtras) => `${fechas.sumarMeses(actual, -mesesAtras)}-01`;
+    const AMB = [['42.01.01', 'Consulta médica en consultorio', 18000], ['42.01.02', 'Consulta en guardia', 24000], ['17.01.01', 'Electrocardiograma', 12000], ['18.01.01', 'Ergometría', 45000], ['34.02.01', 'Ecografía abdominal', 38000], ['34.02.05', 'Ecografía ginecológica', 34000], ['32.01.01', 'Radiografía de tórax (frente y perfil)', 16000], ['34.03.01', 'Tomografía computada de cerebro', 120000, true], ['34.04.01', 'Resonancia magnética de rodilla', 210000, true], ['25.01.01', 'Kinesiología (sesión)', 9000]];
+    const LAB = [['66.01.01', 'Hemograma completo', 6500], ['66.01.02', 'Glucemia', 3200], ['66.01.03', 'Perfil lipídico', 9800], ['66.01.04', 'Uremia', 3100], ['66.01.05', 'Creatininemia', 3300], ['66.01.10', 'TSH', 8900], ['66.01.11', 'T4 libre', 9100], ['66.01.20', 'Urocultivo', 7500], ['66.01.21', 'Orina completa', 4200], ['66.01.30', 'Hemoglobina glicosilada', 11200], ['66.01.40', 'PCR ultrasensible', 9600], ['66.01.50', 'Vitamina D', 22000, true]];
+    const IMG = [['32.01.01', 'Radiografía de tórax (frente y perfil)', 16000], ['32.01.05', 'Radiografía de columna lumbar', 21000], ['34.02.01', 'Ecografía abdominal', 38000], ['34.02.05', 'Ecografía ginecológica', 34000], ['34.02.10', 'Ecografía Doppler de miembros', 62000], ['34.03.01', 'Tomografía computada de cerebro', 120000, true], ['34.03.05', 'Tomografía de abdomen y pelvis', 185000, true], ['34.04.01', 'Resonancia magnética de rodilla', 210000, true], ['34.04.05', 'Resonancia magnética de columna', 240000, true], ['36.01.01', 'Mamografía bilateral', 41000]];
+    const INT = [['M001', 'Día de internación clínica', 420000], ['M002', 'Día de terapia intensiva', 1100000], ['M003', 'Día de unidad coronaria', 950000], ['M010', 'Módulo parto normal', 1400000], ['M011', 'Módulo cesárea', 1900000], ['M020', 'Módulo apendicectomía', 2300000], ['M021', 'Módulo colecistectomía laparoscópica', 3100000]];
+    const ODO = [['01.01', 'Consulta odontológica y fichado', 15000], ['02.01', 'Obturación simple', 22000], ['03.01', 'Tratamiento de conducto (unirradicular)', 68000], ['05.01', 'Limpieza y profilaxis', 18000], ['09.01', 'Radiografía periapical', 6000]];
+    const MED = [['42.01.01', 'Consulta médica en consultorio', 18000], ['42.01.05', 'Consulta a domicilio', 32000], ['17.01.01', 'Electrocardiograma', 12000]];
+
+    db.prestadores = []; db.habilitaciones = []; db.contratosPrest = []; db.listasValores = []; db.legalesPrest = []; db.auditorias = []; db.liquidaciones = [];
+    const pre = (o) => { const p = Object.assign({ id: id('pre'), estado: 'Activo', condicionIva: 'Exento', provincia: 'CABA', planes: ['Integral', 'Plus'], contacto: {}, notas: '', creadoEn: ts }, o); db.prestadores.push(p); return p; };
+    const sanatorio = pre({ codigo: 'PR-0001', tipo: 'Sanatorio', razonSocial: 'Sanatorio del Parque S.A. (demo)', nombreFantasia: 'Sanatorio del Parque (demo)', cuit: '30712345671', condicionIva: 'Responsable Inscripto', complejidad: 'Alta', camas: 180, zona: 'CABA', domicilio: 'Av. Rivadavia 5800', localidad: 'Caballito', cp: 'C1406', contacto: { telefono: '011 4555-0100', email: 'convenios@sanatorio-demo.com.ar', emailFacturacion: 'facturacion@sanatorio-demo.com.ar', responsable: 'Lic. Marta Giménez' }, proveedorId: P.sanatorio.id, planes: ['Esencial', 'Integral', 'Plus', 'Corporativo'] });
+    const clinica = pre({ codigo: 'PR-0002', tipo: 'Clínica', razonSocial: 'Clínica San Martín S.R.L. (demo)', nombreFantasia: 'Clínica San Martín (demo)', cuit: '30709876542', complejidad: 'Media', camas: 60, zona: 'AMBA Oeste', domicilio: 'Av. San Martín 2140', localidad: 'Ramos Mejía', partido: 'La Matanza', provincia: 'Buenos Aires', cp: 'B1704', contacto: { telefono: '011 4654-2200', email: 'prestaciones@clinica-demo.com.ar' }, proveedorId: P.clinica.id });
+    const hospital = pre({ codigo: 'PR-0003', tipo: 'Hospital', razonSocial: 'Hospital Privado del Oeste (demo)', cuit: '30700011122', complejidad: 'Alta', camas: 240, zona: 'AMBA Oeste', domicilio: 'Av. Gaona 3500', localidad: 'Haedo', partido: 'Morón', provincia: 'Buenos Aires', estado: 'En alta' });
+    const laboratorio = pre({ codigo: 'PR-0004', tipo: 'Clínica', razonSocial: 'Laboratorio Diagnóstico Sur S.A. (demo)', nombreFantasia: 'Laboratorio Diagnóstico Sur (demo)', cuit: '30715551113', domicilio: 'Av. Mitre 1500', localidad: 'Avellaneda', partido: 'Avellaneda', provincia: 'Buenos Aires', proveedorId: P.laboratorio.id, contacto: { telefono: '011 4201-3300', email: 'convenios@labsur-demo.com.ar' } });
+    const imagenes = pre({ codigo: 'PR-0005', tipo: 'Clínica', razonSocial: 'Centro de Imágenes Norte S.A. (demo)', nombreFantasia: 'Centro de Imágenes Norte (demo)', cuit: '30716662224', domicilio: 'Av. Cabildo 2200', localidad: 'Belgrano', cp: 'C1428', proveedorId: P.imagenes.id });
+    const farmacia = pre({ codigo: 'PR-0006', tipo: 'Red de Farmacia', razonSocial: 'Red de Farmacias Integral (demo)', cuit: '30717773335', condicionIva: 'Responsable Inscripto', zona: 'AMBA', domicilio: 'Av. Corrientes 3800', localidad: 'Almagro', proveedorId: P.farmacia.id, notas: 'Red de 48 farmacias adheridas. Dispensa con validación en línea.' });
+    const odonto = pre({ codigo: 'PR-0007', tipo: 'Red de Odontología', razonSocial: 'Red Odontológica Sonrisa S.R.L. (demo)', nombreFantasia: 'Red Odontológica Sonrisa (demo)', cuit: '30718884446', zona: 'CABA y AMBA', domicilio: 'Av. Santa Fe 2900', localidad: 'Palermo' });
+    const medico = pre({ codigo: 'PR-0008', tipo: 'Médico Particular', especialidad: 'Clínica médica', matricula: 'MN 77.310', razonSocial: 'Dr. Ricardo Paz', cuit: '20251112227', condicionIva: 'Monotributo', domicilio: 'Thames 1450', localidad: 'Palermo', proveedorId: P.medico.id, planes: ['Integral', 'Plus'] });
+    pre({ codigo: 'PR-0009', tipo: 'Médico Particular', especialidad: 'Pediatría', matricula: 'MN 102.441', razonSocial: 'Dra. Florencia Ocampo', cuit: '27281113338', condicionIva: 'Monotributo', domicilio: 'Gascón 980', localidad: 'Almagro', estado: 'Activo' });
+
+    // Habilitaciones
+    const hab = (p, tipo, numero, organismo, otorgada, vence, extra = {}) => db.habilitaciones.push(Object.assign({ id: id('hab'), prestadorId: p.id, tipo, numero, organismo, expediente: '', fechaOtorgamiento: otorgada, vencimiento: vence, domicilio: p.domicilio, localidad: p.localidad, provincia: p.provincia, alcance: '', documentoId: null, origen: 'manual', revisar: false, observaciones: '', creadoEn: ts }, extra));
+    hab(sanatorio, 'Habilitación sanitaria (Ministerio de Salud)', 'DI-2022-1180', 'Ministerio de Salud de la Ciudad', '2022-03-14', '2027-03-14', { alcance: 'Internación general, terapia intensiva de adultos, unidad coronaria, quirófanos (6), guardia 24 h.', origen: 'ia' });
+    hab(sanatorio, 'Inscripción en la Superintendencia de Servicios de Salud', 'RNP 1-2345-6', 'Superintendencia de Servicios de Salud', '2021-08-01', '');
+    hab(sanatorio, 'Seguro de mala praxis', 'Póliza 778.120', 'Aseguradora de ejemplo', fechas.sumarDias(hoy, -330), fechas.sumarDias(hoy, 35));
+    hab(clinica, 'Habilitación sanitaria (Ministerio de Salud)', 'HS-4471/2021', 'Ministerio de Salud de la Provincia de Buenos Aires', '2021-06-10', fechas.sumarDias(hoy, 22), { alcance: 'Internación clínica y quirúrgica (60 camas), consultorios externos.' });
+    hab(clinica, 'Habilitación municipal', 'HM-88123', 'Municipio de La Matanza', '2020-02-01', '2028-02-01');
+    hab(hospital, 'Habilitación sanitaria (Ministerio de Salud)', 'HS-1002/2019', 'Ministerio de Salud de la Provincia de Buenos Aires', '2019-04-01', '2029-04-01');
+    hab(laboratorio, 'Habilitación de servicio o unidad', 'LAB-3312', 'Ministerio de Salud de la Provincia de Buenos Aires', '2023-01-15', '2028-01-15', { alcance: 'Laboratorio de análisis clínicos de alta complejidad.' });
+    hab(imagenes, 'Habilitación de servicio o unidad', 'DIM-2290', 'Autoridad Regulatoria Nuclear / Ministerio de Salud', '2022-09-01', '2027-09-01', { alcance: 'Tomografía, resonancia, radiología, ecografía y mamografía.' });
+    hab(farmacia, 'Habilitación de farmacia', 'FAR-55012', 'Ministerio de Salud de la Ciudad', '2018-05-20', fechas.sumarDias(hoy, -12), { observaciones: 'Vencida: pedir la renovación.' });
+    hab(odonto, 'Habilitación municipal', 'HM-30455', 'Gobierno de la Ciudad', '2024-02-01', '2029-02-01');
+    hab(medico, 'Matrícula profesional', 'MN 77.310', 'Ministerio de Salud de la Nación', '2008-03-01', '2027-12-31');
+    hab(medico, 'Seguro de mala praxis', 'Póliza 10-445', 'Aseguradora de ejemplo', fechas.sumarDias(hoy, -200), fechas.sumarDias(hoy, 165));
+
+    // Contratos
+    const ctr = (p, o) => db.contratosPrest.push(Object.assign({ id: id('ctr'), prestadorId: p.id, numero: '', estado: 'Vigente', modalidad: 'Por prestación (nomenclador)', objeto: '', vigenciaDesde: '2025-01-01', vigenciaHasta: '2027-12-31', renovacionAutomatica: true, preavisoDias: 60, plazoPagoDias: 30, plazoPresentacionDias: 10, topeMensual: 0, actualizacion: 'Ajuste trimestral según acuerdo de partes, con referencia al índice de precios al consumidor (INDEC).', observaciones: '', documentoId: null, origen: 'manual', revisar: false, adendas: [], creadoEn: ts }, o));
+    ctr(sanatorio, { numero: 'C-2025/014', modalidad: 'Mixta', objeto: 'Internación por módulos y prestaciones ambulatorias por nomenclador.', plazoPagoDias: 45, plazoPresentacionDias: 15, adendas: [{ fecha: fechas.sumarDias(hoy, -180), detalle: 'Incorporación de la unidad coronaria', documentoId: null }] });
+    ctr(clinica, { numero: 'C-2024/031', modalidad: 'Mixta', vigenciaDesde: '2024-03-01', vigenciaHasta: fechas.sumarDias(hoy, 50), renovacionAutomatica: false, preavisoDias: 30 });
+    ctr(hospital, { numero: 'C-2026/007', estado: 'En negociación', vigenciaDesde: fechas.sumarDias(hoy, 30), vigenciaHasta: '', objeto: 'Alta complejidad y trasplantes.' });
+    ctr(laboratorio, { numero: 'C-2025/002', objeto: 'Análisis clínicos ambulatorios.', plazoPagoDias: 30 });
+    ctr(imagenes, { numero: 'C-2025/003', objeto: 'Diagnóstico por imágenes ambulatorio.', plazoPagoDias: 30 });
+    ctr(farmacia, { numero: 'C-2023/020', modalidad: 'Por prestación (nomenclador)', objeto: 'Dispensa de medicamentos con descuento según plan.', plazoPagoDias: 20 });
+    ctr(odonto, { numero: 'C-2026/011', modalidad: 'Por cápita', objeto: 'Odontología general por cápita.', vigenciaDesde: '2026-01-01' });
+    ctr(medico, { numero: 'C-2025/040', objeto: 'Consultas en consultorio y a domicilio.', plazoPagoDias: 15 });
+
+    // Listas de valores: tres versiones (hace 12, 6 y 2 meses) y una pendiente en el sanatorio
+    const factor = (base, pct) => Math.round(base * (1 + pct / 100) / 10) * 10;
+    const versiones = (p, grupo, items, aumentos, pendiente) => {
+      let valores = items.map(([c, d, v, aut]) => ({ codigo: c, descripcion: d, valor: Math.round(v / aumentos.reduce((f, a) => f * (1 + a / 100), 1) / 10) * 10, ambito: grupo.includes('nternac') ? 'Internación' : 'Ambulatorio', tipo: grupo.includes('nternac') ? (c === 'M001' || c === 'M002' || c === 'M003' ? 'Día de internación' : 'Módulo') : 'Práctica', requiereAutorizacion: !!aut }));
+      const desdes = [primero(12), primero(6), primero(2)];
+      let anterior = null;
+      desdes.forEach((desde, k) => {
+        if (k > 0) valores = valores.map((it) => Object.assign({}, it, { valor: factor(it.valor, aumentos[k - 1] + (rnd() - 0.5) * 4) }));
+        const l = { id: id('lst'), prestadorId: p.id, grupo, version: k + 1, estado: 'aprobada', vigenciaDesde: desde, vigenciaHasta: desdes[k + 1] ? fechas.sumarDias(desdes[k + 1], -1) : null, items: valores.map((x) => Object.assign({}, x)), documentoId: null, origen: k === 2 ? 'planilla' : 'manual', conIA: k === 2, confianza: 'alta', observaciones: '', aprobadaPor: 'prestaciones', aprobadaEn: `${desde}T12:00:00.000Z`, creadoEn: ts };
+        l.comparativo = anterior ? Object.assign({ contraId: anterior.id }, prest.comparar(anterior, l).resumen) : null;
+        db.listasValores.push(l);
+        anterior = l;
+      });
+      if (pendiente) {
+        const items2 = anterior.items.map((it) => Object.assign({}, it, { valor: factor(it.valor, pendiente + (rnd() - 0.5) * 6) }));
+        items2.push({ codigo: items === INT ? 'M030' : '34.05.01', descripcion: items === INT ? 'Módulo internación domiciliaria (día)' : 'PET-TC', valor: items === INT ? 180000 : 650000, ambito: items === INT ? 'Internación' : 'Ambulatorio', tipo: 'Módulo', requiereAutorizacion: true });
+        const l = { id: id('lst'), prestadorId: p.id, grupo, version: 4, estado: 'pendiente', vigenciaDesde: primero(-1), vigenciaHasta: null, items: items2, documentoId: null, origen: 'planilla', conIA: true, confianza: 'alta', observaciones: 'Planilla enviada por el prestador con el aumento del próximo mes.', creadoEn: ts };
+        l.comparativo = Object.assign({ contraId: anterior.id }, prest.comparar(anterior, l).resumen);
+        db.listasValores.push(l);
+      }
+    };
+    versiones(sanatorio, 'Valores ambulatorios', AMB, [12, 9.5]);
+    versiones(sanatorio, 'Módulos de internación', INT, [11, 9], 8.5);
+    versiones(clinica, 'Valores generales', AMB.slice(0, 8), [13, 10]);
+    versiones(laboratorio, 'Valores generales', LAB, [12, 9.5]);
+    versiones(imagenes, 'Valores generales', IMG, [11.5, 9]);
+    versiones(odonto, 'Valores generales', ODO, [10, 8]);
+    versiones(medico, 'Honorarios', MED, [12, 10]);
+
+    // Legales con el sanatorio
+    const fl = fechas.sumarDias(hoy, -40);
+    const cd = { id: id('lgp'), prestadorId: sanatorio.id, fecha: fl, sentido: 'recibido', medio: 'Carta documento', numero: 'CD 845512330', asunto: 'Aumento de valores', estado: 'Respondido', plazo: fechas.sumarDias(fl, 10), resumen: 'Notifica que a partir del mes próximo actualizará los módulos de internación un 8,5 % conforme la cláusula de actualización del contrato, y adjunta la planilla de valores.', archivoId: null, creadoEn: ts };
+    db.legalesPrest.push(cd, { id: id('lgp'), prestadorId: sanatorio.id, fecha: fechas.sumarDias(fl, 6), sentido: 'enviado', medio: 'Nota formal', numero: '', asunto: 'Aumento de valores', estado: 'Entregado', respondeA: cd.id, resumen: 'Se toma conocimiento. La nueva lista queda sujeta a revisión y aprobación de Prestaciones; se propone reunión para revisar los módulos de terapia intensiva.', archivoId: null, creadoEn: ts });
+    db.legalesPrest.push({ id: id('lgp'), prestadorId: clinica.id, fecha: fechas.sumarDias(hoy, -15), sentido: 'enviado', medio: 'Carta documento', numero: 'CD 845519901', asunto: 'Renovación', estado: 'Entregado', plazo: fechas.sumarDias(hoy, 15), resumen: 'Se comunica la intención de renovar el contrato que vence próximamente y se solicita la habilitación sanitaria actualizada.', archivoId: null, creadoEn: ts });
+
+    // Liquidaciones aprobadas (laboratorio e imágenes, dos meses), enlazadas con su factura en gastos
+    const liquidar = (p, proveedor, items, periodo, n) => {
+      const g = db.gastos.find((x) => x.proveedorId === proveedor.id && x.periodo === periodo && !x.liquidacionId);
+      const lineas = [];
+      for (let k = 0; k < n; k++) {
+        const [cod, desc] = pick(items);
+        const v = prest.valorVigente(db, p.id, cod, `${periodo}-15`);
+        const cant = 1;
+        let imp = v ? v.valor * cant : 5000;
+        if (rnd() < 0.08) imp = Math.round(imp * 1.12);
+        const af = db.afiliados[ent(0, Math.min(400, db.afiliados.length - 1))];
+        lineas.push({ fecha: `${periodo}-${String(ent(1, 27)).padStart(2, '0')}`, afiliado: af ? `${af.numero} · ${af.apellido}, ${af.nombre}` : 'AF-000', codigo: cod, descripcion: desc, cantidad: cant, importe: imp, autorizacion: v && v.item.requiereAutorizacion ? (rnd() < 0.9 ? `AUT-${ent(10000, 99999)}` : '') : '' });
+      }
+      lineas.push(Object.assign({}, lineas[0])); // un duplicado
+      lineas.push({ fecha: `${periodo}-20`, afiliado: lineas[1].afiliado, codigo: '99.99.99', descripcion: 'Práctica no convenida', cantidad: 1, importe: 15000, autorizacion: '' });
+      const q = { id: id('liq'), prestadorId: p.id, periodo, tipo: 'Ambulatorio', estado: 'Borrador', factura: { tipo: 'Factura B', puntoVenta: '0004', numero: String(ent(10000, 99999)).padStart(8, '0'), fecha: fechas.sumarDias(`${fechas.sumarMeses(periodo, 1)}-01`, 4), importe: 0 }, lineas, documentoId: null, observaciones: '', creadoEn: ts };
+      db.liquidaciones.push(q);
+      const v = prest.valorizar(db, q);
+      q.factura.importe = v.totales.facturado;
+      q.estado = 'Aprobada';
+      q.aprobadaPor = 'prestaciones';
+      q.aprobadaEn = `${q.factura.fecha}T15:00:00.000Z`;
+      q.valorizacion = { totales: v.totales, ajustes: v.ajustes, lineas: v.lineas.map((l) => ({ indice: l.indice, valorUnitario: l.valorUnitario, importeConvenio: l.importeConvenio, debito: l.debito, motivo: l.motivo, listaNombre: l.listaNombre })), forzada: false };
+      if (g) {
+        Object.assign(g, { neto: v.totales.aLiquidar, iva: 0, total: v.totales.aLiquidar, percepciones: 0, origen: 'liquidacion', liquidacionId: q.id, tipoComprobante: 'Factura B', puntoVenta: q.factura.puntoVenta, numero: q.factura.numero, detalle: `Liquidación ambulatorio ${periodo} · débitos ${v.totales.pctDebito} %` });
+        db.movimientos.filter((m) => m.gastoId === g.id).forEach((m) => { m.importe = g.total; });
+        q.gastoId = g.id;
+      }
+    };
+    [2, 1].forEach((m) => { const per = fechas.sumarMeses(actual, -m); liquidar(laboratorio, P.laboratorio, LAB, per, 60); liquidar(imagenes, P.imagenes, IMG, per, 30); });
+
+    // Internación del sanatorio del mes pasado, en revisión: falta una auditoría compartida
+    const per = fechas.sumarMeses(actual, -1);
+    const afs = db.afiliados.filter((a) => a.estado === 'activo').slice(30, 34);
+    const nombreAf = (a) => `${a.numero} · ${a.apellido}, ${a.nombre}`;
+    const internaciones = [[afs[0], [['M001', 4], ['M002', 2]]], [afs[1], [['M011', 1], ['M001', 2]]], [afs[2], [['M021', 1], ['M001', 1]]], [afs[3], [['M003', 3], ['M001', 3]]]];
+    const lineasInt = [];
+    internaciones.forEach(([af, prs], k) => prs.forEach(([cod, cant]) => {
+      const v = prest.valorVigente(db, sanatorio.id, cod, `${per}-10`);
+      lineasInt.push({ fecha: `${per}-${String(5 + k * 5).padStart(2, '0')}`, afiliado: nombreAf(af), codigo: cod, descripcion: v ? v.item.descripcion : '', cantidad: cant, importe: v ? v.valor * cant * (k === 3 && cod === 'M003' ? 1.06 : 1) : 0, autorizacion: `AUT-${ent(10000, 99999)}` });
+    }));
+    const aud = (o) => db.auditorias.push(Object.assign({ id: id('aud'), prestadorId: sanatorio.id, periodo: per, ambito: 'Internación', auditor: 'Dr. Andrés Bianchi', auditorPrestador: 'Dra. Paula Arias', resultado: 'Conforme', hallazgos: '', observaciones: '', debitos: [], actaId: null, liquidacionId: null, creadoEn: ts }, o));
+    aud({ tipo: 'Compartida', fecha: `${per}-12`, afiliado: nombreAf(afs[0]), internacion: { ingreso: `${per}-05`, egreso: `${per}-11`, diagnostico: 'Neumonía de la comunidad', diasFacturados: 6, diasReconocidos: 5 }, resultado: 'Con observaciones', hallazgos: 'Un día de terapia intensiva sin criterio de internación en UTI según la historia clínica: se reconoce como internación clínica.', debitos: [{ codigo: 'M002', concepto: '1 día de UTI reconocido como clínica', importe: 680000, motivo: 'Días de internación no justificados' }] });
+    aud({ tipo: 'Compartida', fecha: `${per}-14`, afiliado: nombreAf(afs[1]), internacion: { ingreso: `${per}-10`, egreso: `${per}-12`, diagnostico: 'Cesárea programada', diasFacturados: 2, diasReconocidos: 2 } });
+    aud({ tipo: 'Compartida', fecha: `${per}-18`, afiliado: nombreAf(afs[2]), internacion: { ingreso: `${per}-15`, egreso: `${per}-16`, diagnostico: 'Colecistitis litiásica', diasFacturados: 1, diasReconocidos: 1 } });
+    aud({ tipo: 'Terreno', fecha: `${per}-22`, afiliado: nombreAf(afs[3]), auditorPrestador: '', internacion: { ingreso: `${per}-20`, egreso: '', diagnostico: 'Síndrome coronario agudo', diasFacturados: 3, diasReconocidos: 3 }, hallazgos: 'Visita en unidad coronaria: evolución favorable, se prevé pase a sala general en 48 h.' });
+    aud({ tipo: 'Terreno', prestadorId: clinica.id, fecha: fechas.sumarDias(hoy, -6), periodo: actual, ambito: 'Ambulatorio', afiliado: '', auditorPrestador: '', internacion: null, resultado: 'Con observaciones', hallazgos: 'Control de consultorios externos: falta la señalización de accesibilidad y se constató demora en la entrega de turnos de ecografía.' });
+    db.liquidaciones.push({ id: id('liq'), prestadorId: sanatorio.id, periodo: per, tipo: 'Internación', estado: 'En revisión', factura: { tipo: 'Factura A', puntoVenta: '0007', numero: String(ent(10000, 99999)).padStart(8, '0'), fecha: fechas.sumarDias(`${actual}-01`, 3), importe: Math.round(lineasInt.reduce((s, l) => s + l.importe, 0)) }, lineas: lineasInt, documentoId: null, observaciones: '', creadoEn: ts });
   }
 
   function generar({ hoy = fechas.hoy(), semilla = 20261 } = {}) {
@@ -546,6 +683,7 @@
     ].forEach(([titulo, d, prioridad], i) => db.tareas.push({ id: id('tar'), titulo, fecha: fechas.sumarDias(hoy, d), prioridad, hecha: false, asignado: i % 2 ? 'Administración' : 'Dirección', relacion: null, notas: '', creadoEn: ts }));
     db.tareas.push({ id: id('tar'), titulo: 'Conciliar el resumen bancario del mes pasado', fecha: fechas.sumarDias(hoy, -9), prioridad: 'media', hecha: true, asignado: 'Contabilidad', relacion: null, notas: '', creadoEn: ts });
 
+    if (prest) prestacionalDemo(db, { hoy, semilla, id, ts, P, actual });
     return db;
   }
 

@@ -45,6 +45,13 @@ Tablero que se adapta al rol: ingresos, egresos, resultado, **siniestralidad**, 
 - **Convenios y plantillas.** Convenios de **Sanidad (FATSA)** —CCT 122/75, 108/75, 103/75 y 459/06— y Comercio 130/75, **todos editables**: categorías y básicos, escala de vacaciones, licencias especiales, período de prueba y adicional por antigüedad. Arrancan con los mínimos de la Ley de Contrato de Trabajo (el convenio solo puede mejorarlos): completalos con el texto y las escalas vigentes. Se pueden agregar otros convenios. Las **plantillas legales** también se editan (texto con datos entre llaves que se completan solos) y se pueden crear nuevas.
 - **Recibos de haberes.** Un recibo por persona y período (mensual, SAC, vacaciones, liquidación final) con bruto, aportes, neto, contribuciones y costo, calculados con las tasas configuradas y corregibles con el recibo real. **PDF adjunto** a cada recibo; **subida masiva** de PDFs que reconoce a cada persona por DNI, CUIL, legajo o apellido en el nombre del archivo; control de firma; y **contabilización** del mes en gastos (haberes netos y cargas sociales F.931) para que el costo entre en el resultado y en el flujo de fondos.
 
+### Prestacional
+- **Prestadores y convenios.** Alta con **tipo editable** (Sanatorio, Clínica, Hospital, Red de Farmacia, Red de Odontología, Médico Particular y los que se agreguen) y **especialidad obligatoria** para el Médico Particular. Legajo con datos, domicilio, contacto, pago y cartilla; **habilitaciones** leídas con IA desde el archivo o la foto (tipo, número, organismo, fechas y domicilio), que completan el legajo solas; **contratos** leídos con IA (vigencia, renovación, preaviso, plazos de pago y de presentación, cláusula de actualización) y adendas; **legales** (cartas documento, telegramas y notificaciones formales con su copia).
+- **Valores con histórico.** Se sube la planilla de valores (Excel, CSV, PDF o foto) y la IA la convierte en una tabla; queda como versión **pendiente** con el **comparativo automático ítem por ítem** contra la vigente (porcentaje exacto, nuevos, eliminados, promedio, mediana, ponderado por consumo e impacto mensual). Al aprobarla pasa a vigente y la anterior queda en el histórico. Aumento general por porcentaje, informe imprimible y consulta del valor vigente a cualquier fecha.
+- **Auditorías** de terreno y compartidas, vinculadas al prestador y al período de facturación, con débitos y acta firmada.
+- **Liquidación de facturas** (ambulatorio e internación): el detalle se sube (IA), se pega desde Excel o se carga a mano; cada prestación se valoriza con el **valor de convenio aprobado vigente a su fecha** y se calculan los débitos (valor superior, sin convenio, sin autorización, duplicados y auditorías). Las internaciones necesitan su auditoría compartida. Al aprobarla, la factura neta de débitos pasa a **Facturas de gastos** para pagarla y entra en el costo prestacional y la siniestralidad.
+- Detalle técnico (estructura de datos, flujo de la IA, componentes y endpoints): [docs/prestacional-convenios.md](docs/prestacional-convenios.md).
+
 ### Comercial
 - **CRM.** Tablero por etapas con arrastrar y soltar (nuevo, contactado, cotización, negociación, ganado, perdido), lista, valor mensual y pipeline ponderado, asesor, próxima acción con fecha, historial de actividades (llamadas, WhatsApp, reuniones, cotizaciones), motivos de pérdida, meta mensual de cápitas y **alta del afiliado** desde la oportunidad ganada.
 - **Afiliados.** Padrón de titulares, grupos familiares y convenios corporativos; cuota calculada por **franja de edad** con bonificaciones; altas, bajas con motivo, suspensiones; cuenta corriente y deuda.
@@ -65,13 +72,14 @@ Tablero que se adapta al rol: ingresos, egresos, resultado, **siniestralidad**, 
 
 ## Roles
 
-| Rol | Finanzas | Recursos humanos | Comercial | Modifica | Usuarios y configuración |
-|---|---|---|---|---|---|
-| Dirección y administración | ✔ | Ve los legajos completos (no los modifica) | ✔ | ✔ | ✔ |
-| Contabilidad y finanzas | ✔ | Ve los legajos sin datos de salud; carga recibos | ✔ | ✔ | — |
-| Recursos humanos | — | **Crea y modifica los legajos**, salud y certificados | — | ✔ | — |
-| Comercial y ventas | — | — | ✔ | ✔ | — |
-| Solo lectura | ✔ | — | ✔ | — | — |
+| Rol | Finanzas | Recursos humanos | Prestacional | Comercial | Modifica | Usuarios y configuración |
+|---|---|---|---|---|---|---|
+| Dirección y administración | ✔ | Ve los legajos completos (no los modifica) | ✔ | ✔ | ✔ | ✔ |
+| Contabilidad y finanzas | ✔ | Ve los legajos sin datos de salud; carga recibos | Solo ve | ✔ | ✔ | — |
+| Recursos humanos | — | **Crea y modifica los legajos**, salud y certificados | — | — | ✔ | — |
+| Prestaciones y auditoría médica | — | — | ✔ | — | ✔ | — |
+| Comercial y ventas | — | — | — | ✔ | ✔ | — |
+| Solo lectura | ✔ | — | Solo ve | ✔ | — | — |
 
 El servidor envía a cada usuario solo los datos de sus módulos y rechaza cualquier cambio fuera de ellos. Los archivos adjuntos siguen el mismo permiso (un recibo de haberes solo lo descarga quien ve Personal).
 
@@ -125,7 +133,7 @@ Mientras un medio no esté configurado, los códigos de ese medio se escriben en
 
 ### Modo demostración (sin servidor)
 
-Publicando esta carpeta en un servidor estático cualquiera (por ejemplo GitHub Pages) y abriendo `index.html`, el sistema funciona con datos de ejemplo guardados en el navegador y permite entrar con cada rol para ver qué muestra a cada área (usuarios `direccion`, `contable`, `rrhh`, `comercial` o `consulta`, contraseña `demo1234`; el código de verificación se muestra en la pantalla). El asistente de IA necesita el servidor.
+Publicando esta carpeta en un servidor estático cualquiera (por ejemplo GitHub Pages) y abriendo `index.html`, el sistema funciona con datos de ejemplo guardados en el navegador y permite entrar con cada rol para ver qué muestra a cada área (usuarios `direccion`, `contable`, `rrhh`, `prestaciones`, `comercial` o `consulta`, contraseña `demo1234`; el código de verificación se muestra en la pantalla). El asistente de IA necesita el servidor.
 
 ### Publicarlo en internet
 
@@ -182,6 +190,7 @@ salud/
   js/core/modelo.js             Colecciones, módulos, roles, permisos y configuración inicial
   js/core/calculos.js           Motor de cálculos (navegador, servidor y asistente)
   js/core/rrhh.js               Convenios (Sanidad y otros) y plantillas legales
+  js/core/prestacional.js       Prestadores: valor vigente, comparativos, valorización y aprobaciones
   js/core/demo.js               Datos de demostración (12 meses, empresa ficticia)
   js/core/datos.js              Datos, sesión y archivos en el navegador (servidor o demo)
   js/ayudantes.js · graficos.js Formatos, adjuntos, Markdown y gráficos SVG
@@ -190,6 +199,9 @@ salud/
   js/app.js                     Enrutador y armazón
   server/server.js              Servidor (Node.js)
   server/mensajeria.js          Envío de códigos por email (SMTP) y SMS (Twilio)
+  server/ia-prestacional.js     Lectura con IA de habilitaciones, contratos, planillas de valores y facturas
+  server/planillas.js           Lectura de Excel (.xlsx) y CSV sin dependencias
+  docs/                         Documentación técnica de los módulos
   server/agente.js              Asistente de IA: herramientas, bucle con streaming y lectura de facturas
   test/                         Pruebas (npm test)
 ```

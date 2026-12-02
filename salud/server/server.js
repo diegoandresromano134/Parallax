@@ -28,6 +28,9 @@ const crypto = require('crypto');
 const modelo = require('../js/core/modelo.js');
 const agente = require('./agente.js');
 const mensajeria = require('./mensajeria.js');
+const iaPrest = require('./ia-prestacional.js');
+const prest = require('../js/core/prestacional.js');
+const calcFechas = require('../js/core/calculos.js').fechas;
 
 const APP = path.resolve(__dirname, '..');           // carpeta de la aplicación
 const PORT = Number(process.env.PORT) || 3100;
@@ -100,6 +103,9 @@ function leerActividad(limite = 300, filtro = '') {
 function etiquetaRegistro(col, r) {
   if (!r) return '';
   if (col === 'ausencias') return `${r.tipo || 'Ausencia'} · ${r.desde || ''}`.slice(0, 90);
+  if (col === 'listasValores') return `${r.grupo || 'Valores'} v${r.version || 1} · desde ${r.vigenciaDesde || ''}`.slice(0, 90);
+  if (col === 'liquidaciones') return `${r.tipo || ''} ${r.periodo || ''} · ${(r.factura && r.factura.numero) || ''}`.trim().slice(0, 90);
+  if (col === 'prestadores') return String(r.nombreFantasia || r.razonSocial || '').slice(0, 90);
   return String(r.numero || r.legajo || [r.apellido, r.nombre].filter(Boolean).join(', ') || r.nombre || r.titulo || r.concepto || r.periodo || '').slice(0, 90);
 }
 
@@ -669,6 +675,43 @@ async function handleApi(req, res, url) {
       console.error('[IA certificado]', e.status || '', e.message);
       return fail(res, e.status === 400 ? 400 : 502, e.status === 400 ? e.message : `No se pudo leer el certificado: ${e.message}`);
     }
+  }
+
+  /* ----- Módulo prestacional ----- */
+  if (p === 'ia/prestacional' && req.method === 'POST') {
+    const b = await readJsonBody(req);
+    const COL = { habilitacion: 'habilitaciones', contrato: 'contratosPrest', valores: 'listasValores', factura: 'liquidaciones' };
+    if (!COL[b.tipo]) return fail(res, 400, 'Tipo de documento inválido.');
+    if (!modelo.puedeEscribir(user.rol, COL[b.tipo])) return fail(res, 403, 'Tu usuario no puede cargar documentos de prestadores.');
+    if (limited(`prest:${user.id}`, 120, 60 * 60000)) return fail(res, 429, 'Leíste muchos documentos seguidos. Probá en unos minutos.');
+    const doc = db.documentos.find((d) => d.id === b.documentoId);
+    if (!doc || !modelo.puedeVerDocumento(user.rol, doc)) return fail(res, 404, 'No se encontró el archivo.');
+    const archivo = path.join(FILES_DIR, safeId(doc.id));
+    if (!fs.existsSync(archivo)) return fail(res, 404, 'El archivo no está en el servidor.');
+    try {
+      const datos = await iaPrest.leer({ tipo: b.tipo, buffer: fs.readFileSync(archivo), mime: String(doc.tipo || '').split(';')[0].trim(), nombre: doc.nombre, hoy: calcFechas.hoy() });
+      registrar(user, `lectura de ${{ habilitacion: 'habilitación', contrato: 'contrato', valores: 'planilla de valores', factura: 'factura de prestador' }[b.tipo]}${datos.conIA ? ' con IA' : ''}`, { coleccion: COL[b.tipo], registro: doc.nombre });
+      return json(res, 200, { datos });
+    } catch (e) {
+      console.error('[IA prestacional]', e.status || '', e.message);
+      return fail(res, e.status === 400 || e.status === 503 ? e.status : 502, e.status === 400 || e.status === 503 ? e.message : `No se pudo leer el documento: ${e.message}`);
+    }
+  }
+  if (p === 'prestacional/aprobar-liquidacion' && req.method === 'POST') {
+    const b = await readJsonBody(req);
+    if (!modelo.puedeEscribir(user.rol, 'liquidaciones')) return fail(res, 403, 'Tu usuario no puede aprobar liquidaciones.');
+    if (b.forzar && user.rol !== 'admin') return fail(res, 403, 'Solo Dirección puede aprobar sin las auditorías compartidas.');
+    const r = prest.opsAprobarLiquidacion(db, b.id, { usuario: user.usuario, hoy: calcFechas.hoy(), forzar: !!b.forzar, nuevoId: uid });
+    if (r.error) return json(res, 400, { error: r.error, sinAuditoria: r.sinAuditoria || [] });
+    // La aprobación escribe en finanzas (la factura) aunque el rol no tenga ese módulo: es una operación del sistema
+    r.ops.forEach((op) => {
+      if (op.op === 'insert') db[op.col].push(op.rec);
+      else { const rec = db[op.col].find((x) => x.id === op.id); if (rec) Object.assign(rec, op.patch); }
+    });
+    saveDb();
+    const liq = db.liquidaciones.find((x) => x.id === b.id);
+    registrar(user, 'aprobación de liquidación de prestador', { coleccion: 'liquidaciones', id: b.id, registro: `${liq.periodo} · a liquidar $ ${r.totales.aLiquidar}${b.forzar ? ' · sin auditorías completas' : ''}` });
+    return json(res, 200, { gastoId: r.gastoId, totales: r.totales, rev: db.meta.rev });
   }
 
   /* ----- Solo dirección ----- */

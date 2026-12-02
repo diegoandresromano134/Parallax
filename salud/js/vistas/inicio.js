@@ -136,7 +136,7 @@
       if (datos.puede('comercial')) partes.push(`<h2 class="side-label" style="margin:22px 0 10px">Comercial</h2>${bloqueComercial(db, hoy)}`);
       if (datos.puede('personal')) partes.push(`<h2 class="side-label" style="margin:22px 0 10px">Recursos humanos</h2>${bloquePersonal(db, hoy)}`);
 
-      const alertas = calc.alertas(db, hoy);
+      const alertas = calc.alertas(db, hoy).concat(datos.puede('prestacional') && SALUD.prestacional ? SALUD.prestacional.alertas(db, hoy) : []).sort((x, y) => (x.nivel === y.nivel ? 0 : x.nivel === 'alta' ? -1 : 1));
       const sugs = [].concat(...Object.keys(SUGERENCIAS).filter((m) => datos.puede(m)).map((m) => SUGERENCIAS[m])).slice(0, 5);
       const ia = h.tarjeta({
         titulo: 'Preguntale al asistente', ic: 'sparkles', sub: 'Consultas, estadísticas, cuentas y consejos con tus datos',

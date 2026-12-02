@@ -23,10 +23,13 @@ RESTRINGIDOS="$(printf '%s' 'Z2VyZW5jaWFtaWVudG98Z2VyZW5jaWFyfGF1ZGl0b3JbacOtXWF
 LABORALES="$(printf '%s' 'ZW1wbGVhZFtvYV1zP3xlbXBsZWFkb3J8c3VlbGRvfHNhbGFyaXxzdWJvcmRpbmFjaXxyZWxhY2lbb8OzXW4gZGUgZGVwZW5kZW5jaWF8am9ybmFkYSBsYWJvcmFsfHByZXNlbnRpc21vfG5bb8OzXW1pbmF8ZmljaGFqZXxob3JhcmlvIGxhYm9yYWw=' | base64 -d)"
 
 INCLUDES=(--include='*.html' --include='*.js' --include='*.css' --include='*.json' --include='*.md' --include='*.txt' --include='*.svg')
+# salud/ es un sistema independiente (Sistema de Gestión en Salud) con el vocabulario
+# propio del rubro (auditoría médica, fiscalización, legajos del personal): no se revisa.
+EXCLUIR=(--exclude-dir=.git --exclude-dir=salud)
 status=0
 
 echo "▸ Términos restringidos"
-if grep -rniE "${INCLUDES[@]}" --exclude-dir=.git "$RESTRINGIDOS" . ; then
+if grep -rniE "${INCLUDES[@]}" "${EXCLUIR[@]}" "$RESTRINGIDOS" . ; then
   echo "✖ Se encontraron términos restringidos. Reemplazalos por «Asesoría» o «Gestoría»."
   status=1
 else
@@ -35,7 +38,7 @@ fi
 
 echo
 echo "▸ Vocabulario de relación laboral"
-if grep -rniE "${INCLUDES[@]}" --exclude-dir=.git "$LABORALES" . ; then
+if grep -rniE "${INCLUDES[@]}" "${EXCLUIR[@]}" "$LABORALES" . ; then
   echo "✖ Revisá estos textos: el vínculo con locatarios es estrictamente comercial."
   status=1
 else

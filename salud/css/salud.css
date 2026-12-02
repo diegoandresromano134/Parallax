@@ -448,3 +448,39 @@
   .doc-hoja { padding: 22px 18px; }
   .tg-burbuja { width: 92%; }
 }
+
+/* ---------- Prestacional ---------- */
+.prest-ico { width: 64px; height: 64px; border-radius: 18px; display: grid; place-items: center; flex: none; background: var(--grad); color: #04070a; }
+.prest-ico .i { width: 28px; height: 28px; }
+.prest-ico.is-sm { width: 34px; height: 34px; border-radius: 10px; }
+.prest-ico.is-sm .i { width: 16px; height: 16px; }
+.prest-kpis { display: grid; grid-template-columns: repeat(3, minmax(120px, auto)); gap: 8px; }
+.prest-kpis div { display: grid; gap: 2px; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--border); background: rgba(255, 255, 255, 0.02); }
+.prest-kpis span { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.prest-kpis strong { font-size: 18px; }
+.var-sube { color: #ffb3c1; }
+.var-baja { color: var(--cyan); }
+.ok { color: var(--cyan); }
+.valores-acciones { display: flex; flex-direction: column; gap: 8px; align-items: stretch; justify-content: center; }
+.valores-acciones .btn { justify-content: flex-start; }
+.versiones { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 6px; margin-bottom: 14px; }
+.version { display: grid; gap: 4px; min-width: 220px; text-align: left; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--border); background: rgba(255, 255, 255, 0.02); color: inherit; font: inherit; cursor: pointer; }
+.version:hover { border-color: var(--border-2); }
+.version.is-on { border-color: rgba(62, 230, 196, 0.6); background: rgba(62, 230, 196, 0.07); }
+.version.is-pendiente { border-style: dashed; border-color: rgba(240, 113, 138, 0.6); }
+.version.is-historica, .version.is-rechazada { opacity: 0.75; }
+.version-cab { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 8px; }
+.aprobar-lista { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 14px 16px; margin: 12px 0; border-radius: 14px; border: 1px solid rgba(240, 113, 138, 0.45); background: rgba(240, 113, 138, 0.07); }
+.aprobar-lista .grow { display: grid; gap: 2px; min-width: 240px; flex: 1; }
+.field-inline { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); }
+.field-inline .input { height: 34px; width: auto; }
+.alertas-liq { display: grid; gap: 8px; margin-bottom: 14px; }
+.input-debito { width: 120px; height: 32px; text-align: right; }
+.doc-tabla { width: 100%; border-collapse: collapse; font-family: Arial, Helvetica, sans-serif; font-size: 11px; margin: 10px 0 14px; }
+.doc-tabla th, .doc-tabla td { border-bottom: 1px solid #c9cfd2; padding: 5px 6px; text-align: left; vertical-align: top; }
+.doc-tabla th { background: #eef1f2; font-weight: 700; }
+@media (max-width: 860px) {
+  .prest-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
+  .prest-kpis strong { font-size: 15px; }
+}
+select[data-change="motivo"] { min-width: 210px; }

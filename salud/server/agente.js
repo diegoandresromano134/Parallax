@@ -184,6 +184,38 @@ async function extraerComprobante({ buffer, mime, db }) {
   return datos;
 }
 
+/* ======================================================================
+   Extracción con esquema (módulo prestacional y otros documentos)
+   ====================================================================== */
+/** Bloque de contenido para un PDF o una imagen. */
+function bloqueArchivo(buffer, mime) {
+  const data = buffer.toString('base64');
+  if (mime === 'application/pdf') return { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data } };
+  if (TIPOS_IMAGEN.includes(mime)) return { type: 'image', source: { type: 'base64', media_type: mime, data } };
+  throw Object.assign(new Error('Subí un PDF o una foto (JPG, PNG, WEBP). Las planillas, en Excel o CSV.'), { status: 400 });
+}
+/**
+ * Pide a Claude un JSON que cumple el esquema dado. Usa streaming para que las
+ * salidas largas (planillas de valores de muchos ítems) no corten por tiempo.
+ */
+async function extraerJson({ bloques = [], texto, esquema, maxTokens = 16000, esfuerzo = 'low' }) {
+  const estado = disponible();
+  if (!estado.disponible) throw new Error(estado.motivo);
+  const stream = api().beta.messages.stream({
+    model: MODELO,
+    max_tokens: maxTokens,
+    betas: BETAS,
+    fallbacks: 'default',
+    output_config: { effort: esfuerzo, format: { type: 'json_schema', schema: esquema } },
+    messages: [{ role: 'user', content: bloques.concat([{ type: 'text', text: texto }]) }]
+  });
+  const resp = await stream.finalMessage();
+  if (resp.stop_reason === 'refusal') throw new Error('No se pudo procesar el documento.');
+  if (resp.stop_reason === 'max_tokens') throw Object.assign(new Error('El documento es demasiado largo para leerlo de una sola vez. Si es una planilla de valores, subila en Excel o CSV.'), { status: 400 });
+  const txt = resp.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
+  try { return JSON.parse(txt); } catch (e) { throw new Error('La lectura no devolvió datos válidos. Probá con un archivo más nítido.'); }
+}
+
 /** Compara el nombre del certificado con el del legajo (sin tildes, en cualquier orden). */
 function mismoPaciente(texto, persona) {
   const partes = (t) => norm(t).split(/[^a-zñ]+/).filter((x) => x.length > 2);
@@ -219,4 +251,4 @@ async function leerCertificado({ buffer, mime, persona, hoy }) {
   return datos;
 }
 
-module.exports = { disponible, conversar, extraerComprobante, leerCertificado, mismoPaciente, herramientasPara, ejecutarHerramienta, validar, HERRAMIENTAS, SISTEMA };
+module.exports = { disponible, conversar, extraerComprobante, leerCertificado, mismoPaciente, extraerJson, bloqueArchivo, herramientasPara, ejecutarHerramienta, validar, HERRAMIENTAS, SISTEMA };

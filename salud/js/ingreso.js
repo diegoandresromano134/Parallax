@@ -314,7 +314,7 @@
     if (modo === 'demo') {
       const d = $('#acceso-demo');
       d.hidden = false;
-      d.innerHTML = 'Demostración sin servidor · usuario <strong>direccion</strong>, <strong>contable</strong>, <strong>rrhh</strong>, <strong>comercial</strong> o <strong>consulta</strong> · contraseña <strong>demo1234</strong>';
+      d.innerHTML = 'Demostración sin servidor · usuario <strong>direccion</strong>, <strong>contable</strong>, <strong>rrhh</strong>, <strong>prestaciones</strong>, <strong>comercial</strong> o <strong>consulta</strong> · contraseña <strong>demo1234</strong>';
     }
     $('#usuario').focus();
   });

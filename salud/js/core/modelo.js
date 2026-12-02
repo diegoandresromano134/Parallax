@@ -33,6 +33,11 @@
       corto: 'RR. HH.',
       colecciones: ['personal', 'ausencias', 'legales', 'recibos', 'convenios', 'plantillas', 'ajustes']
     },
+    prestacional: {
+      nombre: 'Prestacional',
+      corto: 'Prestacional',
+      colecciones: ['prestadores', 'habilitaciones', 'contratosPrest', 'listasValores', 'legalesPrest', 'auditorias', 'liquidaciones', 'catalogos']
+    },
     comercial: {
       nombre: 'Comercial, CRM y afiliados',
       corto: 'Comercial',
@@ -62,6 +67,7 @@
     proveedor: 'finanzas',
     venta: 'finanzas',
     afiliado: 'comercial',
+    prestador: 'prestacional',
     profesional: 'comercial',
     oportunidad: 'comercial',
     empresa: null // documentación general: la ven todos los roles con acceso
@@ -71,8 +77,8 @@
   const ROLES = {
     admin: {
       nombre: 'Dirección y administración',
-      descripcion: 'Acceso total: finanzas, recursos humanos, comercial, usuarios y configuración. Ve los legajos completos; los modifica Recursos humanos.',
-      modulos: ['finanzas', 'personal', 'comercial'],
+      descripcion: 'Acceso total: finanzas, recursos humanos, prestacional, comercial, usuarios y configuración. Ve los legajos completos; los modifica Recursos humanos.',
+      modulos: ['finanzas', 'personal', 'prestacional', 'comercial'],
       escritura: true,
       configuracion: true,
       legajos: 'ver',
@@ -80,8 +86,9 @@
     },
     contable: {
       nombre: 'Contabilidad y finanzas',
-      descripcion: 'Finanzas, liquidación de haberes y comercial. Ve los legajos sin datos de salud. No administra usuarios.',
-      modulos: ['finanzas', 'personal', 'comercial'],
+      descripcion: 'Finanzas, liquidación de haberes y comercial. Ve los legajos sin datos de salud y el módulo prestacional sin modificarlo. No administra usuarios.',
+      modulos: ['finanzas', 'personal', 'prestacional', 'comercial'],
+      lectura: ['prestacional'],
       escritura: true,
       configuracion: false,
       legajos: 'ver',
@@ -96,6 +103,13 @@
       legajos: 'editar',
       salud: true
     },
+    prestaciones: {
+      nombre: 'Prestaciones y auditoría médica',
+      descripcion: 'Prestadores, contratos y valores, habilitaciones, auditorías y liquidación de facturas de prestadores. No ve finanzas, recursos humanos ni comercial.',
+      modulos: ['prestacional'],
+      escritura: true,
+      configuracion: false
+    },
     comercial: {
       nombre: 'Comercial y ventas',
       descripcion: 'CRM, afiliados, planes y consultorios. No ve finanzas ni recursos humanos.',
@@ -105,8 +119,8 @@
     },
     consulta: {
       nombre: 'Solo lectura',
-      descripcion: 'Ve finanzas y comercial sin poder modificar. No ve recursos humanos.',
-      modulos: ['finanzas', 'comercial'],
+      descripcion: 'Ve finanzas, prestacional y comercial sin poder modificar. No ve recursos humanos.',
+      modulos: ['finanzas', 'prestacional', 'comercial'],
       escritura: false,
       configuracion: false
     }
@@ -126,7 +140,7 @@
     if (LEGAJO.includes(col)) return editaLegajos(rol);
     if (AJUSTES_RRHH.includes(col)) return editaLegajos(rol) || !!r.configuracion;
     const m = moduloDe(col);
-    return !!m && r.modulos.includes(m);
+    return !!m && r.modulos.includes(m) && !(r.lectura || []).includes(m);
   };
   const coleccionesDe = (rol) => COLECCIONES.filter((c) => GENERALES.includes(c) || puede(rol, moduloDe(c)));
   /** Documentos sensibles: certificados y estudios médicos, y la documentación legal (telegramas, sanciones). */
@@ -145,7 +159,7 @@
     if (entidad === 'personal' && /^Recibo de haberes/.test(categoria)) return puedeEscribir(rol, 'recibos');
     if (entidad === 'personal' || entidad === 'ausencia' || entidad === 'legal') return editaLegajos(rol);
     const m = ENTIDADES_DOC[entidad];
-    return !m || r.modulos.includes(m);
+    return !m || (r.modulos.includes(m) && !(r.lectura || []).includes(m));
   };
   /** Ausencia sin los datos médicos (para quien no ve la salud del personal). */
   const AUSENCIA_BASICA = ['id', 'personalId', 'desde', 'hasta', 'dias', 'tipo', 'justificada', 'creadoEn', 'actualizadoEn'];
@@ -159,6 +173,7 @@
       if (c === 'documentos') out[c] = list.filter((d) => puedeVerDocumento(rol, d));
       else if (c === 'personal' && !salud) out[c] = list.map((p) => { const x = Object.assign({}, p); delete x.salud; return x; });
       else if (c === 'legales' && !salud) out[c] = [];
+      else if (c === 'auditorias' && !puedeEscribir(rol, 'auditorias')) out[c] = list.map((a) => { const x = Object.assign({}, a, { hallazgos: a.hallazgos ? '(reservado)' : '' }); if (x.internacion) x.internacion = Object.assign({}, x.internacion, { diagnostico: '' }); return x; });
       else if (c === 'ausencias' && !salud) out[c] = list.map((a) => { const x = {}; AUSENCIA_BASICA.forEach((k) => { if (a[k] !== undefined) x[k] = a[k]; }); x.conCertificado = !!a.certificadoId; return x; });
       else out[c] = list;
     });
@@ -258,6 +273,7 @@
       personal: ['CV', 'DNI', 'CUIL', 'Título', 'Matrícula profesional', 'Contrato', 'Alta temprana', 'Estudio médico', 'Apto médico (preocupacional)', 'Seguro / ART', 'Constancia de domicilio', 'Otro'],
       ausencia: ['Certificado médico'],
       legal: ['Telegrama', 'Carta documento', 'Notificación firmada', 'Contrato firmado', 'Otro'],
+      prestador: ['Contrato', 'Adenda', 'Habilitación', 'Planilla de valores', 'Constancia de CUIT', 'Constancia de IIBB', 'Seguro de mala praxis', 'Constancia de CBU', 'Acta de auditoría', 'Carta documento', 'Telegrama', 'Nota', 'Factura', 'Detalle de facturación', 'Otro'],
       gasto: ['Factura', 'Comprobante de pago', 'Otro'],
       afiliado: ['DNI', 'Declaración jurada de salud', 'Solicitud de ingreso', 'Otro'],
       profesional: ['Contrato', 'Matrícula', 'Seguro de mala praxis', 'Otro'],
