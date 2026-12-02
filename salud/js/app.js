@@ -166,6 +166,7 @@
   doc.addEventListener('change', (e) => {
     if (e.target.id !== 'rol-demo') return;
     datos.cambiarRolDemo(e.target.value);
+    if (SALUD.chatWidget) SALUD.chatWidget.reiniciar(); // el chat pasa a ser el de la otra persona
     ui.toast(`Ahora ves el sistema como ${datos.rolInfo.nombre}.`);
     if (actual && actual.modulo && !datos.puede(actual.modulo)) root.location.hash = '#inicio';
   });
@@ -251,6 +252,8 @@
       reloj();
       setInterval(reloj, 15000);
       navegar();
+      // Chat interno: disponible en todas las pantallas una vez iniciada la sesión
+      if (SALUD.chatWidget) { try { SALUD.chatWidget.iniciar(); } catch (e) { console.error('Chat interno:', e); } }
       if (datos.modo === 'servidor') setInterval(() => { if (!doc.hidden && !doc.getElementById('modal').open) datos.sincronizar(); }, 20000);
       root.addEventListener('beforeunload', (e) => { if (datos.pendientes) { e.preventDefault(); e.returnValue = ''; } });
     })

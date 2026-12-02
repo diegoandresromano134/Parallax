@@ -102,7 +102,7 @@
     return `<div class="toolbar"><span class="grow"></span><button class="btn btn-sm btn-primary" data-action="nuevo-usuario">${icon('user-plus', 'i-sm')} Nuevo usuario</button></div>
       ${ui.table({
         cols: [
-          { label: 'Usuario', primary: true, cell: (x) => `${esc(x.nombre || x.usuario)}<span class="sub-line mono">${esc(x.usuario)}${x.email ? ` · ${esc(x.email)}` : ''}${x.celular ? ` · ${esc(x.celular)}` : ''}</span>` },
+          { label: 'Usuario', primary: true, cell: (x) => `${esc(x.nombre || x.usuario)}<span class="sub-line mono">${esc(x.usuario)}${x.area ? ` · ${esc(x.area)}` : ''}${x.email ? ` · ${esc(x.email)}` : ''}${x.celular ? ` · ${esc(x.celular)}` : ''}</span>` },
           { label: 'Rol', cell: (x) => esc((modelo.ROLES[x.rol] || {}).nombre || x.rol) },
           { label: 'Verificación en 2 pasos', cell: (x) => estado2p(x, x.dosPasos || !(x.email || x.celular)) },
           { label: 'Último ingreso', cell: (x) => (x.ultimoIngreso ? util.fmtDateTime(x.ultimoIngreso) : '<span class="muted">Nunca</span>') },
@@ -133,6 +133,7 @@
         { name: 'nombre', label: 'Nombre y apellido', required: true },
         { name: 'usuario', label: 'Usuario', required: true, attrs: 'autocapitalize="none" spellcheck="false"' },
         { name: 'rol', label: 'Rol', type: 'select', options: Object.entries(modelo.ROLES).map(([k, r]) => ({ value: k, label: r.nombre })) },
+        { name: 'area', label: 'Área o sector', placeholder: 'Ej.: Autorizaciones, Recepción, Credenciales', hint: 'Se muestra en el chat interno, debajo del nombre.' },
         { name: 'password', label: u ? 'Nueva contraseña (dejar vacío para no cambiarla)' : 'Contraseña inicial', type: 'password', attrs: 'autocomplete="new-password" minlength="10"', required: !u, hint: 'Al menos 10 caracteres. Puede cambiarla desde «¿Olvidaste tu contraseña?».' },
         { type: 'section', label: 'Verificación en 2 pasos' },
         { name: 'email', label: 'Email', type: 'email', attrs: 'autocomplete="off"' },

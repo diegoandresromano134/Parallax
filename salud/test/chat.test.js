@@ -1,0 +1,240 @@
+/* Pruebas del chat interno: reglas compartidas y servidor en tiempo real
+   (WebSocket real contra el servidor, con dos usuarios).
+   Ejecutar desde la carpeta salud:  npm test */
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const nucleo = require('../js/core/chat.js');
+
+/* ---------- Reglas compartidas ---------- */
+test('presencia: verde, amarillo y rojo según conexión, «No molestar» e inactividad', () => {
+  const ahora = Date.now();
+  const base = { conectado: true, manual: 'auto', ahora, ausenteMs: 10 * 60000, inactivoMs: 60 * 60000 };
+  assert.equal(nucleo.calcularPresencia(Object.assign({}, base, { ultimaActividad: ahora - 1000 })), 'activo');
+  assert.equal(nucleo.calcularPresencia(Object.assign({}, base, { ultimaActividad: ahora - 11 * 60000 })), 'ausente');
+  assert.equal(nucleo.calcularPresencia(Object.assign({}, base, { ultimaActividad: ahora - 61 * 60000 })), 'inactivo');
+  assert.equal(nucleo.calcularPresencia(Object.assign({}, base, { manual: 'ocupado', ultimaActividad: ahora })), 'ocupado');
+  assert.equal(nucleo.calcularPresencia(Object.assign({}, base, { conectado: false, manual: 'ocupado' })), 'desconectado');
+  assert.equal(nucleo.colorDe('activo'), 'verde');
+  assert.equal(nucleo.colorDe('ocupado'), 'amarillo');
+  assert.equal(nucleo.colorDe('ausente'), 'amarillo');
+  assert.equal(nucleo.colorDe('inactivo'), 'rojo');
+  assert.equal(nucleo.colorDe('desconectado'), 'rojo');
+});
+
+test('permisos: grupos solo para el Administrador Principal; lectores no escriben', () => {
+  assert.equal(nucleo.puedeGestionarGrupos('admin'), true);
+  ['contable', 'rrhh', 'comercial', 'prestaciones', 'consulta'].forEach((r) => assert.equal(nucleo.puedeGestionarGrupos(r), false));
+  const g = { tipo: 'grupo', miembros: [{ userId: 'a', rol: 'miembro' }, { userId: 'b', rol: 'lector' }, { userId: 'd', rol: 'lector' }] };
+  assert.equal(nucleo.puedeEscribir(g, { id: 'a', rol: 'rrhh' }), true);
+  assert.equal(nucleo.puedeEscribir(g, { id: 'b', rol: 'rrhh' }), false);
+  assert.equal(nucleo.puedeEscribir(g, { id: 'd', rol: 'admin' }), true);
+  assert.equal(nucleo.puedeEscribir(g, { id: 'c', rol: 'admin' }), false, 'quien no integra el grupo no escribe');
+  assert.equal(nucleo.idDirecto('x', 'y'), nucleo.idDirecto('y', 'x'));
+  assert.equal(nucleo.noLeidos({ seq: 9 }, 4), 5);
+});
+
+test('validación de grupos: nombre, integrantes válidos y nombres repetidos', () => {
+  const ctx = { usuariosValidos: new Set(['a', 'b']), nombresUsados: ['Recepción'] };
+  const g = nucleo.validarGrupo({ nombre: '  Autorizaciones  ', color: 'xx', miembros: [{ userId: 'a' }, { userId: 'a' }, { userId: 'z' }, { userId: 'b', rol: 'lector' }] }, ctx);
+  assert.equal(g.nombre, 'Autorizaciones');
+  assert.equal(g.color, 'turquesa');
+  assert.deepEqual(g.miembros, [{ userId: 'a', rol: 'miembro' }, { userId: 'b', rol: 'lector' }]);
+  assert.throws(() => nucleo.validarGrupo({ nombre: 'recepción', miembros: [{ userId: 'a' }] }, ctx), /Ya existe/);
+  assert.throws(() => nucleo.validarGrupo({ nombre: 'X', miembros: [{ userId: 'a' }] }, ctx), /nombre/);
+  assert.throws(() => nucleo.validarGrupo({ nombre: 'Guardia', miembros: [{ userId: 'z' }] }, ctx), /integrante/);
+});
+
+test('archivos: se acepta por la firma real, no por la extensión', () => {
+  const pdf = Buffer.from('%PDF-1.7\n...');
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const webm = Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0, 0, 0, 0]);
+  assert.deepEqual(nucleo.detectarTipo(pdf, 'application/pdf', 'orden.pdf'), { mime: 'application/pdf', clase: 'archivo', ext: 'pdf' });
+  assert.equal(nucleo.detectarTipo(png, 'image/png', 'foto.png').clase, 'imagen');
+  assert.equal(nucleo.detectarTipo(webm, 'audio/webm;codecs=opus', 'nota.webm').clase, 'audio');
+  assert.equal(nucleo.detectarTipo(Buffer.from('<html><script>alert(1)</script>'), 'image/png', 'foto.png'), null, 'un HTML disfrazado de imagen se rechaza');
+  assert.equal(nucleo.detectarTipo(Buffer.from('MZ....'), 'application/x-msdownload', 'programa.exe'), null);
+  assert.equal(nucleo.detectarTipo(Buffer.from('a;b\n1;2'), '', 'planilla.csv').mime, 'text/csv');
+  assert.equal(nucleo.vistaPrevia({ tipo: 'audio', adjunto: { duracion: 75 } }), 'Nota de voz (1:15)');
+  assert.equal(nucleo.limpiarTexto('  hola\r\n\u0007mundo  '), 'hola\nmundo');
+});
+
+/* ---------- Servidor: WebSocket real con dos usuarios ---------- */
+const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'salud-chat-'));
+Object.assign(process.env, { SALUD_DATA_DIR: DATA, SALUD_DOS_PASOS: '0', SALUD_ADMIN_PASSWORD: 'clave-de-prueba-1', SALUD_CHAT_GRACIA_SEG: '0.2' });
+const { server, chat } = require('../server/server.js');
+const WebSocket = require('ws');
+
+let BASE = '';
+let HOST = '';
+async function pedir(cookie, ruta, opts = {}) {
+  const headers = Object.assign({ Origin: BASE }, opts.headers || {});
+  if (cookie) headers.Cookie = cookie;
+  let body = opts.body;
+  if (opts.json !== undefined) { headers['Content-Type'] = 'application/json'; body = JSON.stringify(opts.json); }
+  const r = await fetch(BASE + ruta, { method: opts.method || (body ? 'POST' : 'GET'), headers, body });
+  const tipo = r.headers.get('content-type') || '';
+  return { status: r.status, headers: r.headers, data: tipo.includes('json') ? await r.json() : Buffer.from(await r.arrayBuffer()) };
+}
+async function ingresar(usuario, password) {
+  const r = await fetch(`${BASE}/api/ingresar`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: BASE }, body: JSON.stringify({ usuario, password }) });
+  assert.equal(r.status, 200, `ingreso de ${usuario}`);
+  return r.headers.get('set-cookie').split(';')[0];
+}
+/** Cliente WebSocket que guarda los eventos y permite esperar uno. */
+function conectar(cookie, origen = BASE) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://${HOST}/api/chat/ws`, { headers: { Cookie: cookie || '', Origin: origen } });
+    const eventos = [];
+    const esperando = [];
+    ws.on('message', (d) => {
+      const m = JSON.parse(d.toString());
+      eventos.push(m);
+      esperando.slice().forEach((w) => { if (w.fn(m)) { esperando.splice(esperando.indexOf(w), 1); clearTimeout(w.t); w.resolve(m); } });
+    });
+    ws.esperar = (fn, ms = 3000) => new Promise((res, rej) => {
+      const ya = eventos.find(fn);
+      if (ya) { eventos.splice(eventos.indexOf(ya), 1); return res(ya); }
+      const w = { fn, resolve: (m) => { eventos.splice(eventos.indexOf(m), 1); res(m); } };
+      w.t = setTimeout(() => { esperando.splice(esperando.indexOf(w), 1); rej(new Error('No llegó el evento esperado')); }, ms);
+      esperando.push(w);
+      return undefined;
+    });
+    ws.mandar = (m) => ws.send(JSON.stringify(m));
+    ws.on('open', () => resolve(ws));
+    ws.on('unexpected-response', (req, res) => reject(Object.assign(new Error(`HTTP ${res.statusCode}`), { status: res.statusCode })));
+    ws.on('error', reject);
+  });
+}
+
+test('chat en tiempo real: presencia, mensajes, lecturas, grupos, permisos y adjuntos', async (t) => {
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  HOST = `127.0.0.1:${server.address().port}`;
+  BASE = `http://${HOST}`;
+  t.after(() => { chat.cerrar(); server.closeAllConnections && server.closeAllConnections(); server.close(); fs.rmSync(DATA, { recursive: true, force: true }); });
+
+  const admin = await ingresar('admin', 'clave-de-prueba-1');
+  const alta = await pedir(admin, '/api/usuarios', { json: { usuario: 'lucia', password: 'clave-de-prueba-2', rol: 'rrhh', nombre: 'Lucía Fernández', area: 'Credenciales', email: 'lucia@example.com' } });
+  assert.equal(alta.status, 200);
+  assert.equal(alta.data.usuario.area, 'Credenciales');
+  const luciaId = alta.data.usuario.id;
+  const lucia = await ingresar('lucia', 'clave-de-prueba-2');
+
+  // Seguridad de la conexión
+  await assert.rejects(conectar(''), (e) => e.status === 401, 'sin sesión no entra');
+  await assert.rejects(conectar(admin, 'http://otro-sitio.example'), (e) => e.status === 403, 'otro origen no entra');
+
+  const wa = await conectar(admin);
+  const holaA = await wa.esperar((m) => m.t === 'hola');
+  assert.equal(holaA.admin, true);
+  const adminId = holaA.yo;
+  assert.equal(holaA.usuarios.find((u) => u.id === luciaId).estado, 'desconectado');
+
+  // Lucía se conecta: el admin la ve en verde al instante
+  const wl = await conectar(lucia);
+  const holaL = await wl.esperar((m) => m.t === 'hola');
+  assert.equal(holaL.admin, false);
+  const verde = await wa.esperar((m) => m.t === 'presencia' && m.userId === luciaId && m.estado === 'activo');
+  assert.equal(nucleo.colorDe(verde.estado), 'verde');
+
+  // «No molestar» → amarillo
+  wl.mandar({ t: 'estado', manual: 'ocupado' });
+  const amarillo = await wa.esperar((m) => m.t === 'presencia' && m.userId === luciaId && m.estado === 'ocupado');
+  assert.equal(nucleo.colorDe(amarillo.estado), 'amarillo');
+  wl.mandar({ t: 'estado', manual: 'auto' });
+  await wa.esperar((m) => m.t === 'presencia' && m.userId === luciaId && m.estado === 'activo');
+
+  // Mensaje directo: llega a los dos, con el temporal para quien lo envió
+  wa.mandar({ t: 'mensaje', para: luciaId, texto: 'Hola Lucía, ¿pudiste ver la credencial de García?', tmp: 't1' });
+  const enviado = await wa.esperar((m) => m.t === 'mensaje' && m.tmp === 't1');
+  const recibido = await wl.esperar((m) => m.t === 'mensaje');
+  assert.equal(recibido.mensaje.texto, 'Hola Lucía, ¿pudiste ver la credencial de García?');
+  assert.equal(recibido.conv.noLeidos, 1);
+  assert.equal(enviado.conv.noLeidos, 0);
+  const dm = recibido.conv.id;
+
+  // Escribiendo… y leído (doble tilde)
+  wl.mandar({ t: 'escribiendo', conv: dm });
+  await wa.esperar((m) => m.t === 'escribiendo' && m.userId === luciaId);
+  wl.mandar({ t: 'leido', conv: dm, seq: recibido.mensaje.seq });
+  const leido = await wa.esperar((m) => m.t === 'leido' && m.userId === luciaId);
+  assert.equal(leido.seq, recibido.mensaje.seq);
+
+  // Historial
+  const hist = await pedir(lucia, `/api/chat/conversaciones/${dm}/mensajes`);
+  assert.equal(hist.status, 200);
+  assert.equal(hist.data.mensajes.length, 1);
+  assert.equal(hist.data.completo, true);
+
+  // Grupos: un usuario estándar no puede crear, editar ni eliminar
+  const intento = await pedir(lucia, '/api/chat/grupos', { json: { nombre: 'Autorizaciones', miembros: [{ userId: luciaId }] } });
+  assert.equal(intento.status, 403);
+  assert.equal((await pedir(lucia, '/api/chat/grupos')).status, 403);
+
+  // El Administrador Principal crea «Credenciales» con Lucía como lectora
+  const g = await pedir(admin, '/api/chat/grupos', { json: { nombre: 'Credenciales', descripcion: 'Altas y bajas', color: 'violeta', icono: 'credencial', miembros: [{ userId: adminId }, { userId: luciaId, rol: 'lector' }] } });
+  assert.equal(g.status, 201);
+  const grupoId = g.data.grupo.id;
+  const avisoGrupo = await wl.esperar((m) => m.t === 'conversacion' && m.conv.id === grupoId);
+  assert.equal(avisoGrupo.conv.puedoEscribir, false);
+  assert.equal((await pedir(lucia, `/api/chat/grupos/${grupoId}`, { method: 'DELETE' })).status, 403);
+  wl.mandar({ t: 'mensaje', conv: grupoId, texto: 'Intento escribir', tmp: 'x' });
+  const rechazo = await wl.esperar((m) => m.t === 'error' && m.tmp === 'x');
+  assert.match(rechazo.mensaje, /solo podés leer/);
+
+  // Editar: Lucía pasa a «miembro» y ya puede escribir
+  const ed = await pedir(admin, `/api/chat/grupos/${grupoId}`, { method: 'PUT', json: { nombre: 'Credenciales', color: 'violeta', miembros: [{ userId: adminId }, { userId: luciaId, rol: 'miembro' }] } });
+  assert.equal(ed.status, 200);
+  await wl.esperar((m) => m.t === 'conversacion' && m.conv.id === grupoId && m.conv.puedoEscribir === true);
+
+  // Adjuntos: un PDF real se acepta; un ejecutable no
+  const pdf = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF');
+  const sub = await pedir(lucia, '/api/chat/archivos?nombre=orden%20medica.pdf', { body: pdf, headers: { 'Content-Type': 'application/pdf' } });
+  assert.equal(sub.status, 201);
+  assert.equal(sub.data.adjunto.clase, 'archivo');
+  const malo = await pedir(lucia, '/api/chat/archivos?nombre=x.exe', { body: Buffer.from('MZ\x90\x00'), headers: { 'Content-Type': 'application/octet-stream' } });
+  assert.equal(malo.status, 415);
+  wl.mandar({ t: 'mensaje', conv: grupoId, texto: 'Te paso la orden', adjunto: sub.data.adjunto.id, tmp: 't2' });
+  const conAdj = await wa.esperar((m) => m.t === 'mensaje' && m.mensaje.adjunto);
+  assert.equal(conAdj.mensaje.tipo, 'archivo');
+  const bajada = await pedir(admin, `/api/chat/archivos/${sub.data.adjunto.id}`);
+  assert.equal(bajada.status, 200);
+  assert.equal(bajada.headers.get('content-type'), 'application/pdf');
+  assert.equal(Buffer.compare(bajada.data, pdf), 0);
+  const parcial = await pedir(admin, `/api/chat/archivos/${sub.data.adjunto.id}`, { headers: { Range: 'bytes=0-3' } });
+  assert.equal(parcial.status, 206);
+  assert.equal(parcial.data.toString(), '%PDF');
+
+  // Quitar a Lucía del grupo: deja de verlo y no puede bajar sus archivos
+  await pedir(admin, `/api/chat/grupos/${grupoId}`, { method: 'PUT', json: { nombre: 'Credenciales', miembros: [{ userId: adminId }] } });
+  await wl.esperar((m) => m.t === 'conversacion-eliminada' && m.id === grupoId);
+  assert.equal((await pedir(lucia, `/api/chat/archivos/${sub.data.adjunto.id}`)).status, 404);
+  assert.equal((await pedir(lucia, `/api/chat/conversaciones/${grupoId}/mensajes`)).status, 404);
+
+  // Eliminar el grupo: el historial queda guardado aparte para auditoría
+  assert.equal((await pedir(admin, `/api/chat/grupos/${grupoId}`, { method: 'DELETE' })).status, 200);
+  await wa.esperar((m) => m.t === 'conversacion-eliminada' && m.id === grupoId);
+  assert.ok(fs.readdirSync(path.join(DATA, 'chat', 'eliminados')).some((f) => f.startsWith(grupoId)));
+
+  // Borrar un mensaje propio: se oculta para los dos
+  wa.mandar({ t: 'borrar', conv: dm, id: enviado.mensaje.id });
+  const borrado = await wl.esperar((m) => m.t === 'borrado' && m.id === enviado.mensaje.id);
+  assert.equal(borrado.conv, dm);
+  const hist2 = await pedir(lucia, `/api/chat/conversaciones/${dm}/mensajes`);
+  assert.equal(hist2.data.mensajes[0].eliminado, true);
+  assert.equal(hist2.data.mensajes[0].texto, '');
+
+  // Cerrar sesión corta el WebSocket y la persona pasa a rojo
+  const cerrado = new Promise((r) => wl.on('close', (code) => r(code)));
+  await pedir(lucia, '/api/salir', { method: 'POST' });
+  assert.equal(await cerrado, 4001);
+  const rojo = await wa.esperar((m) => m.t === 'presencia' && m.userId === luciaId && m.estado === 'desconectado');
+  assert.equal(nucleo.colorDe(rojo.estado), 'rojo');
+  assert.ok(rojo.vistoEn);
+
+  wa.close();
+});

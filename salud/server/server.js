@@ -13,6 +13,7 @@
    · Archivos adjuntos (recibos de haberes, facturas, documentación).
    · Registro de actividad: quién cambió qué y cuándo.
    · Asistente de IA (Claude) y lectura de comprobantes (server/agente.js).
+   · Chat interno en tiempo real por WebSocket (server/chat.js).
 
    Uso:   node server/server.js      (desde la carpeta salud)
    Variables de entorno: ver README.md
@@ -31,12 +32,14 @@ const mensajeria = require('./mensajeria.js');
 const iaPrest = require('./ia-prestacional.js');
 const prest = require('../js/core/prestacional.js');
 const calcFechas = require('../js/core/calculos.js').fechas;
+const { crearChat } = require('./chat.js');
 
 const APP = path.resolve(__dirname, '..');           // carpeta de la aplicación
 const PORT = Number(process.env.PORT) || 3100;
 const DATA_DIR = path.resolve(process.env.SALUD_DATA_DIR || path.join(APP, 'data'));
 const FILES_DIR = path.join(DATA_DIR, 'archivos');
 const IA_DIR = path.join(DATA_DIR, 'ia');
+const CHAT_DIR = path.join(DATA_DIR, 'chat');
 const BACKUP_DIR = path.join(DATA_DIR, 'respaldos');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
 const USERS_FILE = path.join(DATA_DIR, 'usuarios.json');
@@ -120,7 +123,7 @@ function verifyPassword(password, user) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 const publicUser = (u) => u && {
-  id: u.id, usuario: u.usuario, rol: u.rol, nombre: u.nombre || '', email: u.email || '', celular: u.celular || '',
+  id: u.id, usuario: u.usuario, rol: u.rol, nombre: u.nombre || '', area: u.area || '', email: u.email || '', celular: u.celular || '',
   canalPreferido: u.canalPreferido || null, emailVerificado: !!u.emailVerificado, celularVerificado: !!u.celularVerificado,
   dosPasos: DOS_PASOS && !!(u.email || u.celular), activo: u.activo !== false, ultimoIngreso: u.ultimoIngreso || null, creadoEn: u.creadoEn || null
 };
@@ -163,6 +166,13 @@ function currentUser(req) {
   if (!u) return null;
   s.exp = Date.now() + SESSION_TTL;
   return u;
+}
+/** ¿Sigue abierta esta sesión? (sin extenderla: la usa el chat para cortar conexiones vencidas) */
+function sesionVigente(token, userId) {
+  const s = token && sessions.get(token);
+  if (!s || s.exp < Date.now() || s.userId !== userId) return false;
+  const u = users.find((x) => x.id === userId);
+  return !!u && u.activo !== false;
 }
 const cookieHeader = (token, maxAge) => `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${COOKIE_SECURE ? '; Secure' : ''}`;
 setInterval(() => { const now = Date.now(); sessions.forEach((s, k) => { if (s.exp < now) sessions.delete(k); }); }, 600000).unref();
@@ -236,9 +246,16 @@ const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'same-origin',
   'X-Frame-Options': 'SAMEORIGIN',
-  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
-  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self' blob:; object-src 'self' blob:; base-uri 'self'; form-action 'self'"
+  // El micrófono se permite solo a las páginas del sistema: lo usan las notas de voz del chat
+  'Permissions-Policy': 'camera=(), microphone=(self), geolocation=()',
+  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; frame-src 'self' blob:; object-src 'self' blob:; base-uri 'self'; form-action 'self'"
 };
+/** Las páginas declaran además el WebSocket del chat en el mismo origen (algunos navegadores no lo incluyen en 'self'). */
+function cabecerasPagina(req) {
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').replace(/[^a-zA-Z0-9.:[\]-]/g, '');
+  if (!host) return SECURITY_HEADERS;
+  return Object.assign({}, SECURITY_HEADERS, { 'Content-Security-Policy': SECURITY_HEADERS['Content-Security-Policy'].replace("connect-src 'self'", `connect-src 'self' ws://${host} wss://${host}`) });
+}
 function send(res, status, body, headers = {}) {
   res.writeHead(status, Object.assign({}, SECURITY_HEADERS, headers));
   res.end(body);
@@ -268,6 +285,18 @@ async function readJsonBody(req, limit = 1024 * 1024) {
   }
 }
 
+/* ---------- Chat interno ---------- */
+const chat = crearChat({
+  dir: CHAT_DIR,
+  autenticar: (req) => { const user = currentUser(req); return user ? { user, token: parseCookies(req)[COOKIE] } : null; },
+  sesionVigente,
+  usuarios: () => users,
+  rolNombre: (rol) => (modelo.rolDe(rol) || {}).nombre || rol,
+  registrar,
+  limitado: limited,
+  http: { json, fail, readBody, readJsonBody, SECURITY_HEADERS }
+});
+
 /* ---------- Archivos estáticos ---------- */
 // Solo se publican las páginas y sus estilos, scripts e imágenes; nunca datos, servidor, pruebas ni dependencias.
 const PUBLICOS = [
@@ -282,7 +311,7 @@ function serveStatic(req, res, pathname) {
   fs.stat(file, (err, st) => {
     if (err || !st.isFile()) return send(res, 404, 'No encontrado', { 'Content-Type': 'text/plain; charset=utf-8' });
     const ext = path.extname(file).toLowerCase();
-    res.writeHead(200, Object.assign({}, SECURITY_HEADERS, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Content-Length': st.size, 'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=600' }));
+    res.writeHead(200, Object.assign({}, ext === '.html' ? cabecerasPagina(req) : SECURITY_HEADERS, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Content-Length': st.size, 'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=600' }));
     if (req.method === 'HEAD') return res.end();
     fs.createReadStream(file).pipe(res);
   });
@@ -481,19 +510,23 @@ async function handleApi(req, res, url) {
     if (d.canal === 'sms') u.celularVerificado = true; else u.emailVerificado = true;
     saveUsers();
     sessions.forEach((s, k) => { if (s.userId === u.id) sessions.delete(k); });
+    chat.desconectarUsuario(u.id);
     registrar(u, 'contraseña restablecida con código', { registro: d.canal === 'sms' ? 'por SMS' : 'por email', ip });
     return json(res, 200, { ok: true });
   }
 
   if (p === 'salir' && req.method === 'POST') {
     const token = parseCookies(req)[COOKIE];
-    if (token) sessions.delete(token);
+    if (token) { sessions.delete(token); chat.desconectarToken(token); }
     return json(res, 200, { ok: true }, { 'Set-Cookie': cookieHeader('', 0) });
   }
 
   if (!user) return fail(res, 401, 'Iniciá sesión para continuar.');
   const rol = modelo.rolDe(user.rol);
   if (!rol) return fail(res, 403, 'Rol desconocido.');
+
+  /* ----- Chat interno (todos los usuarios; los grupos los administra Dirección) ----- */
+  if (p.startsWith('chat/')) return chat.api(req, res, url, p.slice(5), user);
 
   if (p === 'mi-cuenta/canal' && req.method === 'POST') {
     const b = await readJsonBody(req);
@@ -759,10 +792,11 @@ async function handleApi(req, res, url) {
     if (email !== (u.email || '')) u.emailVerificado = false;
     if (celular !== (u.celular || '')) u.celularVerificado = false;
     const canalPreferido = b.canalPreferido === 'sms' && celular ? 'sms' : b.canalPreferido === 'email' && email ? 'email' : email ? 'email' : celular ? 'sms' : null;
-    Object.assign(u, { usuario, rol: b.rol, nombre: String(b.nombre || '').slice(0, 120), email, celular, canalPreferido, activo: b.activo !== false });
+    Object.assign(u, { usuario, rol: b.rol, nombre: String(b.nombre || '').slice(0, 120), area: String(b.area || '').replace(/\s+/g, ' ').trim().slice(0, 60), email, celular, canalPreferido, activo: b.activo !== false });
     if (b.password) Object.assign(u, hashPassword(b.password));
-    if (u.activo === false || b.password) sessions.forEach((s, k) => { if (s.userId === u.id && u.id !== user.id) sessions.delete(k); });
+    if ((u.activo === false || b.password) && u.id !== user.id) { sessions.forEach((s, k) => { if (s.userId === u.id) sessions.delete(k); }); chat.desconectarUsuario(u.id); }
     saveUsers();
+    chat.usuariosCambiaron();
     registrar(user, nuevo ? 'alta de usuario' : 'modificación de usuario', { registro: `${usuario} · ${modelo.ROLES[b.rol].nombre}${b.password && !nuevo ? ' · contraseña restablecida' : ''}` });
     return json(res, 200, { usuario: publicUser(u) });
   }
@@ -773,7 +807,9 @@ async function handleApi(req, res, url) {
     if (!u) return fail(res, 404, 'Usuario no encontrado.');
     users = users.filter((x) => x.id !== u.id);
     sessions.forEach((s, k) => { if (s.userId === u.id) sessions.delete(k); });
+    chat.desconectarUsuario(u.id);
     saveUsers();
+    chat.usuariosCambiaron();
     registrar(user, 'baja de usuario', { registro: u.usuario });
     return json(res, 200, { ok: true });
   }
@@ -807,6 +843,9 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+// WebSocket del chat: comparte puerto y sesión con el sistema
+server.on('upgrade', (req, socket, head) => chat.upgrade(req, socket, head));
+
 if (require.main === module) {
   server.listen(PORT, () => {
     const ia = agente.disponible();
@@ -817,4 +856,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { server };
+module.exports = { server, chat };

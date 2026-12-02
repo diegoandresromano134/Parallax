@@ -386,6 +386,9 @@
       return datos.all('documentos').filter((d) => d.entidad === entidad && d.entidadId === entidadId).sort((a, b) => String(b.subidoEn).localeCompare(String(a.subidoEn)));
     },
 
+    /** Archivos guardados en este navegador (adjuntos y notas de voz del chat en la demostración). */
+    archivosLocales: { guardar: (id, blob) => idb.put(id, blob), leer: (id) => idb.get(id) },
+    DEMO_USUARIOS,
     api
   };
 

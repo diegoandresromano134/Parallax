@@ -58,6 +58,17 @@ Tablero que se adapta al rol: ingresos, egresos, resultado, **siniestralidad**, 
 - **Planes de salud.** Catálogo con cobertura, copagos, IVA y precios por edad; actualización masiva de precios por porcentaje.
 - **Consultorios.** Consultorios y profesionales: alquiler mensual, por módulos o porcentaje; horarios; contratos y vencimientos; ingresos y deuda de cada profesional.
 
+### Chat interno (en todas las pantallas)
+- **Burbuja flotante** abajo a la derecha. Se arrastra a cualquier parte de la pantalla (con el mouse, el dedo o las flechas del teclado) y recuerda dónde la dejó cada persona. Un clic abre el panel. Muestra los mensajes sin leer, y el título de la pestaña también.
+- **Personas y Grupos de trabajo** en secciones separadas. Todos los usuarios del sistema aparecen con su área y un **puntito de estado en tiempo real**:
+  - 🟢 **Activo**;
+  - 🟡 **No molestar**, que elige la persona, o **Ausente**, tras 10 minutos sin actividad;
+  - 🔴 **Inactivo**, tras 60 minutos sin actividad, o **Desconectado**.
+- **Mensajes de texto, archivos** (PDF, planillas, documentos), **imágenes** (JPG, PNG) y **notas de voz** grabadas con el micrófono. Además: «escribiendo…», doble tilde de leído (en grupos, «leído por 3 de 5»), eliminar un mensaje propio para todos, arrastrar o pegar archivos y sonido de aviso.
+- **Grupos de trabajo** (por ejemplo Credenciales, Autorizaciones, Recepción, Auditoría): los **crea, edita y elimina solo el Administrador Principal** (Dirección). En cada grupo, cada integrante puede leer y escribir o tener **solo lectura**. El resto de los usuarios ve sus grupos y participa.
+- **100 % interno.** Funciona por WebSocket en el mismo servidor. Mensajes, archivos y notas de voz quedan en la carpeta de datos de la empresa.
+- Detalle técnico (estructura de datos, burbuja arrastrable, presencia por WebSocket, protocolo y seguridad): [docs/chat-interno.md](docs/chat-interno.md).
+
 ### Organización
 - **Agenda y tareas.** Todo lo que vence en un solo lugar (pagos, cobranzas, matrículas, contratos, seguimientos del CRM) y tareas del equipo.
 - **Configuración.** Datos de la empresa y su documentación; categorías **fijas o variables** y presupuesto; unidades de negocio; tasas de aportes y contribuciones; alertas; **usuarios y roles** (con email y celular para la verificación en 2 pasos); **seguridad** (estado del envío de códigos por email y SMS, con prueba de envío); **registro de actividad**; estado y uso del asistente; respaldo, restauración y vaciado de la base.
@@ -82,6 +93,8 @@ Tablero que se adapta al rol: ingresos, egresos, resultado, **siniestralidad**, 
 | Solo lectura | ✔ | — | Solo ve | ✔ | — | — |
 
 El servidor envía a cada usuario solo los datos de sus módulos y rechaza cualquier cambio fuera de ellos. Los archivos adjuntos siguen el mismo permiso (un recibo de haberes solo lo descarga quien ve Personal).
+
+En el **chat interno** participan todos los roles. Solo Dirección (el Administrador Principal) crea, edita y elimina los grupos de trabajo.
 
 ## Instalación y uso
 
@@ -114,6 +127,9 @@ Entrá a `http://localhost:3100`. Si no definís `SALUD_ADMIN_PASSWORD`, el serv
 | `ANTHROPIC_API_KEY` | Clave de la API de Claude ([console.anthropic.com](https://console.anthropic.com)) para activar el asistente | — |
 | `SALUD_IA_MODELO` | Modelo de Claude | `claude-opus-5-5` |
 | `SALUD_IA_ESFUERZO` | Profundidad de razonamiento: `low`, `medium`, `high`, `xhigh`, `max` | `medium` |
+| `SALUD_CHAT_AUSENTE_MIN` | Chat: minutos sin actividad para pasar a 🟡 Ausente | `10` |
+| `SALUD_CHAT_INACTIVO_MIN` | Chat: minutos sin actividad para pasar a 🔴 Inactivo | `60` |
+| `SALUD_CHAT_GRACIA_SEG` | Chat: segundos de espera antes de mostrar a alguien desconectado (recargar la página no cuenta) | `8` |
 
 ### Verificación en 2 pasos (email o SMS)
 
@@ -141,7 +157,18 @@ Sirve cualquier proveedor que ejecute Node.js (VPS, Render, Railway, Fly.io…):
 
 1. **HTTPS** y `SALUD_COOKIE_SECURE=1`.
 2. `SALUD_DATA_DIR` en un **disco persistente**.
-3. **Copias de seguridad** de esa carpeta. El servidor guarda además una copia diaria automática de la base (últimos 30 días) en `respaldos/`, y Dirección puede descargar un respaldo desde *Configuración*.
+3. **Copias de seguridad** de esa carpeta. El servidor guarda además una copia diaria automática de la base (últimos 30 días) en `respaldos/`, y Dirección puede descargar un respaldo desde *Configuración*. El historial y los archivos del chat están en `chat/`, dentro de la misma carpeta.
+4. **WebSocket del chat.** Si hay un proxy adelante (nginx, Apache, un balanceador), tiene que dejar pasar WebSocket en `/api/chat/ws`. En nginx:
+   ```nginx
+   location /api/chat/ws {
+     proxy_pass http://127.0.0.1:3100;
+     proxy_http_version 1.1;
+     proxy_set_header Upgrade $http_upgrade;
+     proxy_set_header Connection "upgrade";
+     proxy_set_header Host $host;
+     proxy_read_timeout 120s;
+   }
+   ```
 
 La carpeta de datos está excluida del repositorio: ahí viven datos personales, contraseñas cifradas y archivos.
 
@@ -153,6 +180,11 @@ La carpeta de datos está excluida del repositorio: ahí viven datos personales,
 - Protección contra CSRF (mismo origen), política de seguridad de contenido (CSP) y encabezados de seguridad.
 - Solo se publican las páginas, estilos, scripts e imágenes de la aplicación: nunca la base, el servidor, las pruebas ni las dependencias.
 - **Datos de salud del personal** (cobertura, datos para emergencias, certificados y diagnósticos) visibles solo para Recursos humanos y Dirección: el servidor no se los envía a los demás roles y los certificados no se pueden abrir ni por dirección directa. Al leer un certificado con IA se envía solo la imagen: el nombre del legajo se compara en el servidor.
+- **Chat interno.**
+  - Solo entra quien tiene la sesión iniciada y desde el mismo origen. Al cerrar sesión se corta la conexión.
+  - Cada conversación la leen solo sus integrantes, ni siquiera Dirección lee chats ajenos.
+  - Los archivos se aceptan por su tipo real y se sirven aislados, sin poder ejecutar código.
+  - El micrófono se permite solo para las notas de voz del sistema.
 - **Registro de actividad** de ingresos, altas, modificaciones, bajas, descargas de archivos, consultas de certificados médicos y consultas al asistente.
 
 ## Criterios contables
@@ -183,6 +215,7 @@ salud/
   css/acceso.css                Pantalla de ingreso
   css/panel.css                 Estructura del panel: menú, barra superior, tablas, ventanas, fichas
   css/salud.css                 Componentes del sistema: gráficos, matriz, CRM, legajo, asistente
+  css/chat.css                  Chat interno: burbuja, panel, mensajes, notas de voz
   img/icono.svg                 Ícono de la aplicación
   js/lib/util.js                Formatos es-AR, fechas, CSV, validación de CUIT
   js/lib/iconos.js              Íconos SVG
@@ -191,14 +224,17 @@ salud/
   js/core/calculos.js           Motor de cálculos (navegador, servidor y asistente)
   js/core/rrhh.js               Convenios (Sanidad y otros) y plantillas legales
   js/core/prestacional.js       Prestadores: valor vigente, comparativos, valorización y aprobaciones
+  js/core/chat.js               Chat: presencia (verde, amarillo, rojo), permisos y tipos de archivo
   js/core/demo.js               Datos de demostración (12 meses, empresa ficticia)
   js/core/datos.js              Datos, sesión y archivos en el navegador (servidor o demo)
   js/ayudantes.js · graficos.js Formatos, adjuntos, Markdown y gráficos SVG
   js/vistas/                    Pantallas (inicio, finanzas, personal, comercial, IA, configuración)
   js/ingreso.js                 Ingreso, código de verificación y recuperación de contraseña
+  js/chat.js                    Chat interno: burbuja arrastrable, panel, mensajes, notas de voz y grupos
   js/app.js                     Enrutador y armazón
   server/server.js              Servidor (Node.js)
   server/mensajeria.js          Envío de códigos por email (SMTP) y SMS (Twilio)
+  server/chat.js                Chat en tiempo real: WebSocket, presencia, historial, grupos y adjuntos
   server/ia-prestacional.js     Lectura con IA de habilitaciones, contratos, planillas de valores y facturas
   server/planillas.js           Lectura de Excel (.xlsx) y CSV sin dependencias
   docs/                         Documentación técnica de los módulos
