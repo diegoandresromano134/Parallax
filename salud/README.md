@@ -50,6 +50,7 @@ Tablero que se adapta al rol: ingresos, egresos, resultado, **siniestralidad**, 
 - **Valores con histórico.** Se sube la planilla de valores (Excel, CSV, PDF o foto) y la IA la convierte en una tabla; queda como versión **pendiente** con el **comparativo automático ítem por ítem** contra la vigente (porcentaje exacto, nuevos, eliminados, promedio, mediana, ponderado por consumo e impacto mensual). Al aprobarla pasa a vigente y la anterior queda en el histórico. Aumento general por porcentaje, informe imprimible y consulta del valor vigente a cualquier fecha.
 - **Auditorías** de terreno y compartidas, vinculadas al prestador y al período de facturación, con débitos y acta firmada.
 - **Liquidación de facturas** (ambulatorio e internación): el detalle se sube (IA), se pega desde Excel o se carga a mano; cada prestación se valoriza con el **valor de convenio aprobado vigente a su fecha** y se calculan los débitos (valor superior, sin convenio, sin autorización, duplicados y auditorías). Las internaciones necesitan su auditoría compartida. Al aprobarla, la factura neta de débitos pasa a **Facturas de gastos** para pagarla y entra en el costo prestacional y la siniestralidad.
+- **Autorizaciones.** Los pedidos de la App, el mostrador, los prestadores y el asistente telefónico. Auditoría los pasa a revisión, los **aprueba** (con vigencia), los **observa** (qué falta) o los **rechaza** (con motivo). El afiliado ve el estado en la App y el asistente telefónico lo informa.
 - Detalle técnico (estructura de datos, flujo de la IA, componentes y endpoints): [docs/prestacional-convenios.md](docs/prestacional-convenios.md).
 
 ### Dirección médica
@@ -57,6 +58,28 @@ Tablero que se adapta al rol: ingresos, egresos, resultado, **siniestralidad**, 
 - **Sin firma no se paga.** La liquidación firmada se aprueba sola y pasa a Facturas de gastos habilitada. Finanzas no puede registrar el pago de nada que requiera firma y no la tenga, y el servidor lo rechaza. Si el documento cambia después de firmado, la firma queda invalidada.
 - **Tablero:** siniestralidad, costo prestacional y compras de farmacia por mes, prestadores y débitos, prácticas más facturadas, autorizaciones, auditorías y validaciones de credenciales.
 - Detalle técnico: [docs/direccion-medica.md](docs/direccion-medica.md).
+
+### Telemedicina
+- **Guardia virtual para personas y mascotas.** El afiliado pide la consulta desde la App, ahora o con turno.
+- **Triage asincrónico.** Un bot pregunta el motivo, los **signos de alarma**, desde cuándo, la intensidad y la fiebre.
+  - Con un signo de alarma no hay videollamada: lo manda al **107** o a la guardia.
+  - Si no, entra en la **sala de espera**, con su lugar en la fila y la espera estimada.
+- **Fila por prioridad y llegada.** El médico o el veterinario toma al siguiente, abre la **videollamada** (LiveKit) y ve el triage.
+- **Historia con consentimiento.** El profesional ve los estudios leídos con IA y las consultas anteriores solo si el afiliado lo autorizó, y solo mientras lo atiende.
+- **Cierre.** Termina con diagnóstico, indicaciones y receta, que el afiliado ve en la App.
+- Flujo, pantallas, triage, API y base de datos: [docs/app-afiliado.md](docs/app-afiliado.md).
+
+### Legales
+- **Expedientes:**
+  - amparos y medidas cautelares;
+  - juicios laborales, causas penales y civiles (mala praxis);
+  - reclamos ante la Superintendencia y defensa del consumidor;
+  - mediaciones e intimaciones.
+
+  Cada uno tiene sus partes (afiliado e integrante, empleado, prestador), plazos, actuaciones, escritos y contingencia.
+- **Buzón de notificaciones.** Recibe emails por webhook, cartas documento, cédulas y oficios. El sistema **detecta** el tipo, el afiliado (por DNI, N.º o integrante), el prestador (CUIT), el empleado y el plazo.
+- **Alerta o bloqueo automático del afiliado.** Con un caso abierto, el afiliado queda en alerta. Con una **medida cautelar**, queda bloqueado: no se lo puede suspender, dar de baja ni cambiar de plan, y el servidor lo rechaza. Lo ven el legajo, las credenciales, la App y el asistente telefónico, y sus trámites se derivan a Legales.
+- Estructura relacional y vínculos con el legajo y los convenios: [docs/legales.md](docs/legales.md).
 
 ### Comercial
 - **CRM.** Tablero por etapas con arrastrar y soltar (nuevo, contactado, cotización, negociación, ganado, perdido), lista, valor mensual y pipeline ponderado, asesor, próxima acción con fecha, historial de actividades (llamadas, WhatsApp, reuniones, cotizaciones), motivos de pérdida, meta mensual de cápitas y **alta del afiliado** desde la oportunidad ganada.
@@ -69,7 +92,20 @@ Tablero que se adapta al rol: ingresos, egresos, resultado, **siniestralidad**, 
   - **vencimiento** con aviso automático por email y WhatsApp;
   - **renovación solo por validación** de los datos de contacto y salud.
 
-  Incluye el **validador** del prestador (lector de QR, cámara o token, con API y clave propia por prestador) y la **vista previa de la App del afiliado**, con modo sin señal. Detalle técnico y API de la App: [docs/credenciales-digitales.md](docs/credenciales-digitales.md).
+  Incluye el **validador** del prestador (lector de QR, cámara o token, con API y clave propia por prestador). Detalle técnico: [docs/credenciales-digitales.md](docs/credenciales-digitales.md).
+- **App del afiliado** (vista previa con las mismas pantallas que la App):
+  - **Inicio:** accesos a médico y veterinario online, autorizaciones y credencial.
+  - **Credencial:** carrusel, QR, token y modo sin señal.
+  - **Cartilla interactiva:** búsqueda en lenguaje natural por zona y plan.
+  - **Trámites:** autorizaciones con la foto de la orden.
+  - **Salud:** registros de salud leídos con IA, **con consentimiento previo y revocable**.
+  - **Telemedicina** completa.
+- **Asistente telefónico con IA.** Sofía y Martín, dos agentes porteños con voz de ElevenLabs, atienden por Vapi o Retell.
+  - **Verificación obligatoria.** Identifican por el número y preguntan: «Hola, soy Sofía… Veo que te comunicás desde el número terminado en 39. Antes de avanzar, ¿seguís viviendo en … y tu mail es …?».
+  - **Datos al instante.** Actualizan el legajo en la misma llamada.
+  - **Consultas.** Informan autorizaciones, cartilla y credenciales.
+  - **Derivaciones.** Pasan a una persona, o a Legales ante un amparo o un reclamo grave.
+  - **Panel.** Registro de llamadas, probador del flujo y configuración lista para cada plataforma: [docs/asistente-telefonico.md](docs/asistente-telefonico.md).
 - **Consultorios.** Consultorios y profesionales: alquiler mensual, por módulos o porcentaje; horarios; contratos y vencimientos; ingresos y deuda de cada profesional.
 
 ### Chat interno (en todas las pantallas)
@@ -104,12 +140,16 @@ Tablero que se adapta al rol: ingresos, egresos, resultado, **siniestralidad**, 
 | Recursos humanos | — | **Crea y modifica los legajos**, salud y certificados | — | — | ✔ | — |
 | Prestaciones y auditoría médica | — | — | ✔ (envía liquidaciones a firma) | — | ✔ | — |
 | **Dirección médica** | Solo ve | — | Solo ve · **firma** | Solo ve | Solo firma | — |
+| **Legales** | — | Solo ve (sin salud) | Solo ve | Solo ve | Expedientes y buzón | — |
+| **Telemedicina** (médicos y veterinarios) | — | — | — | — | Atiende la guardia virtual | — |
 | Comercial y ventas | — | — | — | ✔ | ✔ | — |
 | Solo lectura | ✔ | — | Solo ve | ✔ | — | — |
 
 El servidor envía a cada usuario solo los datos de sus módulos y rechaza cualquier cambio fuera de ellos. Los archivos adjuntos siguen el mismo permiso (un recibo de haberes solo lo descarga quien ve Personal).
 
 Solo **Dirección médica** firma liquidaciones y compras médicas: Dirección (admin) ve las firmas pero no firma por el médico. Las **credenciales digitales** son de Comercial; las valida también Prestacional.
+
+Los **expedientes y el buzón legal** los ven Legales y Dirección; las demás áreas, la App y el asistente telefónico solo saben *que* el afiliado tiene un caso (alerta o medida cautelar), sin los detalles. Los **registros de salud** del afiliado no viajan con los datos del panel: el profesional de telemedicina los ve solo durante la consulta y con el consentimiento del afiliado.
 
 En el **chat interno** participan todos los roles. Solo Dirección (el Administrador Principal) crea, edita y elimina los grupos de trabajo.
 
@@ -153,6 +193,17 @@ Entrá a `http://localhost:3100`. Si no definís `SALUD_ADMIN_PASSWORD`, el serv
 | `SALUD_CHAT_AUSENTE_MIN` | Chat: minutos sin actividad para pasar a 🟡 Ausente | `10` |
 | `SALUD_CHAT_INACTIVO_MIN` | Chat: minutos sin actividad para pasar a 🔴 Inactivo | `60` |
 | `SALUD_CHAT_GRACIA_SEG` | Chat: segundos de espera antes de mostrar a alguien desconectado (recargar la página no cuenta) | `8` |
+| `SALUD_LEGALES_BUZON_SECRETO` | Legales: clave del webhook del buzón de correo (`/api/legales/buzon`) | — |
+| `SALUD_VOZ_SECRETO` | Asistente telefónico: secreto de los webhooks de Vapi (`/api/voz/vapi`) | — |
+| `RETELL_API_KEY` | Asistente telefónico: clave de Retell para verificar la firma de sus webhooks | — |
+| `VAPI_ASISTENTE_MUJER` / `VAPI_ASISTENTE_HOMBRE` | IDs de los asistentes de Vapi (si faltan, se mandan completos en cada llamada) | — |
+| `RETELL_AGENTE_MUJER` / `RETELL_AGENTE_HOMBRE` | IDs de los agentes de Retell | — |
+| `ELEVENLABS_VOZ_MUJER` / `ELEVENLABS_VOZ_HOMBRE` | Voces de ElevenLabs de Sofía y Martín | — |
+| `SALUD_VOZ_DERIVAR_HUMANO` / `SALUD_VOZ_DERIVAR_LEGALES` | Números (E.164) a los que transfiere el asistente | — |
+| `SALUD_VOZ_MODELO` | Modelo del asistente telefónico, `proveedor:modelo` | `openai:gpt-4o-mini` |
+| `SALUD_VOZ_URL_PUBLICA` | URL pública del servidor para las herramientas del asistente | la del pedido |
+| `SALUD_VOZ_DNI_PARA_ACTUALIZAR` | `0` permite cambiar datos por teléfono sin pedir el DNI (no recomendado) | `1` |
+| `LIVEKIT_URL` / `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` | Videollamadas de telemedicina (LiveKit Cloud o propio) | demostración |
 
 ### Verificación en 2 pasos (email o SMS)
 
@@ -172,7 +223,7 @@ Mientras un medio no esté configurado, los códigos de ese medio se escriben en
 
 ### Modo demostración (sin servidor)
 
-Publicando esta carpeta en un servidor estático cualquiera (por ejemplo GitHub Pages) y abriendo `index.html`, el sistema funciona con datos de ejemplo guardados en el navegador y permite entrar con cada rol para ver qué muestra a cada área (usuarios `direccion`, `contable`, `rrhh`, `prestaciones`, `medico`, `comercial` o `consulta`, contraseña `demo1234`; el código de verificación se muestra en la pantalla). El asistente de IA necesita el servidor.
+Publicando esta carpeta en un servidor estático cualquiera (por ejemplo GitHub Pages) y abriendo `index.html`, el sistema funciona con datos de ejemplo guardados en el navegador y permite entrar con cada rol para ver qué muestra a cada área (usuarios `direccion`, `contable`, `rrhh`, `prestaciones`, `medico`, `legales`, `telemedicina`, `comercial` o `consulta`, contraseña `demo1234`; el código de verificación se muestra en la pantalla). El asistente de IA necesita el servidor.
 
 ### Publicarlo en internet
 
@@ -249,6 +300,8 @@ salud/
   css/chat.css                  Chat interno: burbuja, panel, mensajes, notas de voz
   css/credenciales.css          Credencial, carrusel 3D, QR, token, validador y vista de la App
   css/direccion.css             Dirección médica: recuadro de firma, revisión y sello
+  css/legales.css               Legales: buzón, plazos
+  css/atencion.css              App del afiliado, telemedicina y asistente telefónico
   img/icono.svg                 Ícono de la aplicación
   js/lib/util.js                Formatos es-AR, fechas, CSV, validación de CUIT
   js/lib/iconos.js              Íconos SVG
@@ -260,6 +313,9 @@ salud/
   js/core/chat.js               Chat: presencia (verde, amarillo, rojo), permisos y tipos de archivo
   js/core/credenciales.js       Credenciales: grupo familiar, estados, vencimientos, renovación, TOTP y QR
   js/core/firmas.js             Dirección médica: documento canónico, hash, estado de firma y de pago, estadísticas
+  js/core/juridico.js           Legales: detección en el texto, estado legal del afiliado (alerta o bloqueo), plazos
+  js/core/atencion.js           Cartilla, autorizaciones, triage, fila de telemedicina, consentimiento y registros
+  js/core/voz.js                Asistente telefónico: agentes, prompt, herramientas y verificación obligatoria
   js/lib/qrcode.js              Generador de QR (qrcode-generator, MIT)
   js/core/demo.js               Datos de demostración (12 meses, empresa ficticia)
   js/core/datos.js              Datos, sesión y archivos en el navegador (servidor o demo)
@@ -270,6 +326,9 @@ salud/
   js/credencial-ui.js           Tarjeta, carrusel apilado, QR vivo y token
   js/credenciales-servicio.js   Credenciales: servidor o demostración
   js/firmas-servicio.js         Firmas: servidor o demostración, y recuadro de firma
+  js/atencion-servicio.js       App del afiliado y guardia virtual: servidor o demostración
+  js/app-pantallas.js           App: inicio, cartilla, trámites, salud y telemedicina (triage, sala de espera, video)
+  js/voz-servicio.js            Asistente telefónico: configuración y probador del flujo
   js/app.js                     Enrutador y armazón
   server/server.js              Servidor (Node.js)
   server/mensajeria.js          Envío de códigos por email (SMTP) y SMS (Twilio)
@@ -277,6 +336,9 @@ salud/
   server/credenciales.js        Credenciales: token, QR, validación, vencimientos y avisos, API de la App y de prestadores
   server/whatsapp.js            WhatsApp Cloud API (Meta) o Twilio, y webhook de estados
   server/firmas.js              Firma hash del Director médico (Ed25519 con PIN) y aprobación al firmar
+  server/juridico.js            Legales: webhook del buzón de correo
+  server/atencion.js            App del afiliado (API) y telemedicina: fila, video LiveKit, historia con consentimiento
+  server/voz.js                 Asistente telefónico: webhooks de Vapi y Retell, verificación y registro de llamadas
   server/ia-prestacional.js     Lectura con IA de habilitaciones, contratos, planillas de valores y facturas
   server/planillas.js           Lectura de Excel (.xlsx) y CSV sin dependencias
   docs/                         Documentación técnica de los módulos
