@@ -1,0 +1,30 @@
+/* ==========================================================================
+   Sistema de Gestión en Salud · Dirección médica (firmas)
+   ========================================================================== */
+.firma-recuadro { border: 1px solid var(--border-2); border-radius: var(--radius); padding: 14px 16px; margin: 0 0 16px; background: var(--surface); display: grid; gap: 8px; }
+.firma-recuadro header { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.firma-recuadro header .badge { margin-left: auto; }
+.firma-recuadro p { margin: 0; font-size: 13.5px; color: var(--text-2); }
+.firma-recuadro .btn { justify-self: start; }
+.firma-recuadro.estado-firmada { border-color: rgba(62, 230, 196, 0.35); background: linear-gradient(135deg, rgba(62, 230, 196, 0.07), transparent); }
+.firma-recuadro.estado-pendiente { border-color: rgba(242, 192, 99, 0.4); background: linear-gradient(135deg, rgba(242, 192, 99, 0.07), transparent); }
+.firma-recuadro.estado-observada, .firma-recuadro.estado-invalidada, .firma-recuadro.estado-sin_enviar { border-color: rgba(240, 113, 138, 0.35); }
+.firma-hash { word-break: break-all; color: var(--cyan); }
+.firma-cabecera { display: grid; grid-template-columns: auto auto minmax(0, 1fr); gap: 16px 28px; align-items: start; padding: 16px 18px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); margin-bottom: 16px; }
+.firma-cabecera > div { display: grid; gap: 4px; }
+.firma-cabecera strong.money { font-size: 22px; }
+.firma-hash-caja code { font-size: 12px; line-height: 1.5; }
+.firma-sello { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 14px 18px; margin-bottom: 16px; border-radius: var(--radius-lg); border: 1px solid rgba(47, 212, 122, 0.45); background: linear-gradient(135deg, rgba(47, 212, 122, 0.12), rgba(62, 230, 196, 0.04)); }
+.firma-sello-ic { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: #2fd47a; color: #04150b; }
+.firma-sello-ic .i { width: 24px; height: 24px; stroke-width: 2.4; }
+.firma-valor { color: var(--muted); word-break: break-all; }
+.firma-hist { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 13px; }
+.firma-adjuntos { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.firma-adjuntos li { display: flex; gap: 10px; align-items: center; }
+.firma-pie { position: sticky; bottom: 12px; z-index: 5; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 14px; margin-top: 16px; border-radius: var(--radius-lg); border: 1px solid var(--border-2); background: rgba(10, 13, 14, 0.94); backdrop-filter: blur(6px); box-shadow: var(--shadow); }
+.firma-pie > span { flex: 1 1 260px; }
+body.con-chat .firma-pie { margin-right: 84px; } /* deja lugar a la burbuja del chat */
+@media (max-width: 640px) { body.con-chat .firma-pie { margin-right: 0; margin-bottom: 70px; } }
+@media (max-width: 760px) {
+  .firma-cabecera, .firma-sello { grid-template-columns: 1fr; }
+}

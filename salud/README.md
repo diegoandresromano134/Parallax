@@ -52,10 +52,24 @@ Tablero que se adapta al rol: ingresos, egresos, resultado, **siniestralidad**, 
 - **Liquidación de facturas** (ambulatorio e internación): el detalle se sube (IA), se pega desde Excel o se carga a mano; cada prestación se valoriza con el **valor de convenio aprobado vigente a su fecha** y se calculan los débitos (valor superior, sin convenio, sin autorización, duplicados y auditorías). Las internaciones necesitan su auditoría compartida. Al aprobarla, la factura neta de débitos pasa a **Facturas de gastos** para pagarla y entra en el costo prestacional y la siniestralidad.
 - Detalle técnico (estructura de datos, flujo de la IA, componentes y endpoints): [docs/prestacional-convenios.md](docs/prestacional-convenios.md).
 
+### Dirección médica
+- **Firma hash del Director médico.** Las liquidaciones de prestadores y las compras de medicamentos, insumos y prestaciones se envían a firmar desde su propia ficha. El médico las recibe en su **bandeja**, revisa todo (cada prestación con su valor de convenio y su débito, auditorías, comprobante y adjuntos) y las **firma con su PIN**: Ed25519 sobre el hash SHA-256 del documento. O las **observa** y vuelven al área con el motivo.
+- **Sin firma no se paga.** La liquidación firmada se aprueba sola y pasa a Facturas de gastos habilitada. Finanzas no puede registrar el pago de nada que requiera firma y no la tenga, y el servidor lo rechaza. Si el documento cambia después de firmado, la firma queda invalidada.
+- **Tablero:** siniestralidad, costo prestacional y compras de farmacia por mes, prestadores y débitos, prácticas más facturadas, autorizaciones, auditorías y validaciones de credenciales.
+- Detalle técnico: [docs/direccion-medica.md](docs/direccion-medica.md).
+
 ### Comercial
 - **CRM.** Tablero por etapas con arrastrar y soltar (nuevo, contactado, cotización, negociación, ganado, perdido), lista, valor mensual y pipeline ponderado, asesor, próxima acción con fecha, historial de actividades (llamadas, WhatsApp, reuniones, cotizaciones), motivos de pérdida, meta mensual de cápitas y **alta del afiliado** desde la oportunidad ganada.
 - **Afiliados.** Padrón de titulares, grupos familiares y convenios corporativos; cuota calculada por **franja de edad** con bonificaciones; altas, bajas con motivo, suspensiones; cuenta corriente y deuda.
 - **Planes de salud.** Catálogo con cobertura, copagos, IVA y precios por edad; actualización masiva de precios por porcentaje.
+- **Credenciales digitales.** Para los afiliados activos y su grupo familiar:
+  - **carrusel apilado 3D**: deslizando a la izquierda pasa al cónyuge, a cada hijo y vuelve al titular;
+  - **QR dinámico** (TOTP, cambia cada 30 s);
+  - **token de 6 dígitos** de un solo uso;
+  - **vencimiento** con aviso automático por email y WhatsApp;
+  - **renovación solo por validación** de los datos de contacto y salud.
+
+  Incluye el **validador** del prestador (lector de QR, cámara o token, con API y clave propia por prestador) y la **vista previa de la App del afiliado**, con modo sin señal. Detalle técnico y API de la App: [docs/credenciales-digitales.md](docs/credenciales-digitales.md).
 - **Consultorios.** Consultorios y profesionales: alquiler mensual, por módulos o porcentaje; horarios; contratos y vencimientos; ingresos y deuda de cada profesional.
 
 ### Chat interno (en todas las pantallas)
@@ -88,11 +102,14 @@ Tablero que se adapta al rol: ingresos, egresos, resultado, **siniestralidad**, 
 | Dirección y administración | ✔ | Ve los legajos completos (no los modifica) | ✔ | ✔ | ✔ | ✔ |
 | Contabilidad y finanzas | ✔ | Ve los legajos sin datos de salud; carga recibos | Solo ve | ✔ | ✔ | — |
 | Recursos humanos | — | **Crea y modifica los legajos**, salud y certificados | — | — | ✔ | — |
-| Prestaciones y auditoría médica | — | — | ✔ | — | ✔ | — |
+| Prestaciones y auditoría médica | — | — | ✔ (envía liquidaciones a firma) | — | ✔ | — |
+| **Dirección médica** | Solo ve | — | Solo ve · **firma** | Solo ve | Solo firma | — |
 | Comercial y ventas | — | — | — | ✔ | ✔ | — |
 | Solo lectura | ✔ | — | Solo ve | ✔ | — | — |
 
 El servidor envía a cada usuario solo los datos de sus módulos y rechaza cualquier cambio fuera de ellos. Los archivos adjuntos siguen el mismo permiso (un recibo de haberes solo lo descarga quien ve Personal).
+
+Solo **Dirección médica** firma liquidaciones y compras médicas: Dirección (admin) ve las firmas pero no firma por el médico. Las **credenciales digitales** son de Comercial; las valida también Prestacional.
 
 En el **chat interno** participan todos los roles. Solo Dirección (el Administrador Principal) crea, edita y elimina los grupos de trabajo.
 
@@ -127,6 +144,12 @@ Entrá a `http://localhost:3100`. Si no definís `SALUD_ADMIN_PASSWORD`, el serv
 | `ANTHROPIC_API_KEY` | Clave de la API de Claude ([console.anthropic.com](https://console.anthropic.com)) para activar el asistente | — |
 | `SALUD_IA_MODELO` | Modelo de Claude | `claude-opus-5-5` |
 | `SALUD_IA_ESFUERZO` | Profundidad de razonamiento: `low`, `medium`, `high`, `xhigh`, `max` | `medium` |
+| `SALUD_CREDENCIALES_CLAVE` | Clave maestra de las credenciales (QR y tokens). Si no se define, se genera una y se guarda en `credenciales/` | generada |
+| `SALUD_CREDENCIALES_REVISION_MIN` | Cada cuántos minutos se revisan los vencimientos de credenciales | `60` |
+| `SALUD_WHATSAPP_TOKEN` / `SALUD_WHATSAPP_PHONE_ID` | WhatsApp Cloud API de Meta para los avisos de vencimiento (plantillas `credencial_vencida` y `credencial_por_vencer`) | — |
+| `SALUD_WHATSAPP_VERSION` / `SALUD_WHATSAPP_IDIOMA` | Versión de la Graph API e idioma de las plantillas | `v26.0` / `es_AR` |
+| `SALUD_WHATSAPP_VERIFY_TOKEN` / `SALUD_WHATSAPP_APP_SECRET` | Verificación y firma del webhook de estados (`/api/webhooks/whatsapp`) | — |
+| `TWILIO_WHATSAPP_FROM` | Alternativa: WhatsApp por Twilio | — |
 | `SALUD_CHAT_AUSENTE_MIN` | Chat: minutos sin actividad para pasar a 🟡 Ausente | `10` |
 | `SALUD_CHAT_INACTIVO_MIN` | Chat: minutos sin actividad para pasar a 🔴 Inactivo | `60` |
 | `SALUD_CHAT_GRACIA_SEG` | Chat: segundos de espera antes de mostrar a alguien desconectado (recargar la página no cuenta) | `8` |
@@ -149,7 +172,7 @@ Mientras un medio no esté configurado, los códigos de ese medio se escriben en
 
 ### Modo demostración (sin servidor)
 
-Publicando esta carpeta en un servidor estático cualquiera (por ejemplo GitHub Pages) y abriendo `index.html`, el sistema funciona con datos de ejemplo guardados en el navegador y permite entrar con cada rol para ver qué muestra a cada área (usuarios `direccion`, `contable`, `rrhh`, `prestaciones`, `comercial` o `consulta`, contraseña `demo1234`; el código de verificación se muestra en la pantalla). El asistente de IA necesita el servidor.
+Publicando esta carpeta en un servidor estático cualquiera (por ejemplo GitHub Pages) y abriendo `index.html`, el sistema funciona con datos de ejemplo guardados en el navegador y permite entrar con cada rol para ver qué muestra a cada área (usuarios `direccion`, `contable`, `rrhh`, `prestaciones`, `medico`, `comercial` o `consulta`, contraseña `demo1234`; el código de verificación se muestra en la pantalla). El asistente de IA necesita el servidor.
 
 ### Publicarlo en internet
 
@@ -180,6 +203,14 @@ La carpeta de datos está excluida del repositorio: ahí viven datos personales,
 - Protección contra CSRF (mismo origen), política de seguridad de contenido (CSP) y encabezados de seguridad.
 - Solo se publican las páginas, estilos, scripts e imágenes de la aplicación: nunca la base, el servidor, las pruebas ni las dependencias.
 - **Datos de salud del personal** (cobertura, datos para emergencias, certificados y diagnósticos) visibles solo para Recursos humanos y Dirección: el servidor no se los envía a los demás roles y los certificados no se pueden abrir ni por dirección directa. Al leer un certificado con IA se envía solo la imagen: el nombre del legajo se compara en el servidor.
+- **Firma de la Dirección médica.**
+  - La clave Ed25519 de cada médico se guarda cifrada con su PIN (scrypt + AES-256-GCM): nadie puede firmar por él.
+  - Lo firmado es el hash SHA-256 del documento completo.
+  - Ningún pago de lo que requiere firma pasa sin una firma válida.
+- **Credenciales digitales.**
+  - Los tokens se guardan solo como HMAC, y los QR cambian cada 30 segundos y sirven en un solo prestador.
+  - La App y los prestadores usan su propio token, no la cookie del panel.
+  - Una validación rechazada no muestra datos del afiliado.
 - **Chat interno.**
   - Solo entra quien tiene la sesión iniciada y desde el mismo origen. Al cerrar sesión se corta la conexión.
   - Cada conversación la leen solo sus integrantes, ni siquiera Dirección lee chats ajenos.
@@ -216,6 +247,8 @@ salud/
   css/panel.css                 Estructura del panel: menú, barra superior, tablas, ventanas, fichas
   css/salud.css                 Componentes del sistema: gráficos, matriz, CRM, legajo, asistente
   css/chat.css                  Chat interno: burbuja, panel, mensajes, notas de voz
+  css/credenciales.css          Credencial, carrusel 3D, QR, token, validador y vista de la App
+  css/direccion.css             Dirección médica: recuadro de firma, revisión y sello
   img/icono.svg                 Ícono de la aplicación
   js/lib/util.js                Formatos es-AR, fechas, CSV, validación de CUIT
   js/lib/iconos.js              Íconos SVG
@@ -225,16 +258,25 @@ salud/
   js/core/rrhh.js               Convenios (Sanidad y otros) y plantillas legales
   js/core/prestacional.js       Prestadores: valor vigente, comparativos, valorización y aprobaciones
   js/core/chat.js               Chat: presencia (verde, amarillo, rojo), permisos y tipos de archivo
+  js/core/credenciales.js       Credenciales: grupo familiar, estados, vencimientos, renovación, TOTP y QR
+  js/core/firmas.js             Dirección médica: documento canónico, hash, estado de firma y de pago, estadísticas
+  js/lib/qrcode.js              Generador de QR (qrcode-generator, MIT)
   js/core/demo.js               Datos de demostración (12 meses, empresa ficticia)
   js/core/datos.js              Datos, sesión y archivos en el navegador (servidor o demo)
   js/ayudantes.js · graficos.js Formatos, adjuntos, Markdown y gráficos SVG
   js/vistas/                    Pantallas (inicio, finanzas, personal, comercial, IA, configuración)
   js/ingreso.js                 Ingreso, código de verificación y recuperación de contraseña
   js/chat.js                    Chat interno: burbuja arrastrable, panel, mensajes, notas de voz y grupos
+  js/credencial-ui.js           Tarjeta, carrusel apilado, QR vivo y token
+  js/credenciales-servicio.js   Credenciales: servidor o demostración
+  js/firmas-servicio.js         Firmas: servidor o demostración, y recuadro de firma
   js/app.js                     Enrutador y armazón
   server/server.js              Servidor (Node.js)
   server/mensajeria.js          Envío de códigos por email (SMTP) y SMS (Twilio)
   server/chat.js                Chat en tiempo real: WebSocket, presencia, historial, grupos y adjuntos
+  server/credenciales.js        Credenciales: token, QR, validación, vencimientos y avisos, API de la App y de prestadores
+  server/whatsapp.js            WhatsApp Cloud API (Meta) o Twilio, y webhook de estados
+  server/firmas.js              Firma hash del Director médico (Ed25519 con PIN) y aprobación al firmar
   server/ia-prestacional.js     Lectura con IA de habilitaciones, contratos, planillas de valores y facturas
   server/planillas.js           Lectura de Excel (.xlsx) y CSV sin dependencias
   docs/                         Documentación técnica de los módulos

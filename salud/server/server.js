@@ -17,6 +17,8 @@
    · Credenciales digitales: tokens, QR dinámico, vencimientos con avisos por
      email y WhatsApp, API de la App del afiliado y de prestadores
      (server/credenciales.js).
+   · Dirección médica: firma hash (Ed25519) de liquidaciones y compras;
+     sin firma válida no se registra ningún pago (server/firmas.js).
 
    Uso:   node server/server.js      (desde la carpeta salud)
    Variables de entorno: ver README.md
@@ -37,6 +39,7 @@ const prest = require('../js/core/prestacional.js');
 const calcFechas = require('../js/core/calculos.js').fechas;
 const { crearChat } = require('./chat.js');
 const { crearCredenciales } = require('./credenciales.js');
+const { crearFirmas } = require('./firmas.js');
 
 const APP = path.resolve(__dirname, '..');           // carpeta de la aplicación
 const PORT = Number(process.env.PORT) || 3100;
@@ -45,6 +48,7 @@ const FILES_DIR = path.join(DATA_DIR, 'archivos');
 const IA_DIR = path.join(DATA_DIR, 'ia');
 const CHAT_DIR = path.join(DATA_DIR, 'chat');
 const CRED_DIR = path.join(DATA_DIR, 'credenciales');
+const FIRMAS_DIR = path.join(DATA_DIR, 'firmas');
 const BACKUP_DIR = path.join(DATA_DIR, 'respaldos');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
 const USERS_FILE = path.join(DATA_DIR, 'usuarios.json');
@@ -323,6 +327,18 @@ const credenciales = crearCredenciales({
   http: { json, fail, readBody, readJsonBody, SECURITY_HEADERS }
 });
 
+/* ---------- Firmas de la Dirección médica ---------- */
+const firmas = crearFirmas({
+  dir: FIRMAS_DIR,
+  db: () => db,
+  aplicar: aplicarSistema,
+  guardar: saveDb,
+  registrar,
+  limitado: limited,
+  uid,
+  http: { json, readJsonBody }
+});
+
 /* ---------- Archivos estáticos ---------- */
 // Solo se publican las páginas y sus estilos, scripts e imágenes; nunca datos, servidor, pruebas ni dependencias.
 const PUBLICOS = [
@@ -372,6 +388,20 @@ function applyOp(op, user) {
   if (!modelo.puedeEscribir(user.rol, op.col)) throw new Error('Tu usuario no tiene permiso para modificar estos datos.');
   if (op.col === 'documentos' && op.op !== 'update') throw new Error('Los archivos se suben y se eliminan desde su propia sección.');
   const list = db[op.col];
+  // Sin la firma del Director médico no se paga: liquidaciones de prestadores y compras de medicamentos, insumos y prestaciones
+  if (op.col === 'movimientos' && (op.op === 'insert' || op.op === 'update')) {
+    const mov = op.op === 'insert' ? op.rec : Object.assign({}, list.find((x) => x.id === op.id) || {}, op.patch || {});
+    const g = mov && mov.tipo === 'egreso' && mov.gastoId ? db.gastos.find((x) => x.id === mov.gastoId) : null;
+    if (g) { const e = firmas.estadoPago(g); if (!e.habilitado) throw new Error(`No se puede registrar el pago de «${g.nombre || 'la factura'}»: ${e.motivo}`); }
+  }
+  // Una liquidación en la bandeja de firmas, o ya aprobada, no se modifica
+  if (op.col === 'liquidaciones' && (op.op === 'update' || op.op === 'remove')) {
+    const q = list.find((x) => x.id === op.id);
+    if (q && q.estado === 'En firma') throw new Error('La liquidación está en la bandeja del Director médico: no se puede modificar. Retirala de la firma si hay que corregirla.');
+    if (q && ['Aprobada', 'Pagada'].includes(q.estado) && (op.op === 'remove' || Object.keys(op.patch || {}).some((k) => !['estado', 'observaciones', 'actualizadoEn'].includes(k)) || (op.patch.estado && op.patch.estado !== 'Pagada'))) throw new Error('La liquidación ya está firmada y aprobada: no se puede modificar.');
+    if (op.op === 'update' && op.patch && ['En firma', 'Aprobada'].includes(op.patch.estado) && (!q || q.estado !== op.patch.estado)) throw new Error('Las liquidaciones se envían a firma y se aprueban solo con la firma del Director médico.');
+  }
+  if (op.col === 'liquidaciones' && op.op === 'insert' && ['En firma', 'Aprobada', 'Pagada'].includes(op.rec && op.rec.estado)) throw new Error('Una liquidación nueva empieza en borrador: se aprueba con la firma del Director médico.');
   if (op.op === 'insert') {
     if (!op.rec || typeof op.rec.id !== 'string' || !op.rec.id) throw new Error('Registro inválido.');
     const i = list.findIndex((x) => x.id === op.rec.id);
@@ -560,6 +590,9 @@ async function handleApi(req, res, url) {
   if (p.startsWith('chat/')) return chat.api(req, res, url, p.slice(5), user);
 
   /* ----- Credenciales digitales (Comercial; la validación también para Prestacional) ----- */
+  /* ----- Firmas de la Dirección médica ----- */
+  if (p.startsWith('firmas/')) return firmas.api(req, res, url, p.slice('firmas/'.length), user);
+
   if (p.startsWith('credenciales/')) {
     const comercial = modelo.puede(user.rol, 'comercial');
     return credenciales.apiPanel(req, res, url, p.slice('credenciales/'.length), user, {
@@ -774,20 +807,8 @@ async function handleApi(req, res, url) {
     }
   }
   if (p === 'prestacional/aprobar-liquidacion' && req.method === 'POST') {
-    const b = await readJsonBody(req);
-    if (!modelo.puedeEscribir(user.rol, 'liquidaciones')) return fail(res, 403, 'Tu usuario no puede aprobar liquidaciones.');
-    if (b.forzar && user.rol !== 'admin') return fail(res, 403, 'Solo Dirección puede aprobar sin las auditorías compartidas.');
-    const r = prest.opsAprobarLiquidacion(db, b.id, { usuario: user.usuario, hoy: calcFechas.hoy(), forzar: !!b.forzar, nuevoId: uid });
-    if (r.error) return json(res, 400, { error: r.error, sinAuditoria: r.sinAuditoria || [] });
-    // La aprobación escribe en finanzas (la factura) aunque el rol no tenga ese módulo: es una operación del sistema
-    r.ops.forEach((op) => {
-      if (op.op === 'insert') db[op.col].push(op.rec);
-      else { const rec = db[op.col].find((x) => x.id === op.id); if (rec) Object.assign(rec, op.patch); }
-    });
-    saveDb();
-    const liq = db.liquidaciones.find((x) => x.id === b.id);
-    registrar(user, 'aprobación de liquidación de prestador', { coleccion: 'liquidaciones', id: b.id, registro: `${liq.periodo} · a liquidar $ ${r.totales.aLiquidar}${b.forzar ? ' · sin auditorías completas' : ''}` });
-    return json(res, 200, { gastoId: r.gastoId, totales: r.totales, rev: db.meta.rev });
+    // Ya no se aprueba directo: la aprobación es la firma del Director médico
+    return fail(res, 409, 'Las liquidaciones se aprueban con la firma del Director médico: enviala a firmar desde la liquidación.');
   }
 
   /* ----- Solo dirección ----- */
@@ -901,4 +922,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { server, chat, credenciales, _db: () => db }; // _db: solo para las pruebas
+module.exports = { server, chat, credenciales, firmas, _db: () => db }; // _db: solo para las pruebas

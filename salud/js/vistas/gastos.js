@@ -51,7 +51,7 @@
         { name: 'percepciones', label: 'Percepciones y otros tributos ($)', type: 'number', step: '0.01', min: 0 },
         { name: 'total', label: 'Total del comprobante ($)', type: 'number', step: '0.01', min: 0.01, required: true },
         { name: 'detalle', label: 'Detalle', type: 'textarea', span: 2, placeholder: 'Qué se compró o qué servicio se facturó' }
-      ], v) + (g ? h.adjuntos({ entidad: 'gasto', id: g.id, titulo: 'Factura y comprobantes de pago' }) + historialPagos(g) : '<p class="muted small mt">Después de guardar vas a poder adjuntar el PDF de la factura y registrar el pago.</p>'),
+      ], v) + (g ? firmaDeGasto(g, puede) + h.adjuntos({ entidad: 'gasto', id: g.id, titulo: 'Factura y comprobantes de pago' }) + historialPagos(g) : '<p class="muted small mt">Después de guardar vas a poder adjuntar el PDF de la factura y registrar el pago.</p>'),
       onMount(d) {
         const $ = (n) => d.querySelector(`[name=${n}]`);
         const recalcular = (desde) => {
@@ -167,10 +167,30 @@
       <p class="small mt">Saldo pendiente: <strong class="money">${h.$$(e.saldo)}</strong></p></div>`;
   }
 
+  /* ---------- Firma de la Dirección médica ---------- */
+  const firmaPago = (g) => (SALUD.firmas ? SALUD.firmas.estadoPago(datos.db, g) : { habilitado: true, estado: 'no_requiere' });
+  /** Recuadro de firma en la ficha de una compra de medicamentos, insumos o prestaciones. */
+  function firmaDeGasto(g, puede) {
+    const e = firmaPago(g);
+    if (e.estado === 'no_requiere' || !SALUD.firmaUI) return '';
+    if (g.origen === 'liquidacion') return SALUD.firmaUI.recuadro('liquidacion', g.liquidacionId, { puedeEnviar: false }).replace('</header>', `</header><p class="small">Viene de la <a class="link" href="#liquidaciones-${esc(g.liquidacionId)}">liquidación del prestador</a>: se firma allá.</p>`);
+    return SALUD.firmaUI.recuadro('compra', g.id, { puedeEnviar: puede, accionEnviar: 'enviar-firma-gasto', accionRetirar: 'retirar-firma-gasto' });
+  }
+  // Acciones del recuadro dentro de la ventana del comprobante
+  document.addEventListener('click', async (ev) => {
+    const b = ev.target.closest('#modal [data-action="enviar-firma-gasto"], #modal [data-action="retirar-firma-gasto"], [data-action="enviar-firma-gasto"]');
+    if (!b) return;
+    ev.preventDefault();
+    if (b.dataset.action === 'enviar-firma-gasto') SALUD.firmaUI.dialogoEnviar('compra', b.dataset.id);
+    else { try { await SALUD.firmaServicio.anular(b.dataset.firma); ui.toast('Retirada de la bandeja de firmas.'); ui.close(); } catch (err) { ui.toast(err.message, 'warn'); } }
+  });
+
   /* ---------- Pago ---------- */
   SALUD.forms.pagarGasto = function (id) {
     const g = datos.get('gastos', id);
     if (!g) return;
+    const fp = firmaPago(g);
+    if (!fp.habilitado) return ui.toast(fp.motivo || 'Falta la firma del Director médico.', 'warn');
     const e = calc.estadoGasto(datos.db, g);
     if (e.saldo <= 0) return ui.toast('Ese comprobante ya está pagado.', 'warn');
     if (!datos.all('cuentas').length) return ui.toast('Primero creá una caja o cuenta bancaria.', 'warn');
@@ -198,8 +218,10 @@
 
   /** Pago de varios comprobantes de una vez. */
   async function pagarVarios(ids) {
-    const items = ids.map((id) => datos.get('gastos', id)).filter(Boolean).map((g) => ({ g, e: calc.estadoGasto(datos.db, g) })).filter((x) => x.e.saldo > 0);
-    if (!items.length) return ui.toast('Seleccioná comprobantes con saldo pendiente.', 'warn');
+    const todos = ids.map((id) => datos.get('gastos', id)).filter(Boolean).map((g) => ({ g, e: calc.estadoGasto(datos.db, g) })).filter((x) => x.e.saldo > 0);
+    const items = todos.filter((x) => firmaPago(x.g).habilitado);
+    if (todos.length > items.length) ui.toast(`${todos.length - items.length} ${todos.length - items.length === 1 ? 'comprobante queda afuera' : 'comprobantes quedan afuera'}: ${todos.length - items.length === 1 ? 'le falta' : 'les falta'} la firma del Director médico.`, 'warn');
+    if (!items.length) return ui.toast('Seleccioná comprobantes con saldo pendiente y firma médica.', 'warn');
     const total = util.sum(items, (x) => x.e.saldo);
     ui.modal({
       title: `Pagar ${items.length} comprobantes`,
@@ -272,8 +294,8 @@
         { label: 'Categoría', cell: (x) => `${esc(h.nombre.categoria(x.g.categoriaId))}<span class="sub-line">${calc.naturaleza(db, x.g) === 'fijo' ? 'Fijo' : 'Variable'} · ${esc(h.mes(calc.periodoDe(x.g)))}</span>` },
         { label: 'Total', cls: 'num', cell: (x) => h.plata(x.g.total) },
         { label: 'Saldo', cls: 'num', cell: (x) => (x.e.saldo > 0 ? h.plata(x.e.saldo, x.e.estado === 'vencido' ? 'neg' : '') : '<span class="muted">—</span>') },
-        { label: 'Estado', cell: (x) => h.estado(x.e) },
-        { label: '', cls: 'right', mlabel: '', cell: (x) => `<span class="tiny-btns">${puede && x.e.saldo > 0 && datos.escribe('movimientos') ? `<button class="btn btn-xs" data-action="pagar" data-id="${x.g.id}">${icon('wallet', 'i-sm')} Pagar</button>` : ''}${ui.iconBtn('ver', puede ? 'edit' : 'eye', puede ? 'Editar' : 'Ver', `data-id="${x.g.id}"`)}${puede ? ui.iconBtn('borrar', 'trash', 'Eliminar', `data-id="${x.g.id}"`) : ''}</span>` }
+        { label: 'Estado', cell: (x) => { const fp = x.e.saldo > 0 ? firmaPago(x.g) : null; return `${h.estado(x.e)}${fp && fp.estado !== 'no_requiere' ? `<span class="sub-line">${SALUD.firmaUI.badge(fp.estado)}</span>` : ''}`; } },
+        { label: '', cls: 'right', mlabel: '', cell: (x) => { const fp = x.e.saldo > 0 ? firmaPago(x.g) : null; return `<span class="tiny-btns">${puede && x.e.saldo > 0 && datos.escribe('movimientos') ? (fp.habilitado ? `<button class="btn btn-xs" data-action="pagar" data-id="${x.g.id}">${icon('wallet', 'i-sm')} Pagar</button>` : x.g.origen !== 'liquidacion' && ['sin_enviar', 'observada', 'invalidada'].includes(fp.estado) ? `<button class="btn btn-xs" data-action="enviar-firma-gasto" data-id="${x.g.id}" title="${esc(fp.motivo)}">${icon('send', 'i-sm')} A firma</button>` : `<span class="muted small" title="${esc(fp.motivo)}">${icon('lock', 'i-sm')}</span>`) : ''}${ui.iconBtn('ver', puede ? 'edit' : 'eye', puede ? 'Editar' : 'Ver', `data-id="${x.g.id}"`)}${puede ? ui.iconBtn('borrar', 'trash', 'Eliminar', `data-id="${x.g.id}"`) : ''}</span>`; } }
       ].filter(Boolean);
       const selTotal = util.sum(todos.filter((x) => st.sel.has(x.g.id)), (x) => x.e.saldo);
 

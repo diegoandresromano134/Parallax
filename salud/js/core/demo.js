@@ -7,16 +7,16 @@
    semilla → mismos datos). Todos los nombres son inventados.
    ========================================================================== */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./modelo.js'), require('./calculos.js'), require('./prestacional.js'), require('./credenciales.js'));
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./modelo.js'), require('./calculos.js'), require('./prestacional.js'), require('./credenciales.js'), require('./firmas.js'));
   else {
     root.SALUD = root.SALUD || {};
-    root.SALUD.demo = factory(root.SALUD.modelo, root.SALUD.calculos, root.SALUD.prestacional, root.SALUD.credenciales);
+    root.SALUD.demo = factory(root.SALUD.modelo, root.SALUD.calculos, root.SALUD.prestacional, root.SALUD.credenciales, root.SALUD.firmas);
   }
-})(typeof self !== 'undefined' ? self : this, function (modelo, calc, prest, cred) {
+})(typeof self !== 'undefined' ? self : this, function (modelo, calc, prest, cred, firmas) {
   'use strict';
 
   /** Versión de los datos de ejemplo: si cambia, la demostración regenera los guardados en el navegador. */
-  const VERSION = 3; // 2: legajos, vacaciones, legales y prestacional · 3: credenciales digitales
+  const VERSION = 4; // 2: legajos, vacaciones, legales y prestacional · 3: credenciales digitales · 4: firmas de la Dirección médica
 
   const { fechas, r2 } = calc;
 
@@ -688,7 +688,67 @@
 
     if (prest) prestacionalDemo(db, { hoy, semilla, id, ts, P, actual });
     if (cred) credencialesDemo(db, { hoy, semilla, id, ts });
+    if (firmas && cred) firmasDemo(db, { hoy, id });
     return db;
+  }
+
+  /* ---------- Dirección médica: firmas de liquidaciones y compras ----------
+     Firma «de demostración» (HMAC-SHA256); con el servidor es Ed25519 con la clave del médico. */
+  function firmasDemo(db, { hoy, id }) {
+    const F = firmas;
+    const CLAVE = cred.hex(cred.sha256('demostracion:firma:direccion-medica'));
+    const firmante = { userId: 'demo-medico', usuario: 'medico', nombre: 'Dra. Directora médica (demo)', matricula: 'MN 104.552' };
+    const huella = cred.hex(cred.sha256(`pub:${CLAVE}`)).slice(0, 32).replace(/(.{4})(?!$)/g, '$1:');
+    const enviado = (quien) => (quien === 'prestaciones' ? { usuario: 'prestaciones', nombre: 'Prestaciones (demo)' } : { usuario: 'contable', nombre: 'Contabilidad (demo)' });
+    const nueva = (tipo, refId, { estado, enviadoEn, firmadoEn, quien, mensaje = '', observacion = null }) => {
+      const doc = F.documentoDe(db, tipo, refId, {});
+      const f = { id: id('fir'), tipo, refId, estado: 'pendiente', documento: doc, hash: F.hashDe(doc), resumen: F.resumenDe(db, tipo, doc), enviadoPor: enviado(quien), enviadoEn, mensaje, firma: null, observacion: null, historial: [{ evento: 'enviado', por: enviado(quien).usuario, en: enviadoEn, detalle: mensaje }] };
+      if (estado === 'firmada') {
+        const texto = F.textoFirmado(f, firmadoEn);
+        f.firma = { algoritmo: 'HMAC-SHA256 (demostración)', valor: cred.hex(cred.hmacSha256(CLAVE, texto)), texto, firmadoEn, huella, claveDemo: CLAVE, firmante };
+        f.historial.push({ evento: 'firmado', por: 'medico', en: firmadoEn, detalle: huella });
+      }
+      if (estado === 'observada') { f.observacion = Object.assign({ por: 'medico', nombre: firmante.nombre }, observacion); f.historial.push({ evento: 'observado', por: 'medico', en: observacion.en, detalle: observacion.texto }); }
+      f.estado = estado;
+      db.firmas.push(f);
+      return f;
+    };
+    const iso = (fecha, hh = 10) => `${fecha}T${String(hh).padStart(2, '0')}:${String((fecha.charCodeAt(9) * 7) % 60).padStart(2, '0')}:00.000Z`;
+    // Liquidaciones ya aprobadas: las firmó la Dirección médica
+    db.liquidaciones.filter((q) => q.estado === 'Aprobada' && q.gastoId).forEach((q) => {
+      const ap = String(q.aprobadaEn || '').slice(0, 10) || hoy;
+      const f = nueva('liquidacion', q.id, { estado: 'firmada', enviadoEn: iso(fechas.sumarDias(ap, -1), 15), firmadoEn: iso(ap, 11), quien: 'prestaciones' });
+      Object.assign(q, { firmaId: f.id, aprobadaPor: `${firmante.nombre} (firma médica)` });
+      const g = db.gastos.find((x) => x.id === q.gastoId);
+      if (g) Object.assign(g, { firmaId: f.id, firmaHash: f.hash });
+    });
+    // Una liquidación en revisión ya está en la bandeja, con mensaje de Prestaciones
+    // La liquidación ambulatoria del mes de un prestador ya está en la bandeja, con mensaje de Prestaciones
+    const base = db.liquidaciones.filter((q) => q.estado === 'Aprobada' && q.tipo === 'Ambulatorio').sort((a, b) => String(b.periodo).localeCompare(String(a.periodo)) || (a.lineas || []).length - (b.lineas || []).length)[0];
+    let enRev = null;
+    if (base && base.periodo < fechas.periodo(hoy)) {
+      const per = fechas.sumarMeses(base.periodo, 1);
+      const tope = per === fechas.periodo(hoy) ? Math.max(1, Number(hoy.slice(8, 10)) - 1) : 31; // nada en el futuro
+      const mover = (f) => fechas.diaDelPeriodo(per, Math.min(tope, Number(String(f).slice(8, 10)) || 1));
+      enRev = { id: id('liq'), prestadorId: base.prestadorId, periodo: per, tipo: 'Ambulatorio', estado: 'En revisión', factura: Object.assign({}, base.factura, { numero: String(Number(base.factura.numero || 0) + 1).padStart(8, '0'), fecha: fechas.sumarDias(`${per}-01`, 3) < hoy ? fechas.sumarDias(`${per}-01`, 3) : hoy, importe: 0 }), lineas: (base.lineas || []).map((l) => Object.assign({}, l, { fecha: mover(l.fecha), debitoManual: null, motivoManual: null })), documentoId: null, observaciones: '', creadoEn: new Date().toISOString() };
+      enRev.factura.importe = Math.round(enRev.lineas.reduce((t, l) => t + Number(l.importe || 0), 0));
+      if (prest.valorizar(db, enRev).alertas.sinAuditoria.length) enRev = null; else db.liquidaciones.push(enRev);
+    }
+    if (enRev) {
+      const f = nueva('liquidacion', enRev.id, { estado: 'pendiente', enviadoEn: iso(fechas.sumarDias(hoy, -1), 17), quien: 'prestaciones', mensaje: 'Débitos por valores superiores al convenio y dos prácticas sin autorización previa. El prestador ya fue notificado.' });
+      Object.assign(enRev, { estado: 'En firma', firmaId: f.id });
+    }
+    // Compras médicas de los últimos meses: las pagadas, firmadas antes del pago; las del mes, en distintas etapas
+    const desde = fechas.sumarMeses(fechas.periodo(hoy), -2);
+    const pagos = {};
+    db.movimientos.forEach((m) => { if (m.tipo === 'egreso' && m.gastoId) pagos[m.gastoId] = Math.min(pagos[m.gastoId] || '9999', m.fecha) === m.fecha ? m.fecha : pagos[m.gastoId] || m.fecha; });
+    const compras = db.gastos.filter((g) => g.origen !== 'liquidacion' && !g.anulado && F.requiereFirma(db, g) && g.periodo >= desde).sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)));
+    let pendiente = false; let observada = false;
+    compras.forEach((g) => {
+      if (pagos[g.id]) { const ant = fechas.sumarDias(pagos[g.id], -1) < g.fecha ? g.fecha : fechas.sumarDias(pagos[g.id], -1); nueva('compra', g.id, { estado: 'firmada', enviadoEn: iso(g.fecha, 9), firmadoEn: iso(ant, 12), quien: 'contable' }); return; }
+      if (!pendiente && g.categoriaId === 'medicamentos') { pendiente = true; nueva('compra', g.id, { estado: 'pendiente', enviadoEn: iso(fechas.sumarDias(hoy, -2), 10), quien: 'contable', mensaje: 'Compra mensual de la red de farmacias. Adjunto la factura.' }); return; }
+      if (!observada && g.categoriaId === 'insumos') { observada = true; nueva('compra', g.id, { estado: 'observada', enviadoEn: iso(fechas.sumarDias(hoy, -4), 11), quien: 'contable', observacion: { texto: 'Falta el remito firmado por el responsable de consultorios. Adjuntalo y volvé a enviarla.', en: iso(fechas.sumarDias(hoy, -3), 9) } }); }
+    });
   }
 
   /* ---------- Credenciales digitales: emisiones, vencimientos, avisos, tokens, validaciones y renovaciones ----------

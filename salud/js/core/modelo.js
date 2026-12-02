@@ -38,6 +38,11 @@
       corto: 'Prestacional',
       colecciones: ['prestadores', 'habilitaciones', 'contratosPrest', 'listasValores', 'legalesPrest', 'auditorias', 'liquidaciones', 'catalogos']
     },
+    direccionMedica: {
+      nombre: 'Dirección médica',
+      corto: 'Dir. médica',
+      colecciones: ['firmas']
+    },
     comercial: {
       nombre: 'Comercial, CRM y afiliados',
       corto: 'Comercial',
@@ -55,7 +60,7 @@
    * validaciones y avisos), así nadie puede extender un vencimiento ni reactivar una credencial
    * salteando la validación de datos.
    */
-  const SOLO_SERVIDOR = ['credenciales', 'renovacionesCredencial', 'tokensCredencial', 'validacionesCredencial', 'avisosCredencial'];
+  const SOLO_SERVIDOR = ['credenciales', 'renovacionesCredencial', 'tokensCredencial', 'validacionesCredencial', 'avisosCredencial', 'firmas'];
 
   /** Colecciones del legajo: solo las modifica Recursos humanos. */
   const LEGAJO = ['personal', 'ausencias', 'legales'];
@@ -85,8 +90,8 @@
   const ROLES = {
     admin: {
       nombre: 'Dirección y administración',
-      descripcion: 'Acceso total: finanzas, recursos humanos, prestacional, comercial, usuarios y configuración. Ve los legajos completos; los modifica Recursos humanos.',
-      modulos: ['finanzas', 'personal', 'prestacional', 'comercial'],
+      descripcion: 'Acceso total: finanzas, recursos humanos, prestacional, comercial, usuarios y configuración. Ve los legajos completos; los modifica Recursos humanos. Ve las firmas médicas, pero firma solo el Director médico.',
+      modulos: ['finanzas', 'personal', 'prestacional', 'comercial', 'direccionMedica'],
       escritura: true,
       configuracion: true,
       legajos: 'ver',
@@ -118,6 +123,15 @@
       escritura: true,
       configuracion: false
     },
+    medico: {
+      nombre: 'Dirección médica',
+      descripcion: 'Director médico: único rol que firma (firma hash) las liquidaciones de prestadores y las compras de medicamentos, insumos y prestaciones; sin su firma no se pueden pagar. Ve estadísticas, liquidaciones, autorizaciones, auditorías y compras. No modifica datos.',
+      modulos: ['direccionMedica', 'prestacional', 'finanzas', 'comercial'],
+      lectura: ['prestacional', 'finanzas', 'comercial'],
+      escritura: true,
+      configuracion: false,
+      firmaMedica: true
+    },
     comercial: {
       nombre: 'Comercial y ventas',
       descripcion: 'CRM, afiliados, planes y consultorios. No ve finanzas ni recursos humanos.',
@@ -139,6 +153,8 @@
     const r = rolDe(rol);
     return !!r && (modulo == null || r.modulos.includes(modulo));
   };
+  /** ¿Puede firmar como Director médico? */
+  const firmaMedica = (rol) => { const r = rolDe(rol); return !!r && !!r.firmaMedica && r.escritura; };
   const editaLegajos = (rol) => { const r = rolDe(rol); return !!r && r.escritura && r.legajos === 'editar'; };
   const veSalud = (rol) => { const r = rolDe(rol); return !!r && !!r.salud && r.modulos.includes('personal'); };
   const puedeEscribir = (rol, col) => {
@@ -185,11 +201,18 @@
       else if (c === 'auditorias' && !puedeEscribir(rol, 'auditorias')) out[c] = list.map((a) => { const x = Object.assign({}, a, { hallazgos: a.hallazgos ? '(reservado)' : '' }); if (x.internacion) x.internacion = Object.assign({}, x.internacion, { diagnostico: '' }); return x; });
       else if (c === 'tokensCredencial') out[c] = list.map((t) => { const x = Object.assign({}, t); delete x.codigoHash; return x; });
       else if (c === 'avisosCredencial') out[c] = list.map((a) => { const x = Object.assign({}, a); delete x._destino; return x; });
+      else if (c === 'firmas') out[c] = list.map(sinClave);
       else if (c === 'ausencias' && !salud) out[c] = list.map((a) => { const x = {}; AUSENCIA_BASICA.forEach((k) => { if (a[k] !== undefined) x[k] = a[k]; }); x.conCertificado = !!a.certificadoId; return x; });
       else out[c] = list;
     });
+    // Las firmas de sus liquidaciones las ve Prestacional, y las de sus compras, Finanzas
+    if (!out.firmas && (puede(rol, 'prestacional') || puede(rol, 'finanzas'))) {
+      out.firmas = (Array.isArray(db.firmas) ? db.firmas : []).filter((f) => (f.tipo === 'liquidacion' && puede(rol, 'prestacional')) || (f.tipo === 'compra' && puede(rol, 'finanzas'))).map(sinClave);
+    }
     return out;
   }
+  /** La firma viaja con su clave pública (para verificarla), nunca con datos secretos. */
+  const sinClave = (f) => { const x = Object.assign({}, f); if (x.firma) { x.firma = Object.assign({}, x.firma); delete x.firma.claveDemo; } return x; };
 
   /* ---------- Configuración inicial ---------- */
   const CATEGORIAS = [
@@ -327,6 +350,7 @@
       cobranza: { diaVencimiento: 10, ivaCuotas: 10.5, recargoMora: 3 },
       crm: { comisionPct: 8, metaCapitasMes: 40 },
       alertas: { diasMatricula: 60, diasVencimiento: 7, siniestralidadMax: 85, saldoMinimo: 0 },
+      firmaMedica: { categorias: ['prestaciones', 'medicamentos', 'insumos', 'honorarios-medicos'] },
       credenciales: { vigenciaMeses: 12, avisoPrevioDias: 15, tokenMinutos: 5, qrSegundos: 30, canales: { email: true, whatsapp: true }, portal: '' }
     };
   }
@@ -365,6 +389,7 @@
     rolDe,
     puede,
     puedeEscribir,
+    firmaMedica,
     SOLO_SERVIDOR,
     editaLegajos,
     veSalud,

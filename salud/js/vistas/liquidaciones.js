@@ -16,7 +16,8 @@
   const esc = h.esc;
   SALUD.forms = SALUD.forms || {};
   const puede = () => datos.escribe('liquidaciones');
-  const editableLiq = (q) => puede() && q.estado !== 'Aprobada' && q.estado !== 'Pagada';
+  const editableLiq = (q) => puede() && !['Aprobada', 'Pagada', 'En firma'].includes(q.estado);
+  const tonoEstado = (e) => (e === 'Aprobada' || e === 'Pagada' ? 'cyan' : e === 'En revisión' ? 'grad' : e === 'Observada' ? 'magenta' : 'outline');
   const pctTxt = (n) => `${Number(n || 0).toLocaleString('es-AR', { maximumFractionDigits: 2 })} %`;
 
   SALUD.forms.liquidacion = function (preset = {}) {
@@ -53,7 +54,7 @@
         { label: 'Facturado', cls: 'num', cell: (q) => h.plata0(tot(q).facturado) },
         { label: 'Débitos', cls: 'num', cell: (q) => { const t = tot(q); return t.debitos ? `${h.plata0(t.debitos)}<span class="sub-line">${pctTxt(t.pctDebito)}</span>` : '<span class="muted">—</span>'; } },
         { label: 'A liquidar', cls: 'num', cell: (q) => `<strong>${h.plata0(tot(q).aLiquidar)}</strong>` },
-        { label: 'Estado', cell: (q) => ui.badge(q.estado, q.estado === 'Aprobada' || q.estado === 'Pagada' ? 'cyan' : q.estado === 'En revisión' ? 'grad' : 'outline', true) },
+        { label: 'Estado', cell: (q) => ui.badge(q.estado, tonoEstado(q.estado), true) },
         { label: '', cls: 'right', mlabel: '', cell: (q) => `<a class="btn btn-xs" href="#liquidaciones-${q.id}">Abrir ${icon('chevron-right', 'i-sm')}</a>` }
       ].filter(Boolean),
       rows: lista, empty: 'Sin liquidaciones.', emptyIcon: 'receipt'
@@ -143,13 +144,14 @@
     const filas = v.lineas.filter((l) => !st.soloDebitos || l.debito > 0);
     return `
       <a class="btn btn-sm btn-ghost mb" href="#liquidaciones">${icon('chevron-left', 'i-sm')} Volver a liquidaciones</a>
-      ${h.pagina({ titulo: `${P.nombre(p)} · ${h.mes(q.periodo)}`, sub: `${esc(q.tipo)} · ${esc((q.factura && `${q.factura.tipo} ${q.factura.puntoVenta || ''}-${q.factura.numero || ''}`) || 'Sin número')}${q.factura && q.factura.fecha ? ` del ${h.fecha(q.factura.fecha)}` : ''} · ${ui.badge(q.estado, aprobada ? 'cyan' : 'outline', true)}`, acciones: `${v.lineas.some((l) => l.debito > 0) || v.ajustes.length ? `<button class="btn btn-sm" data-action="informe-debitos">${icon('printer', 'i-sm')} Informe de débitos</button>` : ''}<button class="btn btn-sm" data-action="exportar-liq">${icon('download', 'i-sm')} CSV</button>${editar ? `<button class="btn btn-sm btn-primary" data-action="aprobar-liq">${icon('check', 'i-sm')} Aprobar y enviar a pagos</button>` : ''}` })}
+      ${h.pagina({ titulo: `${P.nombre(p)} · ${h.mes(q.periodo)}`, sub: `${esc(q.tipo)} · ${esc((q.factura && `${q.factura.tipo} ${q.factura.puntoVenta || ''}-${q.factura.numero || ''}`) || 'Sin número')}${q.factura && q.factura.fecha ? ` del ${h.fecha(q.factura.fecha)}` : ''} · ${ui.badge(q.estado, tonoEstado(q.estado), true)}`, acciones: `${v.lineas.some((l) => l.debito > 0) || v.ajustes.length ? `<button class="btn btn-sm" data-action="informe-debitos">${icon('printer', 'i-sm')} Informe de débitos</button>` : ''}<button class="btn btn-sm" data-action="exportar-liq">${icon('download', 'i-sm')} CSV</button>${editar ? `<button class="btn btn-sm btn-primary" data-action="enviar-firma">${icon('send', 'i-sm')} Enviar a firma del Director médico</button>` : ''}` })}
       <div class="grid grid-kpi">
         ${ui.kpi({ label: 'Facturado', value: h.$(t.facturado), hint: q.factura && q.factura.importe ? `Factura: ${h.$(q.factura.importe)}` : `${v.lineas.length} prestaciones`, ic: 'receipt' })}
         ${ui.kpi({ label: 'Según convenio', value: h.$(t.convenio), hint: 'Valores aprobados vigentes a cada fecha', ic: 'list' })}
         ${ui.kpi({ label: 'Débitos', value: h.$(t.debitos), hint: `${pctTxt(t.pctDebito)} · ${h.$(t.debitosAuditoria)} de auditorías`, ic: 'scale', tone: t.debitos ? 'magenta' : '' })}
-        ${ui.kpi({ label: 'A liquidar', value: `<strong>${h.$(t.aLiquidar)}</strong>`, hint: gasto ? `<a class="link" href="#gastos">En Facturas de gastos · vence ${h.fecha(gasto.vencimiento)}</a>` : 'Se envía a pagos al aprobar', ic: 'wallet' })}
+        ${ui.kpi({ label: 'A liquidar', value: `<strong>${h.$(t.aLiquidar)}</strong>`, hint: gasto ? `<a class="link" href="#gastos">En Facturas de gastos · vence ${h.fecha(gasto.vencimiento)}</a>` : 'Pasa a pagos con la firma del Director médico', ic: 'wallet' })}
       </div>
+      ${SALUD.firmaUI ? SALUD.firmaUI.recuadro('liquidacion', q.id, { puedeEnviar: puede() && !aprobada }) : ''}
       ${q.observaciones ? `<div class="note mb">${icon('info', 'i-sm')}<div>${esc(q.observaciones)}</div></div>` : ''}
       ${!aprobada && (a.sinAuditoria.length || a.sinConvenio || a.sinAutorizacion || a.duplicadas || a.diferenciaFactura) ? `<div class="alertas-liq">
         ${a.sinAuditoria.length ? `<div class="vac-bloqueo">${icon('alert', 'i-sm')}<div><strong>Internaciones sin auditoría compartida:</strong> ${a.sinAuditoria.map(esc).join(', ')}. No se puede aprobar hasta cargarlas. ${puede() ? `<button class="btn btn-xs" data-action="aud-faltante" data-afiliado="${esc(a.sinAuditoria[0])}">Cargar auditoría</button>` : ''}</div></div>` : ''}
@@ -187,22 +189,6 @@
       ${aprobada ? `<p class="muted small mt">${icon('check', 'i-sm')} Aprobada por ${esc(q.aprobadaPor || '')} el ${util.fmtDateTime(q.aprobadaEn)}. Los importes quedan congelados aunque después cambien los valores del convenio.${q.valorizacion && q.valorizacion.forzada ? ' Se aprobó sin todas las auditorías compartidas (autorizado por Dirección).' : ''}</p>` : ''}`;
   }
 
-  async function aprobar(q, forzar = false) {
-    if (datos.modo === 'servidor') {
-      try {
-        const r = await datos.api('/api/prestacional/aprobar-liquidacion', { json: { id: q.id, forzar } });
-        await datos.recargar();
-        ui.toast(`Liquidación aprobada: ${h.$$(r.totales.aLiquidar)} enviados a Facturas de gastos para pagar.`);
-      } catch (e) { ui.toast(e.message, 'warn'); }
-      return;
-    }
-    let n = 0;
-    const r = P.opsAprobarLiquidacion(datos.db, q.id, { usuario: datos.usuario.usuario, forzar, nuevoId: (pre) => `${pre}_${Date.now().toString(36)}${++n}` });
-    if (r.error) return ui.toast(r.error, 'warn');
-    SALUD.prestUI.aplicarOps(r.ops);
-    ui.toast(`Liquidación aprobada: ${h.$$(r.totales.aLiquidar)} enviados a Facturas de gastos para pagar.`);
-  }
-
   SALUD.liquidacionesUI = { tabla };
 
   SALUD.vistas.liquidaciones = {
@@ -221,18 +207,18 @@
       const sum = (arr, k) => arr.reduce((s, x) => s + (tot(x)[k] || 0), 0);
       const fact = sum(delUlt, 'facturado');
       const deb = sum(delUlt, 'debitos');
-      return `${h.pagina({ titulo: 'Liquidación de facturas', sub: 'Facturas de prestadores, ambulatorio e internación, valorizadas con el valor de convenio aprobado y vigente a la fecha de cada prestación. Al aprobarlas pasan a Facturas de gastos para pagarlas.', acciones: h.btn('liquidaciones', 'liq-nueva', 'Nueva liquidación', 'plus') })}
+      return `${h.pagina({ titulo: 'Liquidación de facturas', sub: 'Facturas de prestadores, ambulatorio e internación, valorizadas con el valor de convenio aprobado y vigente a la fecha de cada prestación. Se envían a firma del Director médico desde cada liquidación: con su firma se aprueban y pasan a Facturas de gastos para pagarlas.', acciones: h.btn('liquidaciones', 'liq-nueva', 'Nueva liquidación', 'plus') })}
         <div class="grid grid-kpi">
           ${ui.kpi({ label: `Facturado ${ult ? h.mes(ult) : ''}`, value: h.M(fact), hint: `${delUlt.length} facturas`, ic: 'receipt' })}
           ${ui.kpi({ label: 'Débitos', value: h.M(deb), hint: fact ? `${pctTxt((deb / fact) * 100)} de lo facturado` : '', ic: 'scale', tone: deb ? 'magenta' : '' })}
           ${ui.kpi({ label: 'A liquidar', value: h.M(fact - deb), ic: 'wallet' })}
-          ${ui.kpi({ label: 'Sin aprobar', value: h.num(todas.filter((x) => x.estado === 'Borrador' || x.estado === 'En revisión').length), hint: 'Borradores y en revisión', ic: 'clock' })}
+          ${ui.kpi({ label: 'Sin aprobar', value: h.num(todas.filter((x) => ['Borrador', 'En revisión', 'Observada'].includes(x.estado)).length), hint: `${todas.filter((x) => x.estado === 'En firma').length} en la bandeja del Director médico`, ic: 'clock' })}
         </div>
         <div class="toolbar">
           <select class="select sm" data-change="prestador" aria-label="Prestador"><option value="">Todos los prestadores</option>${SALUD.prestUI.opcionesPrestadores().map((o) => `<option value="${o.value}"${st.prestador === o.value ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}</select>
           <select class="select sm" data-change="periodo" aria-label="Período"><option value="">Todos los períodos</option>${periodos.map((p) => `<option value="${p}"${st.periodo === p ? ' selected' : ''}>${esc(h.mes(p))}</option>`).join('')}</select>
           <select class="select sm" data-change="tipo" aria-label="Tipo"><option value="">Ambulatorio e internación</option><option${st.tipo === 'Ambulatorio' ? ' selected' : ''}>Ambulatorio</option><option${st.tipo === 'Internación' ? ' selected' : ''}>Internación</option></select>
-          <select class="select sm" data-change="estado" aria-label="Estado"><option value="">Todos los estados</option>${['Borrador', 'En revisión', 'Aprobada', 'Pagada'].map((e) => `<option${st.estado === e ? ' selected' : ''}>${e}</option>`).join('')}</select>
+          <select class="select sm" data-change="estado" aria-label="Estado"><option value="">Todos los estados</option>${['Borrador', 'En revisión', 'En firma', 'Observada', 'Aprobada', 'Pagada'].map((e) => `<option${st.estado === e ? ' selected' : ''}>${e}</option>`).join('')}</select>
         </div>
         ${tabla(lista)}`;
     },
@@ -247,17 +233,22 @@
       'linea-editar': (el, e, ctx) => editarLinea(datos.get('liquidaciones', ctx.sub), Number(el.dataset.i)),
       'ver-todo': (el, e, ctx) => { ctx.state.verTodo = true; ctx.render(); },
       'aud-faltante': (el, e, ctx) => { const q = datos.get('liquidaciones', ctx.sub); SALUD.forms.auditoria(null, { prestadorId: q.prestadorId, periodo: q.periodo, tipo: 'Compartida', ambito: 'Internación', afiliado: el.dataset.afiliado }); },
-      'aprobar-liq': async (el, e, ctx) => {
+      'enviar-firma': async (el, e, ctx) => {
         const q = datos.get('liquidaciones', ctx.sub);
         const v = P.valorizar(datos.db, q);
-        if (!v.lineas.length) return ui.toast('Cargá las prestaciones antes de aprobar.', 'warn');
+        if (!v.lineas.length) return ui.toast('Cargá las prestaciones antes de enviarla a firmar.', 'warn');
         let forzar = false;
         if (v.alertas.sinAuditoria.length) {
           if (datos.rol !== 'admin') return ui.toast(`Faltan auditorías compartidas de: ${v.alertas.sinAuditoria.join(', ')}.`, 'warn');
-          if (!(await ui.confirm({ title: 'Aprobar sin auditorías compartidas', message: `Faltan las auditorías compartidas de ${v.alertas.sinAuditoria.join(', ')}. Como Dirección podés aprobarla igual: quedará registrado.`, confirmLabel: 'Aprobar igual', danger: true }))) return;
+          if (!(await ui.confirm({ title: 'Enviar sin auditorías compartidas', message: `Faltan las auditorías compartidas de ${v.alertas.sinAuditoria.join(', ')}. Como Dirección podés enviarla igual: el Director médico lo va a ver en el documento.`, confirmLabel: 'Enviar igual', danger: true }))) return undefined;
           forzar = true;
-        } else if (!(await ui.confirm({ title: 'Aprobar la liquidación', message: `Se aprueban ${h.$$(v.totales.aLiquidar)} (facturado ${h.$$(v.totales.facturado)}, débitos ${h.$$(v.totales.debitos)}). La factura neta pasa a Facturas de gastos para pagarla y los importes quedan congelados.`, confirmLabel: 'Aprobar' }))) return;
-        await aprobar(q, forzar);
+        }
+        SALUD.firmaUI.dialogoEnviar('liquidacion', q.id, { forzar });
+        return undefined;
+      },
+      'retirar-firma': async (el) => {
+        if (!(await ui.confirm({ title: 'Retirar de la firma', message: 'La liquidación sale de la bandeja del Director médico y vuelve a «En revisión» para corregirla.', confirmLabel: 'Retirar' }))) return;
+        try { await SALUD.firmaServicio.anular(el.dataset.firma); ui.toast('Retirada de la bandeja de firmas.'); } catch (err) { ui.toast(err.message, 'warn'); }
       },
       'informe-debitos': (el, e, ctx) => { const q = datos.get('liquidaciones', ctx.sub); SALUD.legales.imprimir(informeDebitos(q, P.valorizar(datos.db, q), datos.get('prestadores', q.prestadorId))); },
       'exportar-liq': (el, e, ctx) => {

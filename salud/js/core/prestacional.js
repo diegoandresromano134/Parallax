@@ -266,7 +266,8 @@
       return Object.assign({}, l, {
         indice: i, fecha, cantidad, importe: imp, valorUnitario: v ? v.valor : null, importeConvenio: convenio,
         listaId: v ? v.lista.id : null, listaNombre: v ? `${v.lista.grupo || 'Valores'} v${v.lista.version || 1}` : null,
-        debitoSugerido: sugerido, motivoSugerido: motivo, debito, motivo: manual ? (l.motivoManual || 'Ajuste manual') : motivo, aPagar: r2(imp - debito)
+        debitoSugerido: sugerido, motivoSugerido: motivo, debito, motivo: manual ? (l.motivoManual || 'Ajuste manual') : motivo, aPagar: r2(imp - debito),
+        requiereAutorizacion: !!(v && v.item && v.item.requiereAutorizacion)
       });
     });
     const auds = auditoriasDe(db, liq);

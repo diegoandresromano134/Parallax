@@ -16,6 +16,7 @@
   <link rel="stylesheet" href="css/salud.css">
   <link rel="stylesheet" href="css/chat.css">
   <link rel="stylesheet" href="css/credenciales.css">
+  <link rel="stylesheet" href="css/direccion.css">
 </head>
 <body class="panel metal salud con-chat">
   <script src="js/lib/iconos.js"></script>
@@ -53,6 +54,9 @@
         <a class="side-link" href="#auditorias" data-route="auditorias" data-modulo="prestacional"><svg class="i" aria-hidden="true"><use href="#i-stethoscope"/></svg> Auditorías</a>
         <a class="side-link" href="#liquidaciones" data-route="liquidaciones" data-modulo="prestacional"><svg class="i" aria-hidden="true"><use href="#i-receipt"/></svg> Liquidación de facturas <span class="count" id="count-liquidaciones" hidden></span></a>
         <a class="side-link" href="#validador" data-route="validador" data-modulo="prestacional"><svg class="i" aria-hidden="true"><use href="#i-scan"/></svg> Validar credencial</a>
+
+        <p class="side-label" data-modulo="direccionMedica">Dirección médica</p>
+        <a class="side-link" href="#direccion" data-route="direccion" data-modulo="direccionMedica"><svg class="i" aria-hidden="true"><use href="#i-stethoscope"/></svg> Tablero médico <span class="count" id="count-firmas" hidden></span></a>
 
         <p class="side-label" data-modulo="comercial">Comercial</p>
         <a class="side-link" href="#crm" data-route="crm" data-modulo="comercial"><svg class="i" aria-hidden="true"><use href="#i-target"/></svg> CRM · Oportunidades <span class="count" id="count-crm" hidden></span></a>
@@ -108,12 +112,14 @@
   <script src="js/core/prestacional.js"></script>
   <script src="js/core/chat.js"></script>
   <script src="js/core/credenciales.js"></script>
+  <script src="js/core/firmas.js"></script>
   <script src="js/core/demo.js"></script>
   <script src="js/core/herramientas.js"></script>
   <script src="js/core/datos.js"></script>
   <script src="js/ayudantes.js"></script>
   <script src="js/credenciales-servicio.js"></script>
   <script src="js/credencial-ui.js"></script>
+  <script src="js/firmas-servicio.js"></script>
   <script src="js/graficos.js"></script>
   <script src="js/vistas/inicio.js"></script>
   <script src="js/vistas/asistente.js"></script>
@@ -132,6 +138,7 @@
   <script src="js/vistas/auditorias.js"></script>
   <script src="js/vistas/liquidaciones.js"></script>
   <script src="js/vistas/prestadores.js"></script>
+  <script src="js/vistas/direccion.js"></script>
   <script src="js/vistas/crm.js"></script>
   <script src="js/vistas/afiliados.js"></script>
   <script src="js/vistas/credenciales.js"></script>

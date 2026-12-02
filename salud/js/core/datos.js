@@ -23,6 +23,7 @@
     rrhh: { usuario: 'rrhh', nombre: 'RR. HH. (demo)', rol: 'rrhh' },
     comercial: { usuario: 'comercial', nombre: 'Comercial (demo)', rol: 'comercial' },
     prestaciones: { usuario: 'prestaciones', nombre: 'Prestaciones (demo)', rol: 'prestaciones' },
+    medico: { usuario: 'medico', nombre: 'Dra. Directora médica (demo)', rol: 'medico' },
     consulta: { usuario: 'consulta', nombre: 'Solo lectura (demo)', rol: 'consulta' }
   };
 
