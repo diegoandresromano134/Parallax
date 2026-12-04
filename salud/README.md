@@ -52,12 +52,31 @@ Tablero que se adapta al rol: ingresos, egresos, resultado, **siniestralidad**, 
 - **Valores con histórico.** Se sube la planilla de valores (Excel, CSV, PDF o foto) y la IA la convierte en una tabla; queda como versión **pendiente** con el **comparativo automático ítem por ítem** contra la vigente (porcentaje exacto, nuevos, eliminados, promedio, mediana, ponderado por consumo e impacto mensual). Al aprobarla pasa a vigente y la anterior queda en el histórico. Aumento general por porcentaje, informe imprimible y consulta del valor vigente a cualquier fecha.
 - **Auditorías** de terreno y compartidas, vinculadas al prestador y al período de facturación, con débitos y acta firmada.
 - **Liquidación de facturas** (ambulatorio e internación): el detalle se sube (IA), se pega desde Excel o se carga a mano; cada prestación se valoriza con el **valor de convenio aprobado vigente a su fecha** y se calculan los débitos (valor superior, sin convenio, sin autorización, duplicados y auditorías). Las internaciones necesitan su auditoría compartida. Al aprobarla, la factura neta de débitos pasa a **Facturas de gastos** para pagarla y entra en el costo prestacional y la siniestralidad.
-- **Autorizaciones · Auditoría IA (humano en el medio).** Un motor de IA lee la foto de cada orden médica y la clasifica con un **semáforo**: **verde** (rutina que cruza bien con el PMO: se autoriza sola), **rojo** (no cubierta o con falta de pago: se rechaza sola) y **amarillo** (alta complejidad, medicación oncológica o foto dudosa: decide una persona).
+- **Autorizaciones · Lectura de órdenes con IA (también escritas a mano).** El afiliado saca una foto de la orden o la receta desde la App (Trámites → Pedir autorización); no hace falta que escriba la práctica. Claude la pasa a texto renglón por renglón, con la confianza de cada dato y de cada práctica. Lo que no puede leer **no lo completa**: lo marca «no se pudo leer» y el caso va a una persona, que lo ve en la foto. El código decide con un **semáforo**:
+  - **verde**, legible, cubierta, vigente y del paciente correcto: se autoriza sola (vence a los 60 días);
+  - **rojo**, solo con causas ciertas (afiliado suspendido o de baja, o todas las prácticas excluidas leídas con seguridad): se rechaza sola;
+  - **amarillo**, todo lo demás (partes ilegibles o dudosas, alta complejidad, oncología, DNI que no coincide, orden vencida, foto mala): decide una persona.
+
+  Sin IA configurada o si la lectura falla, el caso va a auditoría: nunca se aprueba nada sin lectura. El afiliado ve en la App «esto es lo que entendimos de tu orden» y, si le piden otra foto, la sube desde ahí.
+- **Autorizaciones · Consola de auditoría (humano en el medio).**
   - Arriba, tres contadores del día: **Autorizadas**, **Pendientes de revisión** y **Rechazadas**, con cuántas resolvió la IA y cuántas auditoría.
-  - La **bandeja de auditoría** lista los amarillos (urgentes primero). Al abrir uno, la consola se parte **50 / 50**: a la izquierda la **foto original** con zoom (botones, Ctrl + rueda, pellizco, doble clic), arrastre, rotación y las **marcas de dónde leyó la IA** cada dato; a la derecha lo que leyó (**diagnóstico, código de prestación, fecha y DNI**), editable, con los campos de **confianza baja** (menos de 80 %) resaltados en amarillo, la nota de por qué duda y «Ver en la orden», que acerca la foto a ese dato.
-  - **Aprobar práctica** solo se habilita con la lista «Antes de aprobar» completa: cada campo dudoso confirmado o corregido, el DNI igual al del afiliado, la orden vigente (30 días), el código en el nomenclador y los controles propios del caso (por ejemplo, oncología). **Rechazar** pide motivo y explicación para el afiliado; **Solicitar nueva foto / Más info** deja el caso en espera.
+  - La **bandeja** lista los amarillos (urgentes primero). Al abrir uno, la consola se parte **50 / 50**:
+    - a la izquierda, la **foto original** con zoom (botones, Ctrl + rueda, pellizco, doble clic), arrastre, rotación y las **marcas de dónde leyó la IA**: verde, amarillo si duda y rojo si no pudo leer;
+    - a la derecha, la **transcripción de la orden pasada a máquina**, donde lo ilegible es un botón rojo «no se pudo leer» que acerca la foto a esa zona;
+    - debajo, las **prácticas una por una**: lo escrito, lo que entendió la IA, el código editable, las alternativas que propone, Confirmar, Quitar y Agregar práctica;
+    - por último, el **diagnóstico, la fecha y el DNI**, editables, con su confianza.
+  - **Aprobar N prácticas** solo se habilita con la lista «Antes de aprobar» completa:
+    - lo ilegible, resuelto mirando la foto;
+    - lo dudoso, confirmado o corregido;
+    - cada práctica con un código válido y cubierto;
+    - el DNI igual al del paciente;
+    - la orden vigente (30 días);
+    - los controles propios del caso (por ejemplo, oncología).
+
+    **Rechazar** pide motivo y explicación para el afiliado. **Solicitar nueva foto / Más info** deja el trámite observado. **Volver a leer con IA** relee sin resolver sola.
   - Cada decisión pasa al **historial del día** con quién la tomó y las **correcciones hechas a la lectura** (la IA leyó «X», quedó «Y»), y se abre solo el próximo caso. Atajos: **A** aprobar, **R** rechazar, **F** pedir foto, **J / K** casos, **+ / −** zoom, **Esc** volver.
-  - Los casos de esta consola son **de demostración** (`cargarDatosPendientes()` y `cargarHistorial()` en `js/vistas/autorizaciones.js`): son el punto a reemplazar para conectarla con el motor de lectura y el servidor (el final del archivo explica cómo).
+  - Con el servidor, la bandeja muestra los pedidos reales. En la demostración se suman casos de ejemplo, entre ellos una orden de laboratorio a mano con un análisis ilegible.
+  - Detalle técnico (lectura, semáforo, API y límites): [docs/autorizaciones-ia.md](docs/autorizaciones-ia.md).
 - **Autorizaciones · Mesa de entradas.** Los pedidos reales de la App, el mostrador, los prestadores y el asistente telefónico. Auditoría los pasa a revisión, los **aprueba** (con vigencia), los **observa** (qué falta) o los **rechaza** (con motivo). El afiliado ve el estado en la App y el asistente telefónico lo informa.
 - Detalle técnico (estructura de datos, flujo de la IA, componentes y endpoints): [docs/prestacional-convenios.md](docs/prestacional-convenios.md).
 
@@ -105,7 +124,7 @@ Tablero que se adapta al rol: ingresos, egresos, resultado, **siniestralidad**, 
   - **Inicio:** accesos a médico y veterinario online, autorizaciones y credencial.
   - **Credencial:** carrusel, QR, token y modo sin señal.
   - **Cartilla interactiva:** búsqueda en lenguaje natural por zona y plan.
-  - **Trámites:** autorizaciones con la foto de la orden.
+  - **Trámites:** autorizaciones con la foto de la orden o la receta (también escrita a mano). La IA la lee y la App muestra lo que entendió; si falta algo, se sube una foto nueva.
   - **Salud:** registros de salud leídos con IA, **con consentimiento previo y revocable**.
   - **Telemedicina** completa.
 - **Asistente telefónico con IA.** Sofía y Martín, dos agentes porteños con voz de ElevenLabs, atienden por Vapi o Retell.
@@ -221,9 +240,10 @@ Entrá a `http://localhost:3100`. Si no definís `SALUD_ADMIN_PASSWORD`, el serv
 | `TWILIO_ACCOUNT_SID` / `TWILIO_AUTH_TOKEN` | Cuenta de [Twilio](https://www.twilio.com) para enviar los códigos por SMS | — |
 | `TWILIO_FROM` o `TWILIO_MESSAGING_SERVICE_SID` | Número que envía los SMS, o servicio de mensajería de Twilio | — |
 | `SALUD_COOKIE_SECURE` | `1` para cookie segura (obligatorio con HTTPS) | — |
-| `ANTHROPIC_API_KEY` | Clave de la API de Claude ([console.anthropic.com](https://console.anthropic.com)) para activar el asistente | — |
+| `ANTHROPIC_API_KEY` | Clave de la API de Claude ([console.anthropic.com](https://console.anthropic.com)) para activar el asistente y la lectura de órdenes, facturas y documentos | — |
 | `SALUD_IA_MODELO` | Modelo de Claude | `claude-opus-5-5` |
 | `SALUD_IA_ESFUERZO` | Profundidad de razonamiento: `low`, `medium`, `high`, `xhigh`, `max` | `medium` |
+| `SALUD_ORDENES_ESFUERZO` | Profundidad de razonamiento para leer órdenes y recetas (también manuscritas) | `high` |
 | `SALUD_CREDENCIALES_CLAVE` | Clave maestra de las credenciales (QR y tokens). Si no se define, se genera una y se guarda en `credenciales/` | generada |
 | `SALUD_CREDENCIALES_REVISION_MIN` | Cada cuántos minutos se revisan los vencimientos de credenciales | `60` |
 | `SALUD_WHATSAPP_TOKEN` / `SALUD_WHATSAPP_PHONE_ID` | WhatsApp Cloud API de Meta para los avisos de vencimiento (plantillas `credencial_vencida` y `credencial_por_vencer`) | — |
@@ -361,6 +381,7 @@ salud/
   js/core/firmas.js             Dirección médica: documento canónico, hash, estado de firma y de pago, estadísticas
   js/core/juridico.js           Legales: detección en el texto, estado legal del afiliado (alerta o bloqueo), plazos
   js/core/atencion.js           Cartilla, autorizaciones, triage, fila de telemedicina, consentimiento y registros
+  js/core/ordenes.js            Lectura de órdenes: nomenclador de ejemplo, esquema e instrucciones para la IA, semáforo
   js/core/voz.js                Asistente telefónico: agentes, prompt, herramientas y verificación obligatoria
   js/core/ventas.js             Fichas: modalidades, cotizador, embudo, lista negra, pre-dictamen, cadena de firmas, comisión
   js/core/normativa.js          Consulta normativa: fragmentos, BM25 en español y base inicial

@@ -13,6 +13,9 @@
    · Certificados médicos: lee el certificado (PDF o foto) que se sube al
      legajo y devuelve fechas, días de reposo y datos del profesional para
      registrar la ausencia sola en la planilla del legajo.
+   · Órdenes y recetas médicas (también manuscritas): las pasa a texto, con
+     confianza por dato y por práctica y las partes ilegibles marcadas, para
+     el semáforo de Autorizaciones (js/core/ordenes.js decide, no el modelo).
 
    Usa la API de Claude con el SDK oficial (@anthropic-ai/sdk), con el bucle
    de herramientas en este servidor: los datos de la empresa no salen del
@@ -22,6 +25,7 @@
 
 const modelo = require('../js/core/modelo.js');
 const calc = require('../js/core/calculos.js');
+const ordenes = require('../js/core/ordenes.js');
 const { SISTEMA, HERRAMIENTAS, POR_NOMBRE, validar, herramientasPara, ejecutarHerramienta, ESQUEMA_COMPROBANTE, instruccionesComprobante, ESQUEMA_CERTIFICADO, instruccionesCertificado } = require('../js/core/herramientas.js');
 
 let Anthropic = null;
@@ -29,6 +33,8 @@ try { Anthropic = require('@anthropic-ai/sdk'); } catch (e) { /* SDK no instalad
 
 const MODELO = process.env.SALUD_IA_MODELO || 'claude-opus-5-5';
 const ESFUERZO = ['low', 'medium', 'high', 'xhigh', 'max'].includes(process.env.SALUD_IA_ESFUERZO) ? process.env.SALUD_IA_ESFUERZO : 'medium';
+// Las órdenes manuscritas piden más razonamiento que un comprobante: por defecto, «high»
+const ESFUERZO_ORDENES = ['low', 'medium', 'high', 'xhigh', 'max'].includes(process.env.SALUD_ORDENES_ESFUERZO) ? process.env.SALUD_ORDENES_ESFUERZO : 'high';
 const MAX_ITERACIONES = 12;
 const BETAS = ['server-side-fallback-2026-07-01'];
 
@@ -216,6 +222,23 @@ async function extraerJson({ bloques = [], texto, esquema, maxTokens = 16000, es
   try { return JSON.parse(txt); } catch (e) { throw new Error('La lectura no devolvió datos válidos. Probá con un archivo más nítido.'); }
 }
 
+/**
+ * Lee una orden o receta médica (manuscrita, impresa o digital) y la pasa a texto
+ * con confianza por dato y por práctica. Lo ilegible vuelve marcado como tal:
+ * nunca se completa a ojo. La decisión (verde, amarillo o rojo) la toma después
+ * el código (js/core/ordenes.js), no el modelo.
+ */
+async function leerOrden({ buffer, mime, hoy = fechas.hoy() }) {
+  const raw = await extraerJson({
+    bloques: [bloqueArchivo(buffer, mime)],
+    texto: ordenes.instruccionesLectura({ hoy }),
+    esquema: ordenes.ESQUEMA_LECTURA,
+    maxTokens: 12000,
+    esfuerzo: ESFUERZO_ORDENES
+  });
+  return ordenes.normalizarLectura(raw, { motor: 'claude', modelo: MODELO });
+}
+
 /** Compara el nombre del certificado con el del legajo (sin tildes, en cualquier orden). */
 function mismoPaciente(texto, persona) {
   const partes = (t) => norm(t).split(/[^a-zñ]+/).filter((x) => x.length > 2);
@@ -284,4 +307,4 @@ async function responderConFuentes({ sistema, fuentes, pregunta }) {
   return { respuesta: respuesta.trim(), citas, modelo: resp.model || MODELO };
 }
 
-module.exports = { disponible, conversar, extraerComprobante, leerCertificado, mismoPaciente, extraerJson, bloqueArchivo, responderConFuentes, herramientasPara, ejecutarHerramienta, validar, HERRAMIENTAS, SISTEMA };
+module.exports = { disponible, conversar, extraerComprobante, leerCertificado, leerOrden, mismoPaciente, extraerJson, bloqueArchivo, responderConFuentes, herramientasPara, ejecutarHerramienta, validar, HERRAMIENTAS, SISTEMA };

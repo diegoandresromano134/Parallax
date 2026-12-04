@@ -28,7 +28,9 @@ Credencial ── carrusel del grupo familiar (swipe en bucle) · QR dinámico �
 Cartilla ──── búsqueda en lenguaje natural («me duele la rodilla» → traumatología) + zona + accesos rápidos
               resultado: nombre, especialidad, dirección, horario · Llamar · Cómo llegar
 Trámites ──── autorizaciones del grupo: estado, qué falta (observada), vigencia (aprobada)
-              «Pedir una autorización»: para quién · práctica · prestador · foto de la orden · urgente
+              «Pedir una autorización»: para quién · foto de la orden o receta (cámara o archivo) · práctica (opcional con foto) · urgente
+              la IA lee la orden (también a mano): «Esto es lo que entendimos» · lo ilegible lo revisa una persona
+              observada: «Subir una foto nueva» (se vuelve a leer)
 Salud ─────── consentimiento (lectura con IA · compartir con telemedicina), revocable
               registros por persona o mascota: estudios leídos con IA (resumen + valores fuera de rango),
               alergias, medicación, vacunas, teleconsultas anteriores · «Cargar un estudio»
@@ -172,7 +174,8 @@ La App usa la sesión que ya tiene para las credenciales (`Authorization: Bearer
 |---|---|
 | `GET /api/app/v1/inicio` | Grupo, mascotas, consentimiento, credenciales, últimas autorizaciones, consulta activa (con posición y video), aviso legal, motivos y signos de alarma del triage |
 | `GET /api/app/v1/cartilla?q=&zona=` | Cartilla según el plan |
-| `GET` · `POST /api/app/v1/autorizaciones` | Listar · pedir (`{ miembroId, practica, prestadorId?, observacion?, urgente?, orden: { nombre, tipo, contenido base64 } }`). Si el afiliado tiene un caso legal, se deriva a Legales |
+| `GET` · `POST /api/app/v1/autorizaciones` | Listar · pedir (`{ miembroId, practica?, prestadorId?, observacion?, urgente?, orden: { nombre, tipo, contenido base64 } }`). Con la foto, la práctica es opcional: la IA lee la orden en segundo plano y aplica el semáforo ([autorizaciones-ia.md](autorizaciones-ia.md)). Si el afiliado tiene un caso legal, se deriva a Legales |
+| `POST /api/app/v1/autorizaciones/:id/orden` | Foto nueva de la orden (pendiente, en auditoría u observada): se vuelve a leer |
 | `POST /api/app/v1/consentimiento` | `{ ia, telemedicina }` |
 | `GET` · `POST /api/app/v1/registros` | Listar · cargar (`{ pacienteId, tipo, titulo, fecha, archivo }`); con consentimiento, lo lee la IA |
 | `GET /api/app/v1/registros/:id/archivo` | El archivo del estudio (solo el propio) |
@@ -203,6 +206,10 @@ CREATE TABLE autorizaciones (
   estado text NOT NULL CHECK (estado IN ('pendiente','en_auditoria','observada','aprobada','rechazada')),
   solicitada_en timestamptz NOT NULL, resuelta_en timestamptz, vence date,
   observacion text, area text,               -- 'Legales' si el afiliado tiene un caso legal
+  adjuntos text[],                           -- fotos de la orden (documentos)
+  lectura jsonb,                             -- lo que leyó la IA: transcripción, datos, prácticas, confianza
+  semaforo jsonb,                            -- { color: 'verde'|'amarillo'|'rojo', motivos, confianza }
+  resolvio text CHECK (resolvio IN ('ia','humano')), auditoria_ia jsonb,  -- correcciones de auditoría
   historial jsonb
 );
 CREATE TABLE consultas_tele (
@@ -233,7 +240,7 @@ CREATE TABLE registros_salud (
 **Quién escribe qué:**
 
 - **Solo el servidor:** `consultas_tele` y `registros_salud`. Nadie puede reordenar la fila ni tocar una historia por la API genérica.
-- **Prestacional:** `autorizaciones`, con aprobar, observar y rechazar en *Prestacional → Autorizaciones*.
+- **Prestacional:** `autorizaciones`, con aprobar, observar y rechazar en *Prestacional → Autorizaciones* (consola de auditoría con la foto y la lectura de la IA, y mesa de entradas).
 
 ## 8. Notas para la App nativa (React Native)
 

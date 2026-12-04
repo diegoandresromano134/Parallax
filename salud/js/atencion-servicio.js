@@ -9,6 +9,10 @@
      (SALUD.atencion) sobre la base del navegador.
    · tele.…  la guardia virtual de los profesionales (fila, tomar, historia,
      finalizar).
+   · Órdenes médicas: con la foto, la autorización queda «leyendo». Con el
+     servidor la lee Claude (server/atencion.js); en el simulador de claude.ai,
+     Claude con la cuenta de quien mira; en la demostración sin IA, pasa a
+     auditoría «sin lectura automática». La regla es la misma: SALUD.ordenes.
    ========================================================================== */
 (function (root) {
   'use strict';
@@ -18,11 +22,14 @@
   const A = SALUD.atencion;
   const J = SALUD.juridico;
   const C = SALUD.credenciales;
+  const O = SALUD.ordenes;
   const hoy = () => SALUD.calculos.fechas.hoy();
 
   /* ---------- Con el servidor ---------- */
   const api = (ruta, opts) => datos.api(`/api/atencion/${ruta}`, opts);
   async function conRecarga(p) { const r = await p; await datos.recargar(); return r; }
+  /** El archivo original (Blob) es para la demostración; al servidor va en base64 (orden.contenido). */
+  const sinArchivo = (b) => { const x = Object.assign({}, b); delete x.ordenArchivo; return x; };
   const qs = (o) => Object.entries(o).filter(([, v]) => v != null && v !== '').map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
   const appServidor = (id) => {
     const r = (ruta, opts) => api(`app/${encodeURIComponent(id)}/${ruta}`, opts);
@@ -30,7 +37,8 @@
       inicio: () => r('inicio'),
       cartilla: (q, zona) => r(`cartilla?${qs({ q, zona })}`),
       autorizaciones: () => r('autorizaciones'),
-      pedirAutorizacion: (b) => conRecarga(r('autorizaciones', { json: b })),
+      pedirAutorizacion: (b) => conRecarga(r('autorizaciones', { json: sinArchivo(b) })),
+      nuevaFoto: (aid, b) => conRecarga(r(`autorizaciones/${encodeURIComponent(aid)}/orden`, { json: sinArchivo(b) })),
       consentir: (b) => conRecarga(r('consentimiento', { json: b })),
       registros: () => r('registros'),
       cargarRegistro: (b) => conRecarga(r('registros', { json: b })),
@@ -69,6 +77,42 @@
   }
   /** Lectura «de demostración» de un estudio (con el servidor, la hace la IA si hay consentimiento). */
   const lecturaDemo = (titulo) => ({ tipo_estudio: titulo || 'Estudio', fecha: hoy(), resumen: 'Lectura de demostración: con el servidor, la IA resume el estudio en palabras simples y marca los valores fuera de rango para que los consultes con tu médico.', valores: [{ nombre: 'Valor de ejemplo', valor: '—', unidad: '', referencia: '', fuera_de_rango: false }], medicamentos: [], para_consultar: [] });
+  /* ---------- Órdenes médicas en la demostración y el simulador ---------- */
+  const TIPOS_IMAGEN = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+  /** Guarda la foto en el navegador (como documento de la autorización) y la deja «leyendo». */
+  async function adjuntarOrdenDemo(aut, file) {
+    if (!file) throw new Error('Subí la foto de la orden.');
+    if (!TIPOS_IMAGEN.concat(['application/pdf']).includes(file.type)) throw new Error('Subí la orden como foto (JPG, PNG, WEBP) o PDF.');
+    const doc = await datos.subirArchivo(file, { entidad: 'autorizacion', entidadId: aut.id, categoria: 'Orden médica' });
+    aut.adjuntos = (aut.adjuntos || []).concat([doc.id]);
+    aut.lectura = O.lecturaEstado('leyendo');
+    return doc;
+  }
+  /**
+   * Lee la orden con Claude si el visor lo permite (simulador con imágenes); si no,
+   * la orden pasa a auditoría «sin lectura automática». Nunca inventa una lectura.
+   */
+  async function leerOrdenDemo(autId, file, { resolver = true } = {}) {
+    const c = datos.claude;
+    let lectura;
+    if (!TIPOS_IMAGEN.includes(file.type)) lectura = O.lecturaEstado('sin_ia', 'En el simulador, Claude lee fotos; los PDF los lee una persona de auditoría.');
+    else if (!c || !c.sample || !c.limites || !c.limites.images) lectura = O.lecturaEstado('sin_ia', datos.simulador ? 'Este visor no permite que Claude lea imágenes: la orden la lee una persona.' : 'Demostración sin IA: con el servidor (o en el simulador de claude.ai), Claude lee la orden.');
+    else {
+      try {
+        const raw = await c.sample.json(O.instruccionesLecturaJson({ hoy: hoy() }), { images: [file], modelTier: 'complex' });
+        lectura = O.normalizarLectura(raw, { motor: 'claude', modelo: 'Claude (simulador)' });
+      } catch (e) {
+        lectura = O.lecturaEstado('error', e && e.code === 'not_granted' ? 'No se dio permiso para usar Claude en esta página.' : e && e.code === 'rate_limited' ? 'Claude está ocupado: probá de nuevo en unos minutos.' : (e && e.message) || 'No se pudo leer la orden.');
+      }
+    }
+    const aut = L('autorizaciones').find((x) => x.id === autId);
+    if (!aut) return;
+    lectura.documentoId = (aut.adjuntos || [])[aut.adjuntos.length - 1] || null;
+    const { patch } = O.aplicarLectura(aut, lectura, { afiliado: titular(aut.afiliadoId), hoy: hoy(), resolver });
+    Object.assign(aut, patch);
+    datos.refrescar();
+  }
+  const leerDespues = (autId, file) => { setTimeout(() => { leerOrdenDemo(autId, file).catch(() => {}); }, 900); };
   const appDemo = (id) => ({
     async inicio() {
       reacomodarFila();
@@ -89,10 +133,11 @@
     async pedirAutorizacion(b) {
       const a = titular(id);
       const d = db();
-      if (!String(b.practica || '').trim()) return fallar('Contanos qué práctica o estudio necesitás.');
+      const file = b.ordenArchivo || null;
+      if (!String(b.practica || '').trim() && !file) return fallar('Contanos qué práctica o estudio necesitás, o subí la foto de la orden.');
       const p = A.pacientes(d, a, hoy()).humanos.find((x) => x.id === (b.miembroId || a.id));
-      const aut = A.nuevaAutorizacion(d, { afiliadoId: a.id, miembroId: p.id, beneficiario: p.nombre, practica: b.practica, prestadorId: b.prestadorId || null, origen: 'app', observacionAfiliado: b.observacion, urgente: !!b.urgente }, o());
-      if (b.orden && b.orden.nombre) aut.ordenAdjunta = b.orden.nombre;
+      const aut = A.nuevaAutorizacion(d, { afiliadoId: a.id, miembroId: p.id, beneficiario: p.nombre, practica: String(b.practica || '').trim() || O.PRACTICA_SIN_DATO, prestadorId: b.prestadorId || null, origen: 'app', observacionAfiliado: b.observacion, urgente: !!b.urgente }, o());
+      if (file) { try { await adjuntarOrdenDemo(aut, file); } catch (e) { return fallar(e); } }
       const e = J.estadoAfiliado(d, a.id, hoy());
       if (e.nivel !== 'ninguno') {
         aut.area = 'Legales';
@@ -101,7 +146,20 @@
       }
       L('autorizaciones').push(aut);
       datos.refrescar();
+      if (file) leerDespues(aut.id, file);
       return { autorizacion: aut, derivadaLegales: !!aut.area };
+    },
+    async nuevaFoto(aid, b) {
+      const aut = L('autorizaciones').find((x) => x.id === aid && x.afiliadoId === id);
+      if (!aut) return fallar('No existe esa autorización.');
+      if (!['pendiente', 'en_auditoria', 'observada'].includes(aut.estado)) return fallar('Esa autorización ya está resuelta.');
+      if (aut.lectura && aut.lectura.estado === 'leyendo') return fallar('Todavía estamos leyendo la orden anterior.');
+      try { await adjuntarOrdenDemo(aut, b.ordenArchivo); } catch (e) { return fallar(e); }
+      if (aut.estado !== 'pendiente') aut.historial = (aut.historial || []).concat([{ estado: 'pendiente', en: new Date().toISOString(), por: 'Foto nueva desde la App' }]);
+      Object.assign(aut, { estado: 'pendiente', observacion: '', pedidos: [] });
+      datos.refrescar();
+      leerDespues(aut.id, b.ordenArchivo);
+      return { autorizacion: aut };
     },
     async consentir(b) { const c = A.consentir(titular(id), b, o()); datos.refrescar(); return { consentimiento: c }; },
     async registros() { return { registros: L('registrosSalud').filter((x) => x.afiliadoId === id).sort((x, y) => String(y.fecha).localeCompare(String(x.fecha))), consentimiento: A.consentimiento(titular(id)) }; },
@@ -163,7 +221,23 @@
     async finalizarDemo(id) { const c = A.finalizar(L('consultasTele').find((x) => x.id === id), null, { diagnostico: 'Cuadro viral leve', indicaciones: 'Paracetamol 500 mg cada 8 horas si hay fiebre, mucho líquido y reposo. Si aparece dificultad para respirar o la fiebre dura más de 72 horas, nueva consulta o guardia.', receta: 'Paracetamol 500 mg x 16 comprimidos' }); datos.refrescar(); return { consulta: conPos(c) }; }
   };
 
+  /**
+   * Auditoría vuelve a leer la orden con IA. No resuelve sola: actualiza la
+   * lectura y el semáforo, y la decisión sigue siendo de la persona.
+   */
+  async function releerOrden(autId) {
+    if (datos.modo === 'servidor') return conRecarga(api(`autorizaciones/${encodeURIComponent(autId)}/leer`, { json: {} }));
+    const aut = L('autorizaciones').find((x) => x.id === autId);
+    const doc = aut && (datos.completa.documentos || []).find((d) => d.id === ((aut.lectura || {}).documentoId || (aut.adjuntos || [])[(aut.adjuntos || []).length - 1]));
+    const url = doc && await datos.urlArchivo(doc);
+    if (!url) return fallar('No se encontró la foto de la orden.');
+    const blob = await (await fetch(url)).blob();
+    await leerOrdenDemo(autId, new File([blob], doc.nombre || 'orden', { type: doc.tipo || blob.type }), { resolver: false });
+    return { autorizacion: aut };
+  }
+
   SALUD.atencionServicio = {
+    releerOrden,
     app: (afiliadoId) => (datos.modo === 'servidor' ? appServidor : appDemo)(afiliadoId),
     get tele() { return datos.modo === 'servidor' ? teleServidor : teleDemo; },
     get demo() { return datos.modo !== 'servidor'; }

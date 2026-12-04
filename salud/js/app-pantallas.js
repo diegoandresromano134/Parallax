@@ -1,7 +1,9 @@
 /* ==========================================================================
    Sistema de Gestión en Salud · App del afiliado: pantallas
    ---------------------------------------------------------------------------
-   Inicio · Cartilla · Trámites (autorizaciones) · Salud (registros con IA y
+   Inicio · Cartilla · Trámites (autorizaciones con la foto de la orden, que lee
+   la IA aunque esté escrita a mano: «Leyendo tu orden…», «Esto es lo que
+   entendimos» y «Subir una foto nueva») · Salud (registros con IA y
    consentimiento) · Telemedicina para personas y mascotas:
      elegir paciente y modalidad → triage asincrónico (bot) → signos de alarma
      (guardia / 107) · sala de espera con posición y tiempo estimado · turno
@@ -14,6 +16,7 @@
   const SALUD = root.SALUD;
   const { ui, icon, datos, h } = SALUD;
   const A = SALUD.atencion;
+  const O = SALUD.ordenes;
   const esc = h.esc;
   const svc = (st) => SALUD.atencionServicio.app(st.afiliadoId);
   const tele = () => SALUD.atencionServicio.tele;
@@ -29,6 +32,54 @@
     r.onerror = () => res(null);
     r.readAsDataURL(f);
   });
+
+  /* ---------- Foto de la orden ---------- */
+  const LADO_MAX = 2400; // px del lado mayor: se lee bien la letra y pesa poco
+  /** Achica las fotos grandes del teléfono (respeta la orientación). Los PDF pasan como están. */
+  async function prepararFoto(file) {
+    if (!file || !/^image\/(jpeg|png|webp)$/.test(file.type) || typeof createImageBitmap !== 'function') return file;
+    try {
+      const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+      const lado = Math.max(bmp.width, bmp.height);
+      if (lado <= LADO_MAX && file.size <= 3.5 * 1024 * 1024) { bmp.close(); return file; }
+      const k = Math.min(1, LADO_MAX / lado);
+      const cv = document.createElement('canvas');
+      cv.width = Math.round(bmp.width * k);
+      cv.height = Math.round(bmp.height * k);
+      cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
+      bmp.close();
+      const blob = await new Promise((r) => cv.toBlob(r, 'image/jpeg', 0.9));
+      return blob ? new File([blob], file.name.replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg' }) : file;
+    } catch (e) { return file; }
+  }
+  const base64 = (file) => new Promise((res) => {
+    const r = new FileReader();
+    r.onload = () => res({ nombre: file.name, tipo: file.type || 'application/octet-stream', contenido: String(r.result).split(',')[1] || '' });
+    r.onerror = () => res(null);
+    r.readAsDataURL(file);
+  });
+  /** La foto elegida en el formulario (sobrevive a los repintados). */
+  let foto = null;
+  const soltarFoto = () => { if (foto && foto.url) URL.revokeObjectURL(foto.url); foto = null; };
+  function fotoHTML() {
+    if (!foto) return '';
+    const pdf = foto.file.type === 'application/pdf';
+    return `<figure class="app-orden-foto">${pdf ? `<span class="app-orden-pdf">${icon('file')}PDF</span>` : `<img src="${esc(foto.url)}" alt="Foto de la orden">`}<figcaption><span>${esc(foto.file.name)}</span><button type="button" class="app-link" data-action="aut-quitar-foto">Quitar</button></figcaption></figure>`;
+  }
+  const botonesFoto = (attr, txt = 'Sacar foto') => `<label class="app-btn">${icon('camera', 'i-sm')} ${txt}<input type="file" accept="image/*" capture="environment" ${attr} hidden></label><label class="app-btn">${icon('upload', 'i-sm')} Elegir archivo<input type="file" accept="image/*,application/pdf" ${attr} hidden></label>`;
+  /** Qué ve el afiliado de la lectura de su orden. */
+  function lecturaApp(x) {
+    const r = O && O.resumenParaAfiliado(x);
+    if (!r) return '';
+    const abierta = ['pendiente', 'en_auditoria'].includes(x.estado);
+    if (r.estado === 'leyendo') return `<p class="app-leyendo"><span class="app-girando" aria-hidden="true"></span> Estamos leyendo tu orden con IA…</p>`;
+    // Ya resuelta (aprobada, rechazada u observada), manda la decisión: la lectura deja de mostrarse.
+    if (!abierta) return '';
+    if (r.estado === 'manual') return `<p class="app-nota is-izq">${icon('user', 'i-sm')} Tu orden la lee una persona de auditoría.</p>`;
+    return `<div class="app-entendimos"><small>${icon('sparkles', 'i-sm')} Esto es lo que entendimos de tu orden</small>
+      ${r.practicas.length ? `<ul>${r.practicas.map((p) => `<li>${icon('check', 'i-sm')} ${esc(p.nombre)}${p.cantidad > 1 ? ` <span>× ${p.cantidad}</span>` : ''}</li>`).join('')}</ul>` : '<p class="app-nota is-izq">No encontramos prácticas en la foto.</p>'}
+      ${r.ilegibles ? `<p class="app-aviso is-suave">${icon('eye', 'i-sm')} ${r.ilegibles === 1 ? 'Hay una parte que no pudimos leer' : `Hay ${r.ilegibles} partes que no pudimos leer`}: la revisa una persona de auditoría con la foto.</p>` : ''}</div>`;
+  }
 
   /* ---------- Carga de datos de cada pantalla ---------- */
   async function cargar(ctx) {
@@ -87,18 +138,24 @@
         <h3>Nueva autorización</h3>
         ${d.inicio && d.inicio.legal ? `<div class="app-banner">${icon('scale', 'i-sm')} Este trámite lo gestiona directamente el equipo de Legales.</div>` : ''}
         <label>¿Para quién?<select class="input" id="aut-quien">${pac.map((p) => `<option value="${esc(p.id)}">${esc(p.nombre)} · ${esc(p.parentesco)}</option>`).join('')}</select></label>
-        <label>¿Qué práctica o estudio?<input class="input" id="aut-practica" placeholder="Ej.: resonancia de rodilla"></label>
+        <section class="app-orden">
+          <strong>Foto de la orden o la receta</strong>
+          <small>Sirve aunque esté escrita a mano: la leemos con IA. Lo que no se pueda leer lo revisa una persona de auditoría.</small>
+          <div id="aut-foto">${fotoHTML()}</div>
+          <div class="app-orden-botones">${botonesFoto('data-foto')}</div>
+          <ul class="app-consejos"><li>Con buena luz y de frente, sin flash.</li><li>Que entre la orden entera: firma y sello incluidos.</li></ul>
+        </section>
+        <label>¿Qué práctica o estudio? <small>(opcional si subís la foto)</small><input class="input" id="aut-practica" placeholder="Ej.: resonancia de rodilla"></label>
         <label>¿Dónde te lo vas a hacer? (opcional)<select class="input" id="aut-prest"><option value="">Todavía no sé</option>${prest.map((p) => `<option value="${esc(p.id)}">${esc(p.nombre)}</option>`).join('')}</select></label>
-        <label>Foto o PDF de la orden médica<input class="input" id="aut-orden" type="file" accept="image/*,application/pdf"></label>
         <label>Comentario (opcional)<textarea class="input" id="aut-obs" rows="2" placeholder="Algo que tengamos que saber"></textarea></label>
         <label class="check"><input type="checkbox" id="aut-urgente"><span>Es urgente (cirugía o tratamiento en curso)</span></label>
         <button class="app-btn is-primario" data-action="tramite-enviar">Enviar el pedido</button>
-        <p class="app-nota">Auditoría médica responde en hasta 3 días hábiles (las urgentes, en el día). Te avisamos por la App y por email.</p></div>`;
+        <p class="app-nota">Si la orden se lee bien y la práctica está cubierta, la autorización sale en el momento. Si no, auditoría médica responde en hasta 3 días hábiles (las urgentes, en el día). Te avisamos por la App y por email.</p></div>`;
     }
     const l = d.autorizaciones;
-    return `${st.ultimoTramite ? `<div class="app-banner">${icon('check-circle', 'i-sm')} ${st.ultimoTramite.derivadaLegales ? `Recibimos el pedido ${esc(st.ultimoTramite.numero)}. Lo gestiona el equipo de Legales.` : `Recibimos el pedido ${esc(st.ultimoTramite.numero)}. Te avisamos cuando auditoría lo revise.`}</div>` : ''}
+    return `${st.ultimoTramite ? `<div class="app-banner">${icon('check-circle', 'i-sm')} ${st.ultimoTramite.derivadaLegales ? `Recibimos el pedido ${esc(st.ultimoTramite.numero)}. Lo gestiona el equipo de Legales.` : st.ultimoTramite.lectura ? `Recibimos el pedido ${esc(st.ultimoTramite.numero)}. La IA lee tu orden y abajo te mostramos lo que entendimos.` : `Recibimos el pedido ${esc(st.ultimoTramite.numero)}. Te avisamos cuando auditoría lo revise.`}</div>` : ''}
       <button class="app-btn is-primario" data-action="tramite-nuevo">${icon('plus', 'i-sm')} Pedir una autorización</button>
-      ${!l ? '<p class="app-nota">Cargando…</p>' : !l.length ? '<p class="app-nota">No tenés autorizaciones pedidas.</p>' : `<ul class="app-lista">${l.map((x) => `<li class="is-columna"><div class="app-fila"><div><strong>${esc(x.practica)}</strong><small>${esc(x.numero)} · ${esc(x.beneficiario)} · ${h.fecha(String(x.solicitadaEn).slice(0, 10))}</small></div>${estadoAut(x)}</div>${x.estado === 'observada' && x.observacion ? `<p class="app-aviso">${icon('alert', 'i-sm')} ${esc(x.observacion)}</p>` : x.estado === 'rechazada' && x.observacion ? `<p class="app-aviso">${esc(x.observacion)}</p>` : x.estado === 'aprobada' && x.vence ? `<p class="app-nota is-izq">Vigente hasta el ${h.fecha(x.vence)}. Presentá la credencial en el prestador.</p>` : ''}${x.area === 'Legales' ? `<p class="app-nota is-izq">${icon('scale', 'i-sm')} Lo gestiona Legales.</p>` : ''}</li>`).join('')}</ul>`}`;
+      ${!l ? '<p class="app-nota">Cargando…</p>' : !l.length ? '<p class="app-nota">No tenés autorizaciones pedidas.</p>' : `<ul class="app-lista">${l.map((x) => `<li class="is-columna"><div class="app-fila"><div><strong>${esc(x.practica)}</strong><small>${esc(x.numero)} · ${esc(x.beneficiario)} · ${h.fecha(String(x.solicitadaEn).slice(0, 10))}</small></div>${estadoAut(x)}</div>${lecturaApp(x)}${x.estado === 'observada' && x.observacion ? `<p class="app-aviso">${icon('alert', 'i-sm')} ${esc(x.observacion)}</p>` : x.estado === 'rechazada' && x.observacion ? `<p class="app-aviso">${esc(x.observacion)}</p>` : x.estado === 'aprobada' && x.vence ? `<p class="app-nota is-izq">Vigente hasta el ${h.fecha(x.vence)}. Presentá la credencial en el prestador.</p>` : ''}${x.estado === 'observada' ? `<div class="app-orden-botones">${botonesFoto(`data-foto-nueva="${esc(x.id)}"`, 'Subir una foto nueva')}</div>` : ''}${x.area === 'Legales' ? `<p class="app-nota is-izq">${icon('scale', 'i-sm')} Lo gestiona Legales.</p>` : ''}</li>`).join('')}</ul>`}`;
   }
 
   /* ---------- Salud: registros y consentimiento ---------- */
@@ -238,11 +295,50 @@
 
   /* ---------- Sondeo de la sala de espera (con el servidor) ---------- */
   let sondeo = null;
+  let sondeoOrden = null;
+  const firmaLista = (l) => (l || []).map((x) => `${x.id}:${x.estado}:${x.lectura ? x.lectura.estado : ''}`).join('|');
   function montar(ctx) {
     const st = ctx.state;
     cargar(ctx);
     clearInterval(sondeo);
     sondeo = null;
+    clearInterval(sondeoOrden);
+    sondeoOrden = null;
+    if (st.pantalla !== 'tramites' || st.tramite !== 'nuevo') soltarFoto();
+    // Fotos de la orden: el formulario se actualiza sin repintar (no se pierde lo escrito)
+    document.querySelectorAll('[data-foto]').forEach((inp) => {
+      inp.onchange = async () => {
+        const f = await prepararFoto(inp.files && inp.files[0]);
+        inp.value = '';
+        if (!f) return;
+        soltarFoto();
+        foto = { file: f, url: URL.createObjectURL(f) };
+        const box = document.getElementById('aut-foto');
+        if (box) box.innerHTML = fotoHTML();
+      };
+    });
+    document.querySelectorAll('[data-foto-nueva]').forEach((inp) => {
+      inp.onchange = async () => {
+        const f = await prepararFoto(inp.files && inp.files[0]);
+        inp.value = '';
+        if (!f) return;
+        try {
+          await svc(st).nuevaFoto(inp.dataset.fotoNueva, { orden: await base64(f), ordenArchivo: f });
+          ui.toast('Recibimos la foto nueva. La estamos leyendo.');
+          recargar(ctx);
+        } catch (err) { ui.toast(err.message, 'warn'); }
+      };
+    });
+    // Mientras la IA lee alguna orden, la lista se actualiza sola
+    if (st.pantalla === 'tramites' && !st.tramite && ((st.d || {}).autorizaciones || []).some((x) => x.lectura && x.lectura.estado === 'leyendo')) {
+      sondeoOrden = setInterval(async () => {
+        if (!document.querySelector('.app-leyendo')) { clearInterval(sondeoOrden); return; }
+        try {
+          const l = (await svc(st).autorizaciones()).autorizaciones;
+          if (firmaLista(l) !== firmaLista(st.d.autorizaciones)) { st.d.autorizaciones = l; ctx.render(); }
+        } catch (e) { /* reintenta */ }
+      }, SALUD.atencionServicio.demo ? 1500 : 3000);
+    }
     const t = st.tele;
     if (st.pantalla === 'tele' && t && ['espera', 'video'].includes(t.paso) && t.consulta) {
       sondeo = setInterval(async () => {
@@ -336,12 +432,20 @@
     'cartilla-buscar': (el, e, ctx) => { Object.assign(ctx.state, { q: document.getElementById('app-q').value.trim(), zona: document.getElementById('app-zona').value.trim() }); recargar(ctx); },
     'cartilla-rapida': (el, e, ctx) => { Object.assign(ctx.state, { pantalla: 'cartilla', q: el.dataset.q, tele: null }); recargar(ctx); },
     'tramite-nuevo': (el, e, ctx) => { ctx.state.tramite = 'nuevo'; ctx.state.ultimoTramite = null; ctx.render(); },
-    'tramite-cancelar': (el, e, ctx) => { ctx.state.tramite = null; ctx.render(); },
+    'tramite-cancelar': (el, e, ctx) => { ctx.state.tramite = null; soltarFoto(); ctx.render(); },
+    'aut-quitar-foto': () => { soltarFoto(); const box = document.getElementById('aut-foto'); if (box) box.innerHTML = ''; },
     'tramite-enviar': async (el, e, ctx) => {
       const st = ctx.state;
-      const b = { miembroId: document.getElementById('aut-quien').value, practica: document.getElementById('aut-practica').value.trim(), prestadorId: document.getElementById('aut-prest').value || null, observacion: document.getElementById('aut-obs').value.trim(), urgente: document.getElementById('aut-urgente').checked, orden: await leerArchivo(document.getElementById('aut-orden')) };
-      if (!b.practica) return ui.toast('Contanos qué práctica o estudio necesitás.', 'warn');
-      try { const r = await svc(st).pedirAutorizacion(b); Object.assign(st, { tramite: null, ultimoTramite: Object.assign({ derivadaLegales: r.derivadaLegales }, r.autorizacion) }); recargar(ctx); } catch (err) { ui.toast(err.message, 'warn'); }
+      const b = { miembroId: document.getElementById('aut-quien').value, practica: document.getElementById('aut-practica').value.trim(), prestadorId: document.getElementById('aut-prest').value || null, observacion: document.getElementById('aut-obs').value.trim(), urgente: document.getElementById('aut-urgente').checked };
+      if (!b.practica && !foto) return ui.toast('Subí la foto de la orden o contanos qué práctica necesitás.', 'warn');
+      if (foto) Object.assign(b, { orden: await base64(foto.file), ordenArchivo: foto.file });
+      el.disabled = true;
+      try {
+        const r = await svc(st).pedirAutorizacion(b);
+        soltarFoto();
+        Object.assign(st, { tramite: null, ultimoTramite: Object.assign({ derivadaLegales: r.derivadaLegales }, r.autorizacion) });
+        recargar(ctx);
+      } catch (err) { el.disabled = false; ui.toast(err.message, 'warn'); }
       return undefined;
     },
     'consentimiento-guardar': async (el, e, ctx) => {

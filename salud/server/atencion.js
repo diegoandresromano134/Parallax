@@ -5,7 +5,8 @@
      GET  /api/app/v1/inicio                      resumen: grupo, mascotas, autorizaciones, consulta activa, aviso legal
      GET  /api/app/v1/cartilla?q=&zona=           cartilla según el plan
      GET  /api/app/v1/autorizaciones              trámites del grupo
-     POST /api/app/v1/autorizaciones              pedir una autorización (con la orden adjunta)
+     POST /api/app/v1/autorizaciones              pedir una autorización (con la foto de la orden: la lee la IA)
+     POST /api/app/v1/autorizaciones/:id/orden    foto nueva de la orden (si se la pidieron o salió mal) → se vuelve a leer
      POST /api/app/v1/consentimiento              { ia, telemedicina } (se puede revocar)
      GET  /api/app/v1/registros                   registros de salud propios
      POST /api/app/v1/registros                   cargar un estudio; con consentimiento, lo lee la IA
@@ -19,6 +20,11 @@
      POST /api/atencion/tele/:id/tomar                 el profesional toma la consulta (y recibe la sala)
      GET  /api/atencion/tele/:id/historia              registros y consultas previas (solo quien atiende y con consentimiento)
      POST /api/atencion/tele/:id/finalizar · /ausente
+     POST /api/atencion/autorizaciones/:id/leer        Auditoría vuelve a leer la orden con IA (no resuelve sola)
+   Órdenes médicas (también manuscritas): al recibir la foto, la autorización queda
+   «leyendo»; Claude la pasa a texto en segundo plano (server/agente.js · leerOrden)
+   y js/core/ordenes.js arma el semáforo: verde se aprueba, rojo se rechaza (solo
+   causas ciertas), amarillo va a la consola de auditoría con lo que no se pudo leer.
    Video: LiveKit (token JWT propio, LIVEKIT_URL/API_KEY/API_SECRET). Sin configurar, la sala es de demostración.
    ========================================================================== */
 'use strict';
@@ -27,6 +33,7 @@ const crypto = require('crypto');
 const A = require('../js/core/atencion.js');
 const J = require('../js/core/juridico.js');
 const C = require('../js/core/credenciales.js');
+const O = require('../js/core/ordenes.js');
 const { fechas } = require('../js/core/calculos.js');
 
 /**
@@ -84,6 +91,59 @@ function crearAtencion(o) {
     } catch (e) { return { extraido: null, motivo: e.message }; }
   }
 
+  /* ---------- Lectura de la orden médica con IA (también manuscrita) ---------- */
+  const TIPOS_ORDEN = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf'];
+  const leyendo = new Set();
+  /** Guarda la foto o el PDF de la orden y la deja «leyendo». Devuelve el documento o lanza 400. */
+  function adjuntarOrden(aut, orden, quien) {
+    const buf = Buffer.from(String(orden.contenido || ''), 'base64');
+    if (!buf.length || buf.length > 10 * 1024 * 1024) throw Object.assign(new Error('La foto de la orden tiene que pesar hasta 10 MB.'), { status: 400 });
+    const tipo = String(orden.tipo || '').split(';')[0].trim().toLowerCase();
+    if (!TIPOS_ORDEN.includes(tipo)) throw Object.assign(new Error('Subí la orden como foto (JPG, PNG, WEBP) o PDF.'), { status: 400 });
+    const doc = o.guardarArchivo(buf, { entidad: 'autorizacion', entidadId: aut.id, nombre: String(orden.nombre || 'orden-medica').slice(0, 120), tipo, categoria: 'Orden médica', subidoPor: quien ? quien.usuario : 'App del afiliado' });
+    aut.adjuntos = (aut.adjuntos || []).concat([doc.id]);
+    aut.lectura = O.lecturaEstado('leyendo');
+    return doc;
+  }
+  /**
+   * Lee la última orden adjunta y aplica el semáforo. Nunca lanza: si no hay IA o
+   * falla, la autorización pasa a auditoría con el motivo («sin lectura automática»).
+   * @param {boolean} resolver  true (App): verde y rojo se resuelven solos.
+   *                            false (relectura pedida por auditoría): solo actualiza la lectura.
+   */
+  async function leerOrden(autId, { resolver = true } = {}) {
+    if (leyendo.has(autId)) return null;
+    leyendo.add(autId);
+    try {
+      const fs = require('fs');
+      const buscar = () => L('autorizaciones').find((x) => x.id === autId);
+      const aut = buscar();
+      if (!aut) return null;
+      const doc = L('documentos').find((d) => d.id === (aut.adjuntos || [])[aut.adjuntos.length - 1]);
+      const file = doc && o.rutaArchivo(doc);
+      const hoy = fechas.hoy();
+      let lectura;
+      if (!file || !fs.existsSync(file)) lectura = O.lecturaEstado('sin_ia', 'No se encontró el archivo de la orden.');
+      else if (!TIPOS_ORDEN.includes(doc.tipo)) lectura = O.lecturaEstado('sin_ia', 'El archivo no es una foto ni un PDF.');
+      else if (!o.agente || typeof o.agente.leerOrden !== 'function' || !o.agente.disponible().disponible) lectura = O.lecturaEstado('sin_ia', (o.agente && o.agente.disponible && o.agente.disponible().motivo) || 'La lectura con IA no está activa en el servidor.');
+      else {
+        try { lectura = await o.agente.leerOrden({ buffer: fs.readFileSync(file), mime: doc.tipo, hoy }); } catch (e) { lectura = O.lecturaEstado('error', e.message || 'No se pudo leer la orden.'); }
+      }
+      if (lectura) lectura.documentoId = doc ? doc.id : null;
+      // Mientras leía, la base pudo cambiar (otra pestaña resolvió el trámite): se vuelve a buscar
+      const actual = buscar();
+      if (!actual) return null;
+      // Sin IA o con error, el semáforo queda en amarillo («sin lectura automática»): la ve una persona
+      const { patch, clasif } = O.aplicarLectura(actual, lectura, { afiliado: titular(actual.afiliadoId), hoy, resolver });
+      Object.assign(actual, patch);
+      o.guardar();
+      const leidas = lectura.estado === 'lista' ? lectura.items.length : 0;
+      o.registrar(null, 'orden médica leída', { coleccion: 'autorizaciones', id: actual.id, registro: `${actual.numero} · ${lectura.estado === 'lista' ? `${leidas} práctica${leidas === 1 ? '' : 's'}` : lectura.estado} · semáforo ${clasif.semaforo}${patch.estado ? ` · ${patch.estado}` : ''}` });
+      return actual;
+    } finally { leyendo.delete(autId); }
+  }
+  const leerDespues = (id, opts) => setImmediate(() => { leerOrden(id, opts).catch((e) => console.error('[ordenes]', e.message)); });
+
   /* ---------- Acciones del afiliado (App o Atención en su nombre) ---------- */
   const consultaVista = (c, a) => Object.assign({}, c, { posicion: A.posicion(o.db(), c.id), video: c.estado === 'en_curso' ? sala(c, { identidad: `afiliado-${a.id}`, nombre: c.paciente.nombre }) : null });
   async function accionApp(req, res, url, r, a, { quien = null } = {}) {
@@ -108,15 +168,14 @@ function crearAtencion(o) {
     if (r === 'autorizaciones' && req.method === 'GET') return json(res, 200, { autorizaciones: A.autorizacionesDe(db, a.id) });
     if (r === 'autorizaciones' && req.method === 'POST') {
       if (o.limitado(`app-aut:${a.id}`, 20, 24 * 3600000)) return fail(res, 429, 'Pediste muchas autorizaciones hoy.');
-      const b = await readJsonBody(req, 12 * 1024 * 1024);
-      if (!String(b.practica || '').trim()) return fail(res, 400, 'Contanos qué práctica o estudio necesitás.');
+      const b = await readJsonBody(req, 15 * 1024 * 1024);
+      const conOrden = !!(b.orden && b.orden.contenido);
+      // Con la foto de la orden, la práctica es opcional: la lee la IA
+      if (!String(b.practica || '').trim() && !conOrden) return fail(res, 400, 'Contanos qué práctica o estudio necesitás, o subí la foto de la orden.');
       const p = A.pacientes(db, a, hoy).humanos.find((x) => x.id === (b.miembroId || a.id));
       if (!p) return fail(res, 400, 'Elegí a una persona del grupo.');
-      const aut = A.nuevaAutorizacion(db, { afiliadoId: a.id, miembroId: p.id, beneficiario: p.nombre, practica: b.practica, prestadorId: b.prestadorId || null, origen: quien ? 'mostrador' : 'app', observacionAfiliado: b.observacion, urgente: !!b.urgente }, opts());
-      if (b.orden && b.orden.contenido) {
-        const buf = Buffer.from(String(b.orden.contenido), 'base64');
-        if (buf.length && buf.length <= 10 * 1024 * 1024) aut.adjuntos.push(o.guardarArchivo(buf, { entidad: 'autorizacion', entidadId: aut.id, nombre: String(b.orden.nombre || 'orden-medica').slice(0, 120), tipo: String(b.orden.tipo || 'application/octet-stream').slice(0, 100), categoria: 'Orden médica', subidoPor: quien ? quien.usuario : 'App del afiliado' }).id);
-      }
+      const aut = A.nuevaAutorizacion(db, { afiliadoId: a.id, miembroId: p.id, beneficiario: p.nombre, practica: String(b.practica || '').trim() || O.PRACTICA_SIN_DATO, prestadorId: b.prestadorId || null, origen: quien ? 'mostrador' : 'app', observacionAfiliado: b.observacion, urgente: !!b.urgente }, opts());
+      if (conOrden) { try { adjuntarOrden(aut, b.orden, quien); } catch (e) { return error(res, e); } }
       // Si el afiliado tiene un caso en Legales, el trámite se deriva a ese equipo
       const e = J.estadoAfiliado(db, a.id, hoy);
       if (e.nivel !== 'ninguno') {
@@ -128,7 +187,28 @@ function crearAtencion(o) {
       L('autorizaciones').push(aut);
       o.guardar();
       o.registrar(quien, 'autorización pedida', { coleccion: 'autorizaciones', id: aut.id, registro: `${aut.numero} · ${aut.practica}${aut.area ? ' · derivada a Legales' : ''}` });
-      return json(res, 201, { autorizacion: aut, derivadaLegales: !!aut.area });
+      json(res, 201, { autorizacion: aut, derivadaLegales: !!aut.area });
+      if (aut.lectura) leerDespues(aut.id, { resolver: true });
+      return undefined;
+    }
+    const ro = r.match(/^autorizaciones\/([\w-]+)\/orden$/);
+    if (ro && req.method === 'POST') {
+      const aut = L('autorizaciones').find((x) => x.id === ro[1] && x.afiliadoId === a.id);
+      if (!aut) return fail(res, 404, 'No existe esa autorización.');
+      if (!['pendiente', 'en_auditoria', 'observada'].includes(aut.estado)) return fail(res, 409, 'Esa autorización ya está resuelta.');
+      if (leyendo.has(aut.id)) return fail(res, 409, 'Todavía estamos leyendo la orden anterior.');
+      if (o.limitado(`app-orden:${a.id}`, 20, 24 * 3600000)) return fail(res, 429, 'Subiste muchas fotos hoy.');
+      const b = await readJsonBody(req, 15 * 1024 * 1024);
+      if (!b.orden || !b.orden.contenido) return fail(res, 400, 'Subí la foto de la orden.');
+      try { adjuntarOrden(aut, b.orden, quien); } catch (e) { return error(res, e); }
+      const ahora = new Date().toISOString();
+      if (aut.estado !== 'pendiente') aut.historial = (aut.historial || []).concat([{ estado: 'pendiente', en: ahora, por: quien ? `Foto nueva (${quien.usuario})` : 'Foto nueva desde la App' }]);
+      Object.assign(aut, { estado: 'pendiente', observacion: '', pedidos: [] });
+      o.guardar();
+      o.registrar(quien, 'orden médica nueva', { coleccion: 'autorizaciones', id: aut.id, registro: aut.numero });
+      json(res, 200, { autorizacion: aut });
+      leerDespues(aut.id, { resolver: true });
+      return undefined;
     }
     if (r === 'consentimiento' && req.method === 'POST') {
       const b = await readJsonBody(req, 4 * 1024);
@@ -184,7 +264,7 @@ function crearAtencion(o) {
     }
     return fail(res, 404, 'No encontrado.');
   }
-  const RUTAS_APP = /^(inicio|cartilla|autorizaciones|consentimiento|registros(\/[\w-]+\/archivo)?|tele\/.+)$/;
+  const RUTAS_APP = /^(inicio|cartilla|autorizaciones(\/[\w-]+\/orden)?|consentimiento|registros(\/[\w-]+\/archivo)?|tele\/.+)$/;
 
   /** /api/app/v1/... con la sesión de la App. Devuelve false si la ruta no es de acá. */
   async function apiApp(req, res, url, r, sesion) {
@@ -204,6 +284,20 @@ function crearAtencion(o) {
       if (!a || a.estado === 'baja') return fail(res, 404, 'No existe ese afiliado activo.');
       if (!RUTAS_APP.test(m[2])) return fail(res, 404, 'No encontrado.');
       return accionApp(req, res, url, m[2], a, { quien: user });
+    }
+    // Auditoría: volver a leer la orden con IA (no aprueba ni rechaza sola: lo decide la persona)
+    const rl = ruta.match(/^autorizaciones\/([\w-]+)\/leer$/);
+    if (rl && req.method === 'POST') {
+      if (!p.autorizacionesEscribe) return fail(res, 403, 'Solo Auditoría prestacional puede volver a leer una orden.');
+      const aut = L('autorizaciones').find((x) => x.id === rl[1]);
+      if (!aut) return fail(res, 404, 'No existe esa autorización.');
+      if (!(aut.adjuntos || []).length) return fail(res, 400, 'La autorización no tiene la orden adjunta.');
+      if (leyendo.has(aut.id)) return fail(res, 409, 'La orden se está leyendo.');
+      if (o.limitado(`relectura:${user.id}`, 60, 3600000)) return fail(res, 429, 'Demasiadas relecturas: esperá unos minutos.');
+      aut.lectura = O.lecturaEstado('leyendo');
+      const r2 = await leerOrden(aut.id, { resolver: false });
+      o.registrar(user, 'orden médica releída', { coleccion: 'autorizaciones', id: aut.id, registro: aut.numero });
+      return json(res, 200, { autorizacion: r2 || aut });
     }
     if (!p.tele) return fail(res, 403, 'Tu rol no tiene acceso a telemedicina.');
     if (ruta === 'tele/cola' && req.method === 'GET') {
@@ -257,7 +351,7 @@ function crearAtencion(o) {
     return fail(res, 404, 'No encontrado.');
   }
 
-  return { apiApp, apiPanel, sala, RUTAS_APP };
+  return { apiApp, apiPanel, sala, RUTAS_APP, leerOrden };
 }
 
 module.exports = { crearAtencion };

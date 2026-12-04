@@ -471,6 +471,107 @@
 .au-quien.is-humano .i { color: var(--au-amarillo); }
 
 /* ---------- Pantallas angostas ---------- */
+/* Fotos reales: las marcas y sus etiquetas escalan con el tamaño de la foto (--au-k = ancho / 800) */
+.au-visor-hoja .au-region { border-width: calc(2px * var(--au-k, 1)); border-radius: calc(6px * var(--au-k, 1)); }
+.au-visor-hoja .au-region > span { font-size: calc(13px * var(--au-k, 1)); padding: calc(2px * var(--au-k, 1)) calc(7px * var(--au-k, 1)); }
+.au-region.is-ilegible { border: calc(2px * var(--au-k, 1)) dashed rgba(255, 107, 129, 0.95); background: rgba(255, 107, 129, 0.12); }
+.au-region.is-ilegible > span { color: var(--au-rojo); }
+/* Prácticas: la etiqueta va adentro, a la derecha, para no tapar el renglón de arriba */
+.au-region.is-item > span, .au-region.is-linea > span, .au-region.etq-dentro > span { left: auto; right: calc(4px * var(--au-k, 1)); bottom: auto; top: 50%; transform: translateY(-50%); margin: 0; }
+.au-region.etq-afuera > span { left: calc(100% + 6px * var(--au-k, 1)); right: auto; bottom: auto; top: 50%; transform: translateY(-50%); margin: 0; }
+/* Fotos reales: los renglones suelen estar pegados y las etiquetas taparían la letra.
+   Queda la marca de color; la etiqueta solo en lo ilegible y en la zona señalada. */
+.au-visor-hoja.is-real .au-region:not(.is-ilegible):not(.is-activa) > span { display: none; }
+.au-region.is-linea { opacity: 0; }
+.au-region.is-linea.is-activa { opacity: 1; }
+.au-visor-hoja .au-cargando { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; background: #1a1f21; color: var(--muted); font-size: calc(18px * var(--au-k, 1)); }
+.au-visor-lienzo.is-vacio, .au-visor-lienzo.is-pdf { cursor: default; display: grid; place-items: center; }
+.au-visor-lienzo.is-vacio p { display: grid; justify-items: center; gap: 10px; text-align: center; color: var(--muted); font-size: 13.5px; }
+.au-pdf { width: 100%; height: 100%; border: 0; background: #fff; }
+.au-visor-tit { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-2); margin-right: auto; }
+
+/* Etiquetas: ejemplo / tipo de orden */
+.au-tag { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border-2); font: 500 10.5px/1.5 var(--font-ui); color: var(--muted); vertical-align: middle; letter-spacing: 0.02em; }
+.au-tag.is-real { border-color: rgba(62, 230, 196, 0.4); color: var(--cyan); }
+
+/* Órdenes leyéndose */
+.au-leyendo { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; padding: 10px 12px; border-radius: var(--radius-sm); background: rgba(62, 230, 196, 0.07); color: var(--text-2); font-size: 13px; }
+.au-girando { width: 15px; height: 15px; flex: none; border-radius: 50%; border: 2px solid rgba(62, 230, 196, 0.25); border-top-color: var(--cyan); animation: au-girar 0.9s linear infinite; }
+@keyframes au-girar { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .au-girando { animation-duration: 3s; } }
+
+/* «No se pudo leer»: siempre en rojo y siempre lleva a la foto */
+.au-ilegible {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border: 1px dashed rgba(255, 107, 129, 0.8);
+  border-radius: 999px;
+  background: rgba(255, 107, 129, 0.1);
+  color: var(--au-rojo);
+  font: 600 12px/1.5 var(--font-ui);
+  cursor: pointer;
+  vertical-align: baseline;
+}
+.au-ilegible:hover { background: rgba(255, 107, 129, 0.2); }
+.au-ilegible:focus-visible { outline: 2px solid var(--au-rojo); outline-offset: 2px; }
+
+/* Transcripción «a máquina» */
+.au-transc { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
+.au-transc > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 10px 12px; cursor: pointer; font-size: 13.5px; font-weight: 600; list-style: none; }
+.au-transc > summary::-webkit-details-marker { display: none; }
+.au-transc > summary small { font-weight: 400; color: var(--muted); font-size: 12px; }
+.au-transc > summary small b { color: var(--au-rojo); font-weight: 600; }
+.au-transc-lineas { margin: 0; padding: 4px 12px 10px 40px; display: grid; gap: 2px; font: 14px/1.55 var(--font-mono); color: var(--text); }
+.au-transc-lineas li { padding: 2px 4px; border-radius: 4px; overflow-wrap: anywhere; }
+.au-transc-lineas li::marker { color: var(--muted); font-size: 11px; }
+.au-transc-lineas li.is-dudosa { background: rgba(242, 192, 99, 0.08); }
+.au-transc-lineas li.is-ilegible { background: rgba(255, 107, 129, 0.06); }
+.au-transc-lineas .au-conf { margin-left: 6px; font-size: 10.5px; }
+.au-ver-linea { margin-left: 6px; opacity: 0.55; vertical-align: middle; }
+.au-transc-lineas li:hover .au-ver-linea, .au-ver-linea:focus-visible { opacity: 1; }
+.au-transc-pie { margin: 0; padding: 8px 12px; border-top: 1px solid var(--border); font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.au-transc-pie b { color: var(--au-amarillo); font-weight: 600; }
+.au-transc-dudas { margin: 0; padding: 0 12px 10px; list-style: none; display: grid; gap: 4px; font-size: 12.5px; color: var(--text-2); }
+.au-transc-dudas li { display: flex; gap: 6px; align-items: flex-start; }
+.au-transc-dudas .i { color: var(--au-amarillo); margin-top: 2px; }
+.au-transc.is-vacia { display: flex; gap: 10px; padding: 12px; border-color: rgba(255, 107, 129, 0.35); background: rgba(255, 107, 129, 0.05); }
+.au-transc.is-vacia > .i { color: var(--au-rojo); flex: none; margin-top: 2px; }
+.au-transc.is-vacia p { margin: 4px 0 0; font-size: 13px; color: var(--text-2); }
+
+/* Prácticas pedidas, una por una */
+.au-items { display: grid; gap: 8px; }
+.au-items-cab { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px; font-size: 13.5px; font-weight: 600; }
+.au-items-cab small { font-weight: 400; color: var(--muted); font-size: 12px; margin-left: 4px; }
+.au-items-vacio { margin: 0; padding: 12px; border: 1px dashed var(--border-2); border-radius: var(--radius-sm); font-size: 13px; color: var(--muted); }
+.au-item { display: grid; gap: 6px; padding: 10px 12px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border); transition: border-color 0.2s, background 0.2s, opacity 0.2s; }
+.au-item-n { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--surface-2); font: 600 11.5px var(--font-mono); color: var(--text-2); flex: none; }
+.au-item-texto { font: 14px/1.4 var(--font-mono); color: var(--text); min-width: 0; overflow-wrap: anywhere; }
+.au-item-nuevo { font: 500 12.5px var(--font-ui); color: var(--cyan); }
+.au-item-interp { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 0; font-size: 12.5px; color: var(--text-2); }
+.au-item-interp .i { color: var(--cyan); }
+.au-alts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; font-size: 12.5px; color: var(--muted); }
+.au-alt { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--border-2); background: transparent; color: var(--text); font: 500 12.5px var(--font-ui); cursor: pointer; }
+.au-alt small { font: 500 11px var(--font-mono); color: var(--muted); }
+.au-alt:hover:not([disabled]) { border-color: var(--cyan); }
+.au-alt[disabled] { opacity: 0.5; cursor: default; }
+.au-item-cod { font-family: var(--font-mono); }
+.au-quitar { flex: none; min-height: 42px; }
+.au-item.is-dudoso { border-color: rgba(242, 192, 99, 0.35); background: rgba(242, 192, 99, 0.05); }
+.au-item.is-dudoso .input { border-color: var(--au-amarillo); }
+.au-item.is-ilegible.is-dudoso { border-color: rgba(255, 107, 129, 0.5); background: rgba(255, 107, 129, 0.05); }
+.au-item.is-ilegible.is-dudoso .input { border-color: var(--au-rojo); box-shadow: 0 0 0 3px rgba(255, 107, 129, 0.12); }
+.au-item.is-revisado { border-color: rgba(61, 220, 151, 0.25); }
+.au-item.is-corregido .input { border-color: rgba(62, 230, 196, 0.7); }
+.au-item.is-error:not(.is-dudoso) .input { border-color: var(--au-rojo); }
+.au-item.is-quitado { opacity: 0.55; }
+.au-item.is-quitado .au-item-texto, .au-item.is-quitado .au-item-interp { text-decoration: line-through; }
+.au-item .input:focus { border-color: var(--cyan); box-shadow: 0 0 0 3px rgba(62, 230, 196, 0.15); }
+.au-campo.is-ilegible { border-color: rgba(255, 107, 129, 0.45); background: rgba(255, 107, 129, 0.05); }
+.au-campo.is-ilegible .au-conf { background: rgba(255, 107, 129, 0.14); color: var(--au-rojo); }
+.au-practica small { font-size: 12.5px; color: var(--text-2); }
+
 @media (max-width: 1280px) {
   .au-caso { grid-template-columns: 92px minmax(140px, 1fr) minmax(180px, 1.4fr) auto; }
   .au-caso-ia { display: none !important; }
@@ -495,4 +596,7 @@
   .au-btn kbd { display: none; }
   .au-visor-pie { display: none; }
   .au-visor { height: 58vh; min-height: 360px; }
+  .au-item .au-campo-ctl { flex-wrap: wrap; }
+  .au-item .au-campo-ctl .input { flex: 1 1 100%; }
+  .au-transc-lineas { padding-left: 32px; font-size: 13px; }
 }

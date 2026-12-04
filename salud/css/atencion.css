@@ -187,3 +187,27 @@ details > summary { cursor: pointer; }
 /* La burbuja del chat no tapa el menú del teléfono */
 body.con-chat .app-layout { padding-right: 76px; }
 @media (max-width: 900px) { body.con-chat .app-layout { padding-right: 0; } }
+
+/* Autorizaciones: foto de la orden y lectura con IA */
+.app-form label small { color: var(--muted); font-weight: 400; }
+.app-orden { display: grid; gap: 8px; padding: 12px; border-radius: 16px; border: 1px dashed rgba(62, 230, 196, 0.45); background: var(--cyan-a10); }
+.app-orden > strong { font-size: 13.5px; }
+.app-orden > small { color: var(--text-2); font-size: 11.5px; line-height: 1.45; }
+.app-orden-botones { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.app-orden-botones .app-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; font-size: 12.5px; padding: 10px 8px; }
+.app-orden-foto { margin: 0; display: grid; gap: 6px; }
+.app-orden-foto img { width: 100%; max-height: 220px; object-fit: contain; border-radius: 12px; background: #fff; }
+.app-orden-pdf { display: grid; place-items: center; gap: 4px; height: 90px; border-radius: 12px; background: rgba(255, 255, 255, 0.06); font-size: 12px; font-weight: 700; color: var(--text-2); }
+.app-orden-foto figcaption { display: flex; justify-content: space-between; gap: 8px; align-items: center; font-size: 11.5px; color: var(--muted); min-width: 0; }
+.app-orden-foto figcaption span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-consejos { margin: 0; padding-left: 18px; font-size: 11px; color: var(--muted); line-height: 1.5; }
+.app-leyendo { margin: 0; display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--cyan); }
+.app-girando { width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgba(62, 230, 196, 0.25); border-top-color: var(--cyan); animation: app-girar 0.9s linear infinite; flex: none; }
+@keyframes app-girar { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .app-girando { animation-duration: 3s; } }
+.app-entendimos { display: grid; gap: 6px; padding: 10px; border-radius: 12px; background: rgba(255, 255, 255, 0.04); }
+.app-entendimos > small { display: flex; gap: 6px; align-items: center; color: var(--cyan); font-size: 11.5px; font-weight: 600; }
+.app-entendimos ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.app-entendimos li { display: flex; gap: 6px; align-items: center; font-size: 12.5px; }
+.app-entendimos li span { color: var(--muted); }
+.app-aviso.is-suave { color: var(--amber, #f2c063); }

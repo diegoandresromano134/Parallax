@@ -652,7 +652,7 @@ async function handleApi(req, res, url) {
   if (p === 'normativa' || p.startsWith('normativa/')) return normativa.api(req, res, url, p, user);
 
   /* ----- Atención al afiliado en su nombre y telemedicina (profesionales) ----- */
-  if (p.startsWith('atencion/')) return atencion.apiPanel(req, res, url, p.slice('atencion/'.length), user, { comercialEscribe: modelo.puedeEscribir(user.rol, 'afiliados'), tele: modelo.puede(user.rol, 'telemedicina'), teleEscribe: !!rol.escritura && !(rol.lectura || []).includes('telemedicina'), telemedico: user.rol === 'telemedico' });
+  if (p.startsWith('atencion/')) return atencion.apiPanel(req, res, url, p.slice('atencion/'.length), user, { comercialEscribe: modelo.puedeEscribir(user.rol, 'afiliados'), tele: modelo.puede(user.rol, 'telemedicina'), teleEscribe: !!rol.escritura && !(rol.lectura || []).includes('telemedicina'), telemedico: user.rol === 'telemedico', autorizacionesEscribe: modelo.puedeEscribir(user.rol, 'autorizaciones') });
   if (p.startsWith('voz/')) return voz.apiPanel(req, res, url, p.slice('voz/'.length), user, { ver: modelo.puede(user.rol, 'comercial'), operar: modelo.puedeEscribir(user.rol, 'afiliados') });
 
   if (p.startsWith('credenciales/')) {
