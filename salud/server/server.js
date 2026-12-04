@@ -847,7 +847,7 @@ async function handleApi(req, res, url) {
     const archivo = path.join(FILES_DIR, safeId(doc.id));
     if (!fs.existsSync(archivo)) return fail(res, 404, 'El archivo del certificado no está en el servidor.');
     try {
-      const datos = await agente.leerCertificado({ buffer: fs.readFileSync(archivo), mime: String(doc.tipo || '').split(';')[0].trim(), persona, hoy: new Date().toISOString().slice(0, 10) });
+      const datos = await agente.leerCertificado({ buffer: fs.readFileSync(archivo), mime: String(doc.tipo || '').split(';')[0].trim(), persona, hoy: calcFechas.hoy() });
       registrar(user, 'lectura de certificado médico con IA', { coleccion: 'personal', id: persona.id, registro: `${persona.apellido}, ${persona.nombre}` });
       return json(res, 200, { datos });
     } catch (e) {

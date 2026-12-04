@@ -125,7 +125,7 @@
       afiliadoId: partes.afiliadoId, miembroId: partes.miembroId, prestadorId: partes.prestadorId, personalId: partes.personalId,
       coincidencias: partes.coincidencias,
       prioridad: (TIPOS[tipo] || TIPOS.otro).prioridad,
-      plazoRespuesta: entrada.plazoRespuesta || plazoDetectado(texto, ahora.slice(0, 10)),
+      plazoRespuesta: entrada.plazoRespuesta || plazoDetectado(texto, fechas.hoy(new Date(ahora))),
       estado: 'nueva',
       area: 'Legales',
       asignadoA: null,

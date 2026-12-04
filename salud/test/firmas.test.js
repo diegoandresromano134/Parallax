@@ -4,6 +4,9 @@
    de saltear la firma. Ejecutar desde la carpeta salud:  npm test */
 'use strict';
 
+// El servidor trabaja con la hora de Argentina: las pruebas calculan «hoy» en el mismo huso
+process.env.TZ = process.env.TZ || 'America/Argentina/Buenos_Aires';
+
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
