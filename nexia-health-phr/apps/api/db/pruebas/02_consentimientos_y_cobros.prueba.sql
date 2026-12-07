@@ -53,6 +53,13 @@ SELECT pg_temp.espera_error(format(
 SELECT pg_temp.espera_error($$DELETE FROM identidad.consentimientos$$, 'NX403');
 SELECT pg_temp.ok('consentimiento inmutable: solo se revoca, una vez, y no se borra');
 
+INSERT INTO identidad.consentimientos (usuario_id, otorgado_por_usuario_id, tipo, version)
+VALUES (:u_tita, :u_tita, 'datos_salud', '2026-12');
+SELECT pg_temp.espera_error(format(
+  $$INSERT INTO identidad.consentimientos (usuario_id, otorgado_por_usuario_id, tipo, version) VALUES (%L, %L, 'datos_salud', '2026-12')$$,
+  :u_tita, :u_tita), '23505');
+SELECT pg_temp.ok('se puede volver a consentir tras revocar, pero no duplicar uno vigente');
+
 -- -----------------------------------------------------------------------------
 -- Invitación de emancipación
 -- -----------------------------------------------------------------------------
@@ -73,6 +80,16 @@ SELECT pg_temp.espera_error(format($$
   VALUES (%L, 'leo3@ejemplo.test', 'co_admin', sha256('d'), %L, now() + interval '7 days', %L)
 $$, :familia, :u_tita, :u_hijo), '23514');
 SELECT pg_temp.ok('una emancipación pendiente por dependiente, siempre como miembro');
+
+DO $$
+BEGIN
+  ASSERT (SELECT count(*) FROM nucleo.outbox_eventos
+           WHERE tipo = 'identidad.invitacion.creada'
+             AND payload->>'email' = 'leo@ejemplo.test'
+             AND (payload->>'emancipacion')::boolean
+             AND NOT payload ? 'token_hash') = 1, 'falta el evento de invitación';
+END $$;
+SELECT pg_temp.ok('la invitación emite su evento (sin el token)');
 
 -- Emancipación completa en una transacción: la cuenta pasa a autónoma y el rol a miembro.
 BEGIN;
