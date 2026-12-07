@@ -1,0 +1,23 @@
+# Entorno local: PostgreSQL 16 (versión con la que se probaron las migraciones).
+#   docker compose up -d
+#   cd apps/api && cp .env.example .env && npm install
+#   npm run db:semillas:desarrollo && npm run start:dev
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: nexia
+      POSTGRES_DB: nexia
+    ports:
+      - "5432:5432"
+    volumes:
+      - datos_postgres:/var/lib/postgresql/data
+      - ./apps/api/db/docker:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d nexia"]
+      interval: 5s
+      retries: 10
+
+volumes:
+  datos_postgres:
