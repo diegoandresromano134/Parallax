@@ -46,7 +46,7 @@ export class GuardAutenticacion implements CanActivate {
       throw new UnauthorizedException({ codigo: 'token_ausente' });
     }
 
-    let sujeto: string;
+    let reclamos: { sujeto: string; email: string | null; emailVerificado: boolean };
     try {
       const { payload } = await jwtVerify(token, this.jwks, {
         issuer: this.emisor,
@@ -56,10 +56,16 @@ export class GuardAutenticacion implements CanActivate {
       if (!payload.sub) {
         throw new Error('JWT sin sub');
       }
-      sujeto = payload.sub;
+      reclamos = {
+        sujeto: payload.sub,
+        email: typeof payload.email === 'string' ? payload.email.toLowerCase() : null,
+        // Cognito lo emite como booleano; otros IdP, como texto.
+        emailVerificado: payload.email_verified === true || payload.email_verified === 'true',
+      };
     } catch {
       throw new UnauthorizedException({ codigo: 'token_invalido' });
     }
+    const { sujeto, email, emailVerificado } = reclamos;
 
     const usuario = await this.db.sistema
       .selectFrom('identidad.usuarios')
@@ -70,7 +76,7 @@ export class GuardAutenticacion implements CanActivate {
 
     if (!usuario) {
       if (this.reflector.getAllAndOverride<boolean>(PERMITE_SIN_REGISTRO, objetivos)) {
-        solicitud.sesion = { idpSujeto: sujeto, usuarioId: null };
+        solicitud.sesion = { idpSujeto: sujeto, usuarioId: null, email, emailVerificado };
         return true;
       }
       throw new ForbiddenException({ codigo: 'registro_pendiente' });
@@ -80,7 +86,7 @@ export class GuardAutenticacion implements CanActivate {
       throw new ForbiddenException({ codigo: `cuenta_${usuario.estado}` });
     }
 
-    solicitud.sesion = { idpSujeto: sujeto, usuarioId: usuario.id };
+    solicitud.sesion = { idpSujeto: sujeto, usuarioId: usuario.id, email, emailVerificado };
     return true;
   }
 }

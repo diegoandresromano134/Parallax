@@ -1,6 +1,11 @@
-# Nexia Health PHR · Arquitectura (iteración 1: núcleo de cuentas)
+# Nexia Health PHR · Arquitectura
 
-> Estado: Módulo A (cuentas, nodos familiares, facturación por créditos de IA) y `perfil_cronicidad` implementados y probados en PostgreSQL 16. Módulos B–F: estructura creada, a desarrollar en las próximas iteraciones.
+> Estado (iteración 2): el núcleo de usuarios (Módulo A) está completo:
+> - registro, familias, dependientes, invitaciones, emancipación, permisos de acceso y consentimientos;
+> - suscripciones y paquetes de créditos con Mercado Pago, y tareas de vencimiento.
+>
+> `perfil_cronicidad` está listo en la base. Módulos B–F: estructura creada.
+> Decisiones de producto y pendientes: [decisiones.md](decisiones.md).
 
 ## 1. Alcance
 
@@ -81,6 +86,9 @@ erDiagram
   PACIENTES ||--o{ PERFIL_CRONICIDAD : toggles
   PATOLOGIAS ||--o{ PERFIL_CRONICIDAD : cataloga
   PERFIL_CRONICIDAD ||--o{ PERFIL_CRONICIDAD_HISTORIAL : versiona
+  USUARIOS ||--o{ CONSENTIMIENTOS : acepta
+  SUSCRIPCIONES ||--o{ COBROS_SUSCRIPCION : "débitos mensuales"
+  EVENTOS_PAGO }o..o{ COBROS_SUSCRIPCION : "notifica (se re-consulta)"
 ```
 
 ### Archivos
@@ -92,8 +100,43 @@ erDiagram
 | `0003_facturacion_ia.sql` | `planes`, `suscripciones`, `saldos_ia`, `tarifas_ia`, `consumo_ia_log`, `paquetes_creditos`, `compras_creditos` + funciones de créditos |
 | `0004_clinica_cronicidad.sql` | `patologias`, `perfil_cronicidad`, `perfil_cronicidad_historial` |
 | `0005_seguridad.sql` | `registro_accesos`, funciones de acceso, políticas RLS y privilegios |
+| `0006_estado_pendiente_pago.sql` | Estado `pendiente_pago` de la suscripción (migración propia por el `ALTER TYPE`) |
+| `0007_consentimientos_y_cobros.sql` | `consentimientos`, emancipación en `invitaciones_familia`, `cobros_suscripcion` con renovación/mora/expiración, `eventos_pago`, vencimientos |
+| `0008_consentimientos_vigentes_y_eventos.sql` | Consentimientos re-otorgables tras revocarlos; evento `identidad.invitacion.creada` en el outbox |
 
-## 5. Estructura del repositorio
+## 5. API del núcleo de usuarios
+
+Prefijo `/v1`. Errores: `{ codigo, mensaje?, sugerencia? }`; validación: `422 { codigo: "datos_invalidos", errores: [{ campo, mensaje }] }`.
+
+| Método y ruta | Quién | Qué hace |
+|---|---|---|
+| `GET /planes` · `GET /paquetes-creditos` · `GET /documentos-legales` | Público | Catálogos y versiones vigentes de los documentos |
+| `POST /registro` | Token sin cuenta, email verificado | Crea la cuenta (seudónimo clínico + usuario + consentimientos) |
+| `GET /cuentas/yo` | Usuario | Perfil, familias con suscripción y créditos, documentos pendientes |
+| `POST /consentimientos` · `DELETE /consentimientos/:tipo` | La persona o su custodio | Aceptar versiones nuevas / revocar el opcional de IA |
+| `POST /familias` | Usuario | Crea la familia (titular) con período de prueba y créditos |
+| `GET /familias/:id` | Integrante con cuenta | Integrantes, rol propio y suscripción |
+| `POST /familias/:id/dependientes` · `PATCH …/dependientes/:usuarioId` | Titular, co-admin | Alta (con consentimiento por representación) y edición |
+| `PATCH /familias/:id/integrantes/:usuarioId` | Titular (rol) · admins (parentesco) | Co-admin ↔ miembro |
+| `DELETE /familias/:id/integrantes/:usuarioId` | Titular, co-admin (miembros), uno mismo | Baja o salida voluntaria |
+| `POST /familias/:id/titularidad` | Titular | Transferencia (el anterior queda co-admin) |
+| `POST /familias/:id/invitaciones` · `GET` · `DELETE …/:invitacionId` | Titular (co-admin y miembro), co-admin (miembro) | Invitación con enlace de un solo uso (7 días) |
+| `POST /familias/:id/dependientes/:usuarioId/emancipacion` | Titular, co-admin | Invita al dependiente (≥ 13) a tener su propia cuenta |
+| `GET /invitaciones/recibidas` · `POST /invitaciones/aceptar` · `POST /invitaciones/:id/rechazar` | Email verificado igual al invitado | Ver, aceptar (por id o token) y rechazar |
+| `POST /permisos` · `GET /permisos` · `DELETE /permisos/:id` | La persona o su custodio; el beneficiario puede renunciar | Acceso delegado a la historia clínica |
+| `POST /familias/:id/suscripcion/pago` · `POST …/suscripcion/cancelacion` | Titular | Checkout del débito automático / cancelación al fin del período |
+| `POST /familias/:id/compras-creditos` | Integrante con cuenta | Checkout de un paquete de créditos |
+| `POST /pagos/notificaciones/mercado-pago` | Mercado Pago (firma `x-signature`) | Webhook idempotente |
+
+A quien no integra una familia se le responde `404` (no se revela que existe). Los invariantes los garantiza la base:
+
+- un titular;
+- mayoría de edad;
+- límites del plan (`402 limite_cuentas` / `limite_dependientes`);
+- coherencia entre rol y tipo de cuenta;
+- unicidad de email y documento (`409 email_ya_registrado` / `documento_ya_registrado`).
+
+## 6. Estructura del repositorio
 
 ```
 nexia-health-phr/
@@ -102,39 +145,50 @@ nexia-health-phr/
 │   ├── mobile/                      React Native + Expo (próximo)
 │   └── web/                         React, portal web (próximo)
 ├── packages/contratos/              esquemas Zod compartidos (próximo)
-├── docs/arquitectura.md
+├── docs/                            arquitectura.md · decisiones.md
 └── docker-compose.yml               PostgreSQL 16 local
 
 apps/api/
 ├── db/
 │   ├── migraciones/                 SQL versionado e inmutable
 │   ├── semillas/                    catálogo de patologías (+ desarrollo/: planes y tarifas demo)
-│   ├── pruebas/                     pruebas SQL de invariantes, créditos y RLS
+│   ├── pruebas/                     pruebas SQL (una base aislada por archivo)
 │   └── docker/                      roles para el contenedor local
-├── scripts/migrar.mts               runner con checksums y advisory lock
+├── scripts/                         migrar.mts + lib/migrador.mts (checksums, advisory lock)
+├── test/                            e2e con node:test: IdP falso, base efímera, pagos falsos
 └── src/
-    ├── main.ts · app.module.ts
+    ├── main.ts · aplicacion.ts · app.module.ts
     ├── config/                      variables de entorno validadas con Zod
     ├── nucleo/
-    │   ├── base-de-datos/           Kysely + ContextoDb (usuario por transacción → RLS)
-    │   ├── autenticacion/           guard OIDC (JWKS) + decoradores
+    │   ├── base-de-datos/           Kysely + tipos generados + ContextoDb (usuario por transacción → RLS)
+    │   ├── autenticacion/           guard OIDC (JWKS) + decoradores de sesión
+    │   ├── validacion/              pipe Standard Schema (422) + esquemas comunes
     │   ├── errores/                 SQLSTATE → HTTP sin exponer datos de la fila
+    │   ├── tareas/                  vencimientos y reservas (advisory lock por tarea)
     │   └── monitoreo/               sondas /monitoreo/vivo y /monitoreo/listo
     ├── modulos/
-    │   ├── cuentas/          (A)    GET /v1/cuentas/yo
-    │   ├── facturacion/      (A)    GET /v1/planes · CreditosIaService
+    │   ├── cuentas/          (A)    registro, perfil, consentimientos
+    │   ├── familias/         (A)    familias, dependientes, invitaciones, emancipación, permisos
+    │   ├── facturacion/      (A)    planes, suscripciones, pagos, créditos de IA
     │   ├── historia-clinica/ (B)
     │   ├── medicacion/       (C)
     │   ├── nutricion/        (D)
     │   ├── biometria/        (E)
     │   └── laboratorio/      (F)
-    └── integraciones/               puertos: llm/ ocr/ almacenamiento/ pagos/ notificaciones/
+    └── integraciones/               puertos y adaptadores: cifrado/ pagos/ llm/ ocr/ almacenamiento/ notificaciones/
 ```
 
-## 6. Próximos pasos del núcleo de usuarios
+## 7. Próximos pasos
 
-1. Registro: alta de titular + familia + suscripción de prueba + período de créditos, en una transacción (`@PermitirSinRegistro`).
-2. Alta de dependientes, invitaciones de co-admin (token por email), permisos de acceso, emancipación y transferencia de titularidad.
-3. Webhooks del proveedor de pagos (renovación → `abrir_periodo_creditos`, compra → `acreditar_compra`) y tarea periódica `liberar_reservas_vencidas`.
-4. Relay del outbox, registro de accesos por interceptor, id de correlación y logs sin PHI (pino con redacción).
-5. Tipos Kysely generados con `kysely-codegen`, pruebas e2e en CI con PostgreSQL de servicio.
+1. **Módulo B:** endpoints de los toggles de cronicidad (`perfil_cronicidad`), eventos médicos y repositorio de estudios con URLs firmadas.
+2. **Transversal:**
+   - relay del outbox y notificaciones (email de invitación, avisos de créditos y de mora);
+   - registro de accesos por interceptor;
+   - id de correlación;
+   - logs sin PHI (pino con redacción).
+3. **Producción:**
+   - adaptador AWS KMS;
+   - pruebas de Mercado Pago contra el sandbox;
+   - CI con PostgreSQL de servicio (`npm run db:pruebas` + `npm test`);
+   - límites de tasa.
+4. Pendientes de producto del núcleo: ver [decisiones.md](decisiones.md#d10--pendientes-deliberados-del-núcleo).

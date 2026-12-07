@@ -7,6 +7,7 @@ interface ErrorPostgres {
   message: string;
   detail?: string;
   hint?: string;
+  constraint?: string;
 }
 
 function esErrorPostgres(error: unknown): error is ErrorPostgres {
@@ -42,6 +43,20 @@ const ERRORES_NATIVOS: Record<string, { estado: HttpStatus; codigo: string }> = 
   '40P01': { estado: HttpStatus.SERVICE_UNAVAILABLE, codigo: 'reintentar' },
 };
 
+/** Violaciones de unicidad con un significado concreto para el cliente. */
+const DUPLICADOS: Record<string, string> = {
+  usuarios_idp_sujeto_key: 'cuenta_ya_registrada',
+  usuarios_email_autonoma_uq: 'email_ya_registrado',
+  usuarios_documento_uq: 'documento_ya_registrado',
+  miembros_familia_usuario_vigente_uq: 'ya_es_integrante',
+  miembros_titular_de_una_familia_uq: 'ya_es_titular_de_otra_familia',
+  invitaciones_pendiente_por_email_uq: 'invitacion_pendiente_existente',
+  invitaciones_emancipacion_pendiente_uq: 'invitacion_pendiente_existente',
+  permisos_acceso_vigente_uq: 'permiso_vigente_existente',
+  suscripciones_vigente_por_familia_uq: 'suscripcion_vigente_existente',
+  consentimientos_vigente_uq: 'consentimiento_vigente_existente',
+};
+
 @Catch()
 export class FiltroErrores extends BaseExceptionFilter {
   private readonly logger = new Logger(FiltroErrores.name);
@@ -70,7 +85,8 @@ export class FiltroErrores extends BaseExceptionFilter {
         // Un 42501 indica que el código intentó algo que la base no le permite: investigar.
         this.logger.warn(`Privilegio insuficiente en la base de datos (SQLSTATE ${error.code})`);
       }
-      respuesta.status(nativo.estado).json({ codigo: nativo.codigo });
+      const codigo = (error.code === '23505' && error.constraint && DUPLICADOS[error.constraint]) || nativo.codigo;
+      respuesta.status(nativo.estado).json({ codigo });
       return;
     }
 

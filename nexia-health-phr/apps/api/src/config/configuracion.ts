@@ -1,26 +1,68 @@
 import { z } from 'zod';
 
+/** Texto opcional: una variable vacía en el .env cuenta como ausente. */
+const textoOpcional = z
+  .string()
+  .optional()
+  .transform((valor) => valor?.trim() || undefined);
+
+/** Clave simétrica de 256 bits en base64 (p. ej. `openssl rand -base64 32`). */
+const claveBase64 = z
+  .string()
+  .refine((valor) => Buffer.from(valor, 'base64').length === 32, 'debe ser una clave de 32 bytes en base64');
+
 /**
  * Variables de entorno validadas al arrancar: si falta algo, la API no levanta.
- * Los secretos (credenciales de base, claves KMS) llegan desde el gestor de
- * secretos del proveedor cloud, nunca desde el repositorio.
+ * Los secretos (credenciales de base, claves, token de Mercado Pago) llegan
+ * desde AWS Secrets Manager en producción, nunca desde el repositorio.
  */
-export const esquemaConfiguracion = z.object({
-  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
-  PUERTO: z.coerce.number().int().positive().default(3000),
+export const esquemaConfiguracion = z
+  .object({
+    NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    PUERTO: z.coerce.number().int().positive().default(3000),
 
-  DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
-  DB_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
+    DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
+    DB_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
 
-  AUTH_JWKS_URL: z.url({ protocol: /^https?$/ }),
-  AUTH_EMISOR: z.string().min(1),
-  AUTH_AUDIENCIA: z.string().min(1),
+    AUTH_JWKS_URL: z.url({ protocol: /^https?$/ }),
+    AUTH_EMISOR: z.string().min(1),
+    AUTH_AUDIENCIA: z.string().min(1),
 
-  CORS_ORIGENES: z
-    .string()
-    .default('')
-    .transform((valor) => valor.split(',').map((o) => o.trim()).filter(Boolean)),
-});
+    CORS_ORIGENES: z
+      .string()
+      .default('')
+      .transform((valor) => valor.split(',').map((o) => o.trim()).filter(Boolean)),
+
+    /** Base de los enlaces que se comparten (invitaciones) y de las vueltas del checkout. */
+    URL_PUBLICA_APP: z.url({ protocol: /^https?$/ }).transform((url) => url.replace(/\/+$/, '')),
+
+    /**
+     * Cifrado de campos de identidad (documento). En producción el adaptador
+     * usa AWS KMS; estas claves locales sirven para desarrollo y pruebas.
+     */
+    CIFRADO_CLAVE_DATOS: claveBase64,
+    CIFRADO_CLAVE_INDICE: claveBase64,
+
+    /** Mercado Pago. Sin token, los endpoints de pago responden 503 pagos_no_configurados. */
+    PAGOS_MP_ACCESS_TOKEN: textoOpcional,
+    PAGOS_MP_WEBHOOK_SECRETO: textoOpcional,
+
+    /** Tareas periódicas (vencimientos, reservas). Una sola instancia las ejecuta por vez. */
+    TAREAS_PROGRAMADAS: z.stringbool().default(true),
+  })
+  .superRefine((config, ctx) => {
+    if (config.NODE_ENV !== 'production') {
+      return;
+    }
+    for (const clave of ['PAGOS_MP_ACCESS_TOKEN', 'PAGOS_MP_WEBHOOK_SECRETO'] as const) {
+      if (!config[clave]) {
+        ctx.addIssue({ code: 'custom', path: [clave], message: 'obligatoria en producción' });
+      }
+    }
+    if (config.CIFRADO_CLAVE_DATOS === config.CIFRADO_CLAVE_INDICE) {
+      ctx.addIssue({ code: 'custom', path: ['CIFRADO_CLAVE_INDICE'], message: 'debe ser distinta de CIFRADO_CLAVE_DATOS' });
+    }
+  });
 
 export type Configuracion = z.infer<typeof esquemaConfiguracion>;
 

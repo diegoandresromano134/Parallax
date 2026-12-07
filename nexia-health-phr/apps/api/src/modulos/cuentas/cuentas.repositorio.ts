@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { sql } from 'kysely';
 import type { Trx } from '../../nucleo/base-de-datos/contexto-db.service.js';
+import { ESTADOS_SUSCRIPCION_VIGENTE } from '../../nucleo/base-de-datos/tipos-db.js';
 
 @Injectable()
 export class CuentasRepositorio {
@@ -8,7 +9,17 @@ export class CuentasRepositorio {
   async obtenerPerfil(trx: Trx, usuarioId: string) {
     const usuario = await trx
       .selectFrom('identidad.usuarios')
-      .select(['id', 'nombre', 'apellido', 'email', 'tipo_cuenta', 'zona_horaria', 'idioma'])
+      .select((eb) => [
+        'id',
+        'nombre',
+        'apellido',
+        'email',
+        'fecha_nacimiento as fechaNacimiento',
+        'tipo_cuenta as tipoCuenta',
+        'zona_horaria as zonaHoraria',
+        'idioma',
+        eb('documento_hmac', 'is not', null).as('documentoCargado'),
+      ])
       .where('id', '=', usuarioId)
       .executeTakeFirstOrThrow();
 
@@ -16,7 +27,7 @@ export class CuentasRepositorio {
       .selectFrom('identidad.miembros_familia as m')
       .innerJoin('identidad.familias as f', 'f.id', 'm.familia_id')
       .leftJoin('facturacion.suscripciones as s', (join) =>
-        join.onRef('s.familia_id', '=', 'f.id').on('s.estado', 'in', ['prueba', 'activa', 'en_mora']),
+        join.onRef('s.familia_id', '=', 'f.id').on('s.estado', 'in', ESTADOS_SUSCRIPCION_VIGENTE),
       )
       .leftJoin('facturacion.planes as p', 'p.id', 's.plan_id')
       .leftJoin('facturacion.saldos_ia as sa', (join) =>
@@ -31,7 +42,7 @@ export class CuentasRepositorio {
         's.estado as estadoSuscripcion',
         'p.codigo as plan',
         'sa.creditos_disponibles as creditosDisponibles',
-        'sa.periodo_fin as creditosRenuevanEl',
+        'sa.periodo_fin as creditosVencenEl',
       ])
       .where('m.usuario_id', '=', usuarioId)
       .where('m.estado', '=', 'activa')

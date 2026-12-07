@@ -6,6 +6,11 @@ import type { Configuracion } from '../../config/configuracion.js';
 import { ContextoDb, KYSELY } from './contexto-db.service.js';
 import type { BaseDeDatos } from './tipos-db.js';
 
+// Las columnas DATE (fecha de nacimiento, diagnóstico) se leen como texto
+// 'AAAA-MM-DD': convertirlas a Date las corre de día según la zona horaria.
+const OID_DATE = 1082;
+pg.types.setTypeParser(OID_DATE, (valor) => valor);
+
 @Global()
 @Module({
   providers: [

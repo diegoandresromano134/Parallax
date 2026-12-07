@@ -22,16 +22,31 @@ export type Trx = Transaction<BaseDeDatos>;
 export class ContextoDb implements OnModuleDestroy {
   constructor(@Inject(KYSELY) private readonly db: Kysely<BaseDeDatos>) {}
 
+  /** Transacción en nombre de un usuario registrado (RLS activo). */
   comoUsuario<T>(usuarioId: string, trabajo: (trx: Trx) => Promise<T>): Promise<T> {
     return this.db.transaction().execute(async (trx) => {
-      await sql`select set_config('nexia.usuario_id', ${usuarioId}, true)`.execute(trx);
+      await ContextoDb.fijarUsuario(trx, usuarioId);
       return trabajo(trx);
     });
   }
 
   /**
+   * Transacción sin usuario todavía (registro, emancipación). Si el trabajo
+   * crea al usuario, debe llamar a `fijarUsuario` antes de tocar datos clínicos.
+   */
+  transaccion<T>(trabajo: (trx: Trx) => Promise<T>): Promise<T> {
+    return this.db.transaction().execute(trabajo);
+  }
+
+  /** Fija el usuario de la transacción en curso (lo leen las políticas RLS). */
+  static async fijarUsuario(trx: Trx, usuarioId: string): Promise<void> {
+    await sql`select set_config('nexia.usuario_id', ${usuarioId}, true)`.execute(trx);
+  }
+
+  /**
    * Operaciones sin usuario: catálogos públicos, resolución de la sesión,
-   * webhooks de pago. Sin `nexia.usuario_id`, RLS no devuelve datos clínicos.
+   * webhooks de pago, tareas periódicas. Sin `nexia.usuario_id`, RLS no
+   * devuelve datos clínicos.
    */
   get sistema(): Kysely<BaseDeDatos> {
     return this.db;

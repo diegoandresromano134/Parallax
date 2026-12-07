@@ -1,16 +1,18 @@
 import { Module } from '@nestjs/common';
 import { CreditosIaService } from './creditos-ia.service.js';
+import { NotificacionesPagoService } from './notificaciones-pago.service.js';
+import { PagosController } from './pagos.controller.js';
+import { PagosService } from './pagos.service.js';
 import { PlanesController } from './planes.controller.js';
+import { SuscripcionesService } from './suscripciones.service.js';
 
 /**
- * Módulo A · Planes, suscripciones y créditos de IA.
- * Próximos casos de uso: alta/renovación de suscripción (webhooks del
- * proveedor de pago), compra de paquetes de créditos y recolector periódico
- * de reservas vencidas.
+ * Módulo A · Planes, suscripciones (Mercado Pago), paquetes de créditos y
+ * medidor de créditos de IA. El proveedor de pagos llega por PagosModule.
  */
 @Module({
-  controllers: [PlanesController],
-  providers: [CreditosIaService],
-  exports: [CreditosIaService],
+  controllers: [PlanesController, PagosController],
+  providers: [CreditosIaService, SuscripcionesService, PagosService, NotificacionesPagoService],
+  exports: [CreditosIaService, SuscripcionesService],
 })
 export class FacturacionModule {}

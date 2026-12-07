@@ -1,11 +1,12 @@
 # Módulos de dominio
 
-Un módulo NestJS por contexto de dominio. Cada uno es dueño de sus tablas y solo expone servicios; otro módulo no consulta sus tablas directamente. Así se puede separar un módulo en su propio servicio el día que haga falta, sin reescribirlo.
+Un módulo NestJS por contexto de dominio. Cada uno es dueño de sus tablas y solo expone servicios; otro módulo no consulta sus tablas directamente. Así se puede separar un módulo en su propio servicio el día que haga falta, sin reescribirlo. (Excepción acotada: `familias/autorizacion-familia.ts` resuelve el rol en una familia y lo usa también `facturacion`.)
 
 | Carpeta | Módulo | Estado |
 |---|---|---|
-| `cuentas/` | **A** · Usuarios, familias, roles, invitaciones, permisos de acceso | Esquema completo; endpoint `GET /v1/cuentas/yo` |
-| `facturacion/` | **A** · Planes, suscripciones, créditos de IA, up-sell | Esquema completo; `GET /v1/planes`; `CreditosIaService` |
+| `cuentas/` | **A** · Registro, perfil, consentimientos | Completo |
+| `familias/` | **A** · Familias, dependientes, roles, invitaciones, emancipación, permisos de acceso | Completo |
+| `facturacion/` | **A** · Planes, suscripciones (Mercado Pago), paquetes de créditos, créditos de IA | Completo; `CreditosIaService` listo para los módulos de IA |
 | `historia-clinica/` | **B** · Toggles de cronicidad, eventos médicos, repositorio de estudios | Esquema de `perfil_cronicidad` listo; código pendiente |
 | `medicacion/` | **C** · Vademécum, tratamientos, tomas, interacciones | Pendiente |
 | `nutricion/` | **D** · OCR de etiquetas, visión de platos, diario nutricional | Pendiente |
@@ -18,3 +19,5 @@ Reglas de este código:
 2. Toda llamada a un proveedor de IA pasa por `CreditosIaService.ejecutarConCreditos`.
 3. Al LLM solo llega `TextoDesidentificado` (ver `integraciones/llm/puerto-llm.ts`).
 4. Las funciones de seguridad del paciente (alarmas, alertas, interacciones) son deterministas y no consumen créditos.
+5. Nunca se llama a un servicio externo (pagos, IA, OCR) con una transacción abierta.
+6. Los cuerpos se validan con esquemas Zod en el parámetro (`@Body({ schema })`); los errores de dominio responden `{ codigo }` en `snake_case`.
