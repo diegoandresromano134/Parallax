@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # -----------------------------------------------------------------------------
-# Crea una base efímera, aplica migraciones + semillas y corre las pruebas SQL.
+# Pruebas SQL: migra una base plantilla y corre cada *.prueba.sql en una copia
+# aislada de esa plantilla (CREATE DATABASE ... TEMPLATE).
 # Uso: PGHOST=localhost PGPORT=5432 PGUSER=postgres bash db/pruebas/ejecutar.sh
 #      (con docker compose: PGPASSWORD=nexia bash db/pruebas/ejecutar.sh)
 # Requiere psql y un usuario con permiso para crear bases y roles.
@@ -9,19 +10,27 @@ set -euo pipefail
 
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
 BASE="${NEXIA_DB_PRUEBAS:-nexia_pruebas}"
+PLANTILLA="${BASE}_plantilla"
 PSQL=(psql -X -q -v ON_ERROR_STOP=1)
 
-dropdb --if-exists "$BASE" >/dev/null
-createdb "$BASE"
-
+dropdb --if-exists "$PLANTILLA" >/dev/null 2>&1
+createdb "$PLANTILLA"
 for archivo in "$DIR"/migraciones/*.sql "$DIR"/semillas/*.sql "$DIR"/semillas/desarrollo/*.sql; do
-  echo "▸ $(basename "$archivo")"
-  "${PSQL[@]}" -1 -d "$BASE" -f "$archivo"
+  "${PSQL[@]}" -1 -d "$PLANTILLA" -f "$archivo"
+done
+echo "▸ base plantilla migrada"
+
+estado=0
+for prueba in "$DIR"/pruebas/*.prueba.sql; do
+  copia="${BASE}_$(basename "$prueba" .prueba.sql)"
+  dropdb --if-exists "$copia" >/dev/null 2>&1
+  createdb -T "$PLANTILLA" "$copia"
+  echo "▸ $(basename "$prueba")"
+  if ! "${PSQL[@]}" -o /dev/null -d "$copia" -f "$prueba" 2>&1 | sed 's/^psql:[^ ]* WARNING:  /  /'; then
+    estado=1
+  fi
+  [[ "${NEXIA_CONSERVAR_DB:-0}" == "1" ]] || dropdb "$copia"
 done
 
-echo "▸ pruebas"
-"${PSQL[@]}" -o /dev/null -d "$BASE" -f "$DIR/pruebas/modulo_a.prueba.sql" 2>&1 | sed 's/^psql:[^ ]* WARNING:  //'
-
-if [[ "${NEXIA_CONSERVAR_DB:-0}" != "1" ]]; then
-  dropdb "$BASE"
-fi
+dropdb "$PLANTILLA"
+exit $estado
