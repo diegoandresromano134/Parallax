@@ -1,11 +1,12 @@
 # Nexia Health PHR · Arquitectura
 
-> Estado (iteración 5):
+> Estado (iteración 6):
 > - **Módulo A** completo: registro, familias, dependientes, invitaciones, emancipación, permisos de acceso, consentimientos, suscripciones y créditos con Mercado Pago.
 > - **Módulo B** completo: toggles de cronicidad con motor de reglas, eventos médicos y repositorio de estudios en S3 con URLs firmadas (sección 6).
 > - **Módulo C** completo: buscador del vademécum, tratamientos con alarmas, tomas y adherencia, y motor de interacciones (sección 7). El catálogo de interacciones es una semilla a validar y el vademécum oficial todavía no se importa (D16, D20).
 > - **Módulo D** completo: analizador de etiquetas con sellos y azúcares ocultos, escáneres de etiquetas y platos con IA, base nutricional comunitaria y diario nutricional (sección 8). El diccionario de ingredientes es una base a revisar por un profesional (D22, D27).
-> - Módulos E–F: estructura creada.
+> - **Módulo E** completo salvo las alertas predictivas: registros biométricos con evaluación frente al objetivo personal, sincronización con Apple Salud y Health Connect, equipos Bluetooth (glucómetros, balanzas, tensiómetros, termómetros, bandas) y avisos de valores críticos (sección 9). Los umbrales clínicos son un punto de partida a revisar por profesionales (D31, D33).
+> - Módulo F: estructura creada.
 >
 > Decisiones de producto y pendientes: [decisiones.md](decisiones.md).
 
@@ -59,7 +60,7 @@ Ecosistema: API (NestJS + PostgreSQL), app móvil (React Native), portal web (Re
 
 ## 4. Modelo de datos de los módulos A y B
 
-El del módulo C está en la sección 7 y el del D, en la 8.
+El del módulo C está en la sección 7, el del D en la 8 y el del E en la 9.
 
 ### Decisiones
 
@@ -116,6 +117,7 @@ erDiagram
 | `0009_historia_clinica.sql` | Módulo B: `patologias.reglas`, `eventos_medicos`, `estudios`, `historial_cambios`, RLS, cupo de almacenamiento y purga de archivos |
 | `0010_medicacion.sql` | Módulo C: esquema `vademecum` (clases, principios, medicamentos, componentes, interacciones), `tratamientos`, `tramos_pauta`, `tomas`, agenda, avisos de tomas sin registrar, RLS |
 | `0011_nutricion.sql` | Módulo D: esquema `nutricion` (diccionario de ingredientes, `productos`, `confirmaciones_producto`, `propuestas`, `votos_propuesta`), `diario_nutricional`, RLS |
+| `0012_biometria.sql` | Módulo E: `dispositivos_biometricos`, `registros_biometricos` particionada por mes (esquema `particiones`), umbrales críticos y aviso por el outbox, historial, RLS |
 
 ## 5. API del núcleo de usuarios
 
@@ -456,7 +458,113 @@ El esquema `nutricion` no tiene datos de salud: fichas, propuestas y votos de cu
 
 `…` = `/historias/:usuarioId`. Los escáneres con foto, además, requieren el consentimiento para IA de la persona (`403 consentimiento_ia_requerido`) y que quien escanea integre una familia con suscripción, que paga los créditos (`402 suscripcion_no_habilitada`, D26). Quien no ve datos reservados no ve los registros reservados del diario ni puede crearlos.
 
-## 9. Estructura del repositorio
+## 9. Módulo E · IoT y biometría
+
+### Qué entra y por dónde
+
+| Origen | Cómo llega | Identidad de la medición (`origen_id`) |
+|---|---|---|
+| `manual` | `POST …/biometria/registros` | Ninguna: cada alta es un registro nuevo |
+| `healthkit` | La app de iOS lee Apple Salud con una consulta de anclaje y manda lotes a `POST …/biometria/sincronizaciones` | `HKObject.uuid`; pasos: `dia:AAAA-MM-DD` |
+| `health_connect` | La app de Android lee Health Connect con el token de cambios y manda lotes al mismo endpoint | `metadata.id`; pasos: `dia:AAAA-MM-DD` |
+| `bluetooth` | El teléfono se conecta al equipo y reenvía los bytes de cada notificación a `POST …/biometria/dispositivos/:id/lecturas` | Equipo + tipo + hora (glucómetros: + número de secuencia) |
+
+Tipos: `glucemia` (mg/dL), `peso` y masas (kg), `imc`, `grasa_corporal` (%), `presion_arterial` (sistólica y diastólica, mmHg), `frecuencia_cardiaca` y `frecuencia_cardiaca_reposo` (lpm), `saturacion_oxigeno` (%), `temperatura` (°C) y `pasos` (total de un intervalo de hasta 25 horas). Cada tipo tiene unidad, decimales y un rango posible: lo que cae afuera se rechaza (`valor_fuera_de_rango`), porque casi siempre es un error de unidad (5,5 cargado como mg/dL).
+
+### Apple Salud y Health Connect
+
+- **El teléfono lee y el servidor decide.** La app pide los permisos en el dispositivo y manda las muestras nuevas o cambiadas y los identificadores borrados desde la última lectura. El servidor convierte unidades, guarda sin duplicar y responde qué hizo con cada cosa: `nuevas`, `actualizadas`, `sinCambios`, `omitidas`, `duplicadas`, `eliminadas`, `descartadas` (por motivo) y `criticas`.
+- **Contratos por plataforma** (`plataformas/healthkit.ts`, `plataformas/health-connect.ts`): los identificadores de tipo y las unidades de cada plataforma, y sus metadatos (momento de la comida, tipo de muestra, posición, lugar de medición, método de registro). Los porcentajes de HealthKit llegan como fracción (`HKUnit.percent()`, de 0 a 1).
+- **Descartes** sin frenar el lote: tipo no soportado, unidad inválida, valor imposible, datos incompletos, intervalo inválido, fecha futura o anterior a 2000, y las muestras que escribió la propia app de Nexia (`BIOMETRIA_APPS_PROPIAS`), que ya están guardadas con su origen real.
+- **No se guarda** la serie continua de frecuencia cardíaca (`HKQuantityTypeIdentifierHeartRate`, `HeartRateRecord`): es mucho volumen y el seguimiento usa la de reposo.
+- **Pasos:** el teléfono manda el total de cada día calculado con la agregación de la plataforma, que combina las fuentes (teléfono y reloj) sin sumar dos veces.
+- **Versiones:** con Health Connect, una muestra con `lastModifiedTime` anterior a la guardada no pisa la guardada.
+
+### Equipos Bluetooth
+
+```mermaid
+sequenceDiagram
+  participant Equipo
+  participant App
+  participant API
+  App->>API: POST …/dispositivos (servicio, identificador local, usuario del equipo)
+  API-->>App: equipo + comandoRacp (glucómetro: "todos los registros")
+  App->>Equipo: escribe comandoRacp en el Record Access Control Point
+  Equipo-->>App: notificaciones (Glucose Measurement, Context…)
+  App->>API: POST …/dispositivos/:id/lecturas (característica, bytes en base64, recibidaEn)
+  API->>API: decodifica (GATT Specification Supplement), valida, guarda sin duplicar
+  API-->>App: resultado + comandoRacp (glucómetro: "desde la secuencia siguiente")
+```
+
+- **Servicios:** glucosa (`2A18` y su contexto `2A34`), balanza (`2A9D`), composición corporal (`2A9C`, y `2A9D` si la balanza lo expone), presión (`2A35`), termómetro (`2A1C`) y frecuencia cardíaca (`2A37`). Los formatos se tomaron de la GATT Specification Supplement del Bluetooth SIG (D32).
+- **Hora:** la del reloj del equipo en la zona horaria de la persona; si el equipo no informa hora, la de recepción en el teléfono. Una hora más de 10 minutos posterior a la recepción indica un reloj mal configurado y la lectura se descarta (`hora_invalida`).
+- **Glucómetros:**
+  - se descartan las mediciones con solución de control y las que el equipo marca con error (tira, muestra insuficiente, sensor);
+  - un resultado fuera del rango del equipo ("HI"/"LO") se guarda con su límite (`limiteDelEquipo`);
+  - el contexto (comida, carbohidratos, ejercicio, medicación) se une a su medición por número de secuencia;
+  - la API guarda la última secuencia recibida y devuelve el comando para pedir solo los registros siguientes; `PATCH …/dispositivos/:id` con `reiniciarSecuencia` vuelve a pedirlos todos.
+- **Equipos multiusuario:** si la persona configuró su usuario del equipo, se descartan las mediciones de otros usuarios (`otro_usuario`).
+- **Balanzas:** el peso y el IMC se guardan como mediciones separadas; la composición corporal agrega grasa, masa muscular y masa magra.
+- **Frecuencia cardíaca:** una medición por minuto con el promedio, el mínimo y el máximo; las lecturas sin contacto con la piel se descartan.
+- **Desvincular** un equipo deja sus mediciones y libera el identificador local.
+
+### Duplicados entre orígenes
+
+Una medición del mismo tipo, con ±2 minutos de diferencia y el mismo valor (tolerancia del 1 %), llegada por otro origen, se guarda con `duplicado_de` apuntando a la primera. No cuenta en el listado (salvo `incluirDuplicados=true`) ni en el resumen. Si se da de baja la principal, el duplicado más antiguo pasa a serlo. Los pasos no se comparan (D30).
+
+### Evaluación y valores críticos
+
+- **Evaluación** (`evaluacion.ts`, determinística, sin IA): cada medición sale con su nivel (`muy_bajo`, `bajo`, `en_rango`, `alto`, `muy_alto`) frente al objetivo personal del motor de reglas (rangos de glucemia de la diabetes, objetivo de presión de la hipertensión) o, si no hay uno, frente a una referencia general:
+
+| Tipo | Referencia | Crítico (`muy_`) |
+|---|---|---|
+| Glucemia | 70–180 mg/dL (consenso internacional de tiempo en rango) | < 54 · > 250 |
+| Presión en domicilio | < 135/85 mmHg; el objetivo personal es "menor que" | ≥ 180 o ≥ 120 |
+| Saturación de oxígeno | ≥ 95 % | < 90 % |
+| Temperatura | 35–37,4 °C | < 35 · ≥ 40 |
+| Frecuencia en reposo | 50–100 lpm | < 40 · > 120 |
+
+- **Aviso:** una medición crítica de las últimas 24 horas publica `clinica.biometria.valor_critico` en el outbox (un trigger de la base, con los mismos umbrales que la API) y vuelve en `criticas` de la sincronización o de las lecturas, para que la app avise en el momento. No se repite si la medición cambia sin cambiar de nivel, ni para duplicados (D31).
+- **Las alertas predictivas** (tendencia de la glucosa, sugerencia de actividad o de consultar) quedan para la siguiente iteración: necesitan series de monitor continuo y revisión clínica de los criterios.
+
+### Resumen
+
+`GET …/biometria/registros/resumen?tipo=&desde=&hasta=` (días locales, hasta 90): cantidad, mínimo, máximo, promedio, desvío y coeficiente de variación; distribución por nivel (con monitor continuo equivale al tiempo en cada rango); promedios o totales por día (pasos); y, para la glucemia de monitor continuo con 14 días o más y datos en el 70 % de ellos, el GMI (`3,31 + 0,02392 × promedio en mg/dL`), que estima la HbA1c y no la reemplaza.
+
+### Modelo
+
+```mermaid
+erDiagram
+  PACIENTES ||--o{ DISPOSITIVOS_BIOMETRICOS : vincula
+  PACIENTES ||--o{ REGISTROS_BIOMETRICOS : mide
+  DISPOSITIVOS_BIOMETRICOS |o--o{ REGISTROS_BIOMETRICOS : "origen bluetooth"
+  REGISTROS_BIOMETRICOS |o--o{ REGISTROS_BIOMETRICOS : "duplicado_de"
+  REGISTROS_BIOMETRICOS ||--o{ HISTORIAL_CAMBIOS : "manuales y bajas de la persona"
+```
+
+- `clinica.registros_biometricos` está **particionada por mes** (UTC, en el esquema `particiones`, al que la API no accede) y es la tabla de más volumen. La migración crea los meses hasta fines de 2027 y una tarea diaria mantiene tres meses por delante (D28).
+- Clave `(id, medido_en)`; `medido_en`, el tipo, el origen y su identificador son inmutables: corregir la fecha es dar de baja y volver a cargar.
+- `fuente` (app, equipo, método de registro) y `detalle` (momento de la comida, posición, contexto del glucómetro) en JSONB acotado.
+- El historial de versiones cubre las cargas manuales y las bajas que hace la persona; las mediciones sincronizadas no tienen versiones propias: su fuente de verdad es la plataforma o el equipo (D29).
+- Misma matriz de RLS que eventos y tratamientos: datos reservados, lectura y escritura delegadas, control pleno para el historial.
+
+### API
+
+| Método y ruta | Quién | Qué hace |
+|---|---|---|
+| `GET …/biometria/registros?desde=&hasta=` | Lectura | Mediciones con su evaluación (ventana ≤ 31 días; filtros `tipo`, `origen`, `incluirDuplicados`; paginado con `limite` y `cursor`) |
+| `POST …/biometria/registros` | Escritura | Carga manual (detalle por tipo; si repite una medición de otro origen, sale con `duplicadoDe`) |
+| `GET` · `PATCH` · `DELETE …/biometria/registros/:id` | Lectura · escritura | Detalle, corrección (`version` → `409 conflicto_de_version`; de una sincronizada solo nota y reserva: `409 registro_sincronizado`), baja lógica (no vuelve aunque el origen la reenvíe) |
+| `GET …/biometria/registros/:id/historial` | Control pleno | Versiones con autor |
+| `GET …/biometria/registros/resumen` | Lectura | Estadísticas, distribución, por día y GMI |
+| `POST …/biometria/sincronizaciones` | Escritura | Lote de Apple Salud o Health Connect (≤ 500 muestras y ≤ 1000 borradas) |
+| `GET` · `POST …/biometria/dispositivos` | Lectura · escritura | Equipos vinculados (`409 dispositivo_ya_vinculado`) con el comando del glucómetro |
+| `PATCH` · `DELETE …/biometria/dispositivos/:id` | Escritura | Datos del equipo, `reiniciarSecuencia` · desvincular |
+| `POST …/biometria/dispositivos/:id/lecturas` | Escritura | Bytes de las notificaciones (≤ 2000 por envío); devuelve qué se guardó, qué se descartó y por qué |
+
+`…` = `/historias/:usuarioId`.
+
+## 10. Estructura del repositorio
 
 ```
 nexia-health-phr/
@@ -484,7 +592,7 @@ apps/api/
     │   ├── autenticacion/           guard OIDC (JWKS) + decoradores de sesión
     │   ├── validacion/              pipe Standard Schema (422) + esquemas comunes
     │   ├── errores/                 SQLSTATE → HTTP sin exponer datos de la fila
-    │   ├── tareas/                  tareas periódicas con advisory lock (vencimientos, reservas, purga, avisos de tomas)
+    │   ├── tareas/                  tareas periódicas con advisory lock (vencimientos, reservas, purga, avisos de tomas, particiones)
     │   └── monitoreo/               sondas /monitoreo/vivo y /monitoreo/listo
     ├── modulos/
     │   ├── cuentas/          (A)    registro, perfil, consentimientos
@@ -493,25 +601,27 @@ apps/api/
     │   ├── historia-clinica/ (B)    toggles y motor de reglas, eventos médicos, estudios, registro de accesos
     │   ├── medicacion/       (C)    vademécum, tratamientos, agenda y tomas, adherencia, motor de interacciones
     │   ├── nutricion/        (D)    analizador de etiquetas, escáneres con IA, base comunitaria, diario nutricional
-    │   ├── biometria/        (E)
+    │   ├── biometria/        (E)    registros y evaluación, Apple Salud y Health Connect, equipos Bluetooth (GATT), resumen y GMI
     │   └── laboratorio/      (F)
     └── integraciones/               puertos y adaptadores: almacenamiento/ (S3) cifrado/ pagos/ llm/ ocr/ vision/ (Bedrock) notificaciones/
 ```
 
-## 10. Próximos pasos
+## 11. Próximos pasos
 
-1. **Módulo E:** IoT y biometría. Las alertas predictivas usarán el motor de reglas y, para la glucemia, el diario nutricional.
-2. **Transversal:**
-   - relay del outbox y notificaciones: push (FCM/APNs) de tomas sin registrar, email de invitación, avisos de créditos y de mora;
+1. **Alertas predictivas (módulo E):** tendencia de la glucosa con monitor continuo (velocidad de cambio y proyección) que sugiera actividad física o consultar al médico, con el motor de reglas, la medicación y el diario nutricional como contexto; criterios a definir con profesionales (D33).
+2. **Módulo F:** OCR de laboratorios con LLM.
+3. **Transversal:**
+   - relay del outbox y notificaciones: push (FCM/APNs) de tomas sin registrar y de valores críticos, email de invitación, avisos de créditos y de mora;
    - id de correlación;
    - logs sin PHI (pino con redacción).
-3. **Producción:**
+4. **Producción:**
    - adaptador AWS KMS;
    - pruebas de Mercado Pago contra el sandbox;
    - pruebas del adaptador S3 contra un bucket real (firma y checksum);
    - CI con PostgreSQL de servicio (`npm run db:pruebas` + `npm test`);
    - límites de tasa (en particular, de los escáneres con IA);
    - tarifas de IA de los modelos de Bedrock y una prueba real del adaptador de visión (D27).
-4. **Medicación:** importador del vademécum oficial y validación del catálogo de interacciones (D16).
-5. **Nutrición:** revisión profesional del diccionario de ingredientes (D22) e importación inicial de Open Food Facts (D25).
-6. Pendientes de producto: ver [decisiones.md](decisiones.md), D10 (núcleo), D15 (historia clínica), D20 (medicación) y D27 (nutrición).
+5. **Medicación:** importador del vademécum oficial y validación del catálogo de interacciones (D16).
+6. **Nutrición:** revisión profesional del diccionario de ingredientes (D22) e importación inicial de Open Food Facts (D25).
+7. **Biometría:** pruebas con equipos y teléfonos reales (D32) y revisión clínica de los umbrales (D31).
+8. Pendientes de producto: ver [decisiones.md](decisiones.md), D10 (núcleo), D15 (historia clínica), D20 (medicación), D27 (nutrición) y D33 (biometría).

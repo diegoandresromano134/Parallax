@@ -10,7 +10,7 @@ Un módulo NestJS por contexto de dominio. Cada uno es dueño de sus tablas y so
 | `historia-clinica/` | **B** · Toggles de cronicidad y motor de reglas, eventos médicos, repositorio de estudios, registro de accesos | Completo; exporta `AccesoHistoria`, `MotorReglasService` y `CatalogoPatologias` para C–F |
 | `medicacion/` | **C** · Vademécum, tratamientos, agenda y tomas, adherencia, motor de interacciones | Completo; aporta la medicación vigente al motor de reglas (`FuenteMedicacion`) |
 | `nutricion/` | **D** · Analizador de etiquetas, escáneres de etiquetas y platos con IA, base nutricional comunitaria, diario nutricional | Completo; usa `MotorReglasService` (toggles y medicación) y `CreditosIaService` |
-| `biometria/` | **E** · Registros manuales e IoT, alertas predictivas | Pendiente |
+| `biometria/` | **E** · Registros biométricos (manuales, Apple Salud, Health Connect, equipos Bluetooth), evaluación y valores críticos, resumen con GMI | Completo salvo las alertas predictivas; usa `MotorReglasService` (rangos objetivo de los toggles) |
 | `laboratorio/` | **F** · OCR de informes, parseo con LLM, series históricas | Pendiente |
 
 Reglas de este código:

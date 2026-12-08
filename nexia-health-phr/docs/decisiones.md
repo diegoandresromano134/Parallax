@@ -1,6 +1,6 @@
 # Nexia Health PHR · Registro de decisiones
 
-Decisiones de producto y de arquitectura, con su motivo y lo que queda abierto: D1–D10 del núcleo de usuarios (Módulo A), D11–D15 de la historia clínica (Módulo B), D16–D20 de medicación (Módulo C), D21–D27 de nutrición (Módulo D). Si una decisión cambia, se agrega una entrada nueva en lugar de editar la anterior.
+Decisiones de producto y de arquitectura, con su motivo y lo que queda abierto: D1–D10 del núcleo de usuarios (Módulo A), D11–D15 de la historia clínica (Módulo B), D16–D20 de medicación (Módulo C), D21–D27 de nutrición (Módulo D), D28–D33 de biometría (Módulo E). Si una decisión cambia, se agrega una entrada nueva en lugar de editar la anterior.
 
 | # | Decisión | Estado |
 |---|---|---|
@@ -31,6 +31,12 @@ Decisiones de producto y de arquitectura, con su motivo y lo que queda abierto: 
 | D25 | Open Food Facts: importación con atribución | Vigente; importación inicial pendiente |
 | D26 | Créditos y consentimiento en los escáneres con foto | Vigente |
 | D27 | Pendientes deliberados de nutrición | Abierto |
+| D28 | Mediciones particionadas por mes | Vigente |
+| D29 | Cada origen es la fuente de verdad de sus mediciones | Vigente |
+| D30 | Duplicados entre orígenes | Vigente |
+| D31 | Evaluación determinística y aviso de valores críticos | Vigente; umbrales a revisar por profesionales |
+| D32 | Plataformas y equipos: el teléfono transporta, el servidor interpreta | Vigente; sin pruebas con equipos reales |
+| D33 | Pendientes deliberados de biometría | Abierto |
 
 ---
 
@@ -383,3 +389,71 @@ Decisiones de producto y de arquitectura, con su motivo y lo que queda abierto: 
 | Importación inicial de Open Food Facts | Correr el importador con el volcado completo y programar su actualización (D25). |
 | Moderación de abusos | Hoy cualquier usuario propone y vota. Con volumen, ponderar por reputación y permitir reportar fichas. |
 | Escaneo en la app | Lector de códigos de barras y cámara en React Native; el análisis por código funciona sin conexión si la app guarda las fichas. |
+
+### D28 · Mediciones particionadas por mes
+
+- `clinica.registros_biometricos` es la tabla de más volumen (un monitor continuo que mide cada 5 minutos genera 288 lecturas por día). Se particiona por rango de `medido_en`, un mes UTC por partición, sin TimescaleDB (no está en RDS, ver arquitectura).
+- **Particiones en un esquema aparte** (`particiones`): la API no tiene permiso sobre él, así que solo lee y escribe por la tabla madre, con su RLS.
+- **Creación:** la migración deja todos los meses hasta fines de 2027 (y una partición `historico` para lo anterior a 2026). Una tarea diaria (`asegurar_particiones_biometria`, `SECURITY DEFINER`, con advisory lock) mantiene tres meses por delante; no acepta fechas a más de dos años.
+- **Consecuencias:**
+  - la clave primaria es `(id, medido_en)`, y `medido_en` no se modifica (mover una fila de partición la borraría y la volvería a insertar);
+  - la unicidad por origen no se puede expresar con un índice único entre particiones: la garantiza un advisory lock por persona y origen durante el guardado (D29).
+
+### D29 · Cada origen es la fuente de verdad de sus mediciones
+
+- **Identidad:** cada medición sincronizada o de un equipo tiene `(origen, origen_id)`: el UUID de HealthKit, el id de Health Connect o, para Bluetooth, el equipo, el tipo y la hora (y la secuencia en los glucómetros). Reenviar el mismo lote no duplica.
+- **Cambios:**
+  - si el valor o el detalle cambian, se actualiza;
+  - si cambian el tipo o la fecha, se da de baja la anterior (`motivo_baja = 'origen'`) y se crea otra;
+  - una versión de Health Connect más vieja (`lastModifiedTime`) no pisa la guardada;
+  - lo que la plataforma informa como borrado se da de baja.
+- **Lo que decide la persona prevalece:** una medición que la persona dio de baja en Nexia no vuelve aunque la plataforma o el equipo la reenvíen (`omitidas`). Una sincronizada solo admite nota y reserva (`409 registro_sincronizado`): el valor se corrige en el origen.
+- **Historial:** las cargas manuales tienen versiones con autor, como los eventos (D14). De las sincronizadas solo queda en el historial la baja que hizo la persona: sus versiones las lleva la plataforma.
+- **Contratos con la app** (D32): la app de iOS lee Apple Salud con `HKAnchoredObjectQuery`, que también devuelve los objetos borrados ([HKAnchoredObjectQuery](https://developer.apple.com/documentation/healthkit/hkanchoredobjectquery), [HKDeletedObject](https://developer.apple.com/documentation/healthkit/hkdeletedobject)). La de Android usa el token de cambios de Health Connect ([sincronizar datos](https://developer.android.com/health-and-fitness/guides/health-connect/develop/sync-data)).
+
+### D30 · Duplicados entre orígenes
+
+- La misma glucemia puede llegar cargada a mano, desde el glucómetro por Bluetooth y desde Apple Salud (si la app del glucómetro también escribe ahí). Se reconoce como duplicada una medición del mismo tipo, de **otro origen**, con ±2 minutos de diferencia y el mismo valor (tolerancia del 1 % o 0,1; en la diastólica, 1 % o 1 mmHg).
+- El duplicado se guarda con `duplicado_de` y no se descarta: si se da de baja la principal, el duplicado más antiguo pasa a serlo y el dato sigue contando en los resúmenes.
+- Los pasos no se comparan: son totales diarios de cada plataforma, que ya combinan sus fuentes.
+- Las muestras que escribe la propia app de Nexia en Apple Salud o Health Connect se descartan al sincronizar (`BIOMETRIA_APPS_PROPIAS`): ya están guardadas con su origen real.
+
+### D31 · Evaluación determinística y aviso de valores críticos
+
+- **Evaluación** de cada medición frente al objetivo personal del motor de reglas (D11) o, si no hay uno, frente a una referencia general. Sin IA. Es un punto de partida conservador que deben revisar profesionales antes del lanzamiento:
+  - **Glucemia:** < 54 mg/dL muy baja, 54–69 baja, 70–180 en rango, 181–250 alta, > 250 muy alta, del [consenso internacional de tiempo en rango](https://pmc.ncbi.nlm.nih.gov/articles/PMC6973648/) (Battelino y col., Diabetes Care 2019). El rango personal de la diabetes reemplaza 70–180 salvo que esté en conflicto.
+  - **Presión en domicilio:** ≥ 135/85 mmHg es alta, el umbral para mediciones en casa del [documento de posición de la Sociedad Europea de Hipertensión de 2021](https://pmc.ncbi.nlm.nih.gov/articles/PMC9904446/); ≥ 180 o ≥ 120 muy alta; < 90/60 baja. Los objetivos personales de presión son "menor que", así que alcanzarlos ya es alto.
+  - **Saturación de oxígeno:** < 90 % muy baja, < 95 % baja. **Temperatura:** < 35 °C muy baja, ≥ 37,5 °C alta, ≥ 40 °C muy alta. **Frecuencia en reposo:** < 40 muy baja, < 50 baja, > 100 alta, > 120 muy alta.
+- **Aviso:** los niveles `muy_` son críticos. Los mismos umbrales están en la base (`clinica.nivel_critico_biometrico`, con una prueba que los compara con los de la API). Un trigger publica `clinica.biometria.valor_critico` en el outbox, y la respuesta de la sincronización o de las lecturas los trae en `criticas`, para que la app avise en el momento. No avisa:
+  - por mediciones de más de 24 horas (una sincronización atrasada no debe disparar avisos viejos);
+  - por duplicados;
+  - otra vez si la medición cambia sin cambiar de nivel.
+- **GMI:** solo con glucemia de monitor continuo (muestra intersticial), 14 días o más y datos en el 70 % de ellos, el mínimo del mismo consenso. Fórmula de [Bergenstal y col., Diabetes Care 2018](https://pmc.ncbi.nlm.nih.gov/articles/PMC6196826/): `3,31 + 0,02392 × promedio (mg/dL)`. Se informa como estimación, no como HbA1c.
+- **Informa, no prescribe:** derivar al médico o sugerir actividad son las alertas predictivas, que quedan pendientes (D33) por el riesgo regulatorio (arquitectura, riesgo 1).
+
+### D32 · Plataformas y equipos: el teléfono transporta, el servidor interpreta
+
+- **Apple Salud y Health Connect:** la app manda las muestras con los identificadores y unidades de cada plataforma y el servidor convierte. Así una corrección de unidades o de mapeo no necesita una versión nueva de la app.
+  - HealthKit: `HKUnit.percent()` va de 0 a 1 ([HKUnit](https://developer.apple.com/documentation/healthkit/hkunit)); la presión llega como correlación con sus dos muestras ([HKCorrelationTypeIdentifier.bloodPressure](https://developer.apple.com/documentation/healthkit/hkcorrelationtypeidentifier/bloodpressure)); el momento de la glucemia, de [HKMetadataKeyBloodGlucoseMealTime](https://developer.apple.com/documentation/healthkit/hkmetadatakeybloodglucosemealtime).
+  - Health Connect: las constantes enteras de [BloodGlucoseRecord](https://developer.android.com/reference/kotlin/androidx/health/connect/client/records/BloodGlucoseRecord) y de los demás registros ([tipos de datos](https://developer.android.com/health-and-fitness/guides/health-connect/plan/data-types)) se traducen al vocabulario de Nexia.
+  - La serie continua de frecuencia cardíaca no se guarda (volumen alto y poco uso clínico en un PHR); sí la de reposo.
+- **Bluetooth:** la app no decodifica; reenvía los bytes de cada notificación con la característica y la hora de recepción, y el servidor los interpreta con los formatos de la [GATT Specification Supplement](https://www.bluetooth.com/specifications/gss/) del Bluetooth SIG (glucosa y su contexto, peso, composición corporal, presión, temperatura y frecuencia cardíaca, con los valores especiales de SFLOAT y FLOAT).
+  - **Glucómetros:** se piden solo los registros nuevos con el Record Access Control Point del [Glucose Service](https://www.bluetooth.com/specifications/specs/glucose-service-1-0-1/) ("registros con secuencia ≥ n"). Si el equipo se reinicia y la numeración vuelve a empezar, `reiniciarSecuencia` los pide todos; el identificador incluye la hora, así que no se mezclan con los anteriores.
+  - **Reloj del equipo:** su hora local en la zona de la persona. Si está más de 10 minutos adelantado respecto de la recepción, la lectura se descarta: guardarla con una hora equivocada sería peor que perderla.
+  - **Frecuencia cardíaca:** una medición por minuto con promedio, mínimo y máximo, en lugar de una por latido.
+  - **Oxímetros** (Pulse Oximeter Service): no se implementaron; sus formatos no están en la GATT Specification Supplement y no se pudieron verificar.
+- **Tamaño de los envíos:** hasta 500 muestras y 1000 borradas por sincronización, y 2000 lecturas por envío Bluetooth; el límite del cuerpo JSON de la API es 1 MB.
+
+### D33 · Pendientes deliberados de biometría
+
+| Pendiente | Nota |
+|---|---|
+| Alertas predictivas | Tendencia de la glucosa con monitor continuo (velocidad de cambio y proyección) que sugiera actividad física o consultar al médico, con el diario nutricional y la medicación como contexto. Requiere criterios clínicos definidos con profesionales y el análisis regulatorio (riesgo 1). |
+| Revisión clínica de los umbrales | Los de D31 son un punto de partida a revisar por profesionales, incluidos los de niños y embarazadas, que hoy no se distinguen. |
+| Notificación de valores críticos | El evento queda en el outbox; falta el relay que lo envíe por push a la persona y a quien la cuida (con su permiso). |
+| Pruebas con equipos y teléfonos reales | Los decodificadores se probaron con bytes armados según la especificación, y las plataformas con muestras armadas según su documentación. Faltan pruebas con glucómetros, balanzas y tensiómetros reales y con la app en iOS y Android. |
+| Identificadores y unidades de HealthKit | El contrato asume los nombres de los identificadores (`HKQuantityTypeIdentifier…`) y las unidades como texto (`mg/dL`, `count/min`); la app debe mandarlos así. |
+| Composición corporal en varios paquetes | La unión de mediciones que el equipo parte en varios paquetes y el valor que indica una medición fallida no figuran en la GATT Specification Supplement y no se pudieron verificar: probar con equipos reales. |
+| Oxímetros | Pulse Oximeter Service sin implementar (D32); la saturación llega por Apple Salud y Health Connect. |
+| Monitores continuos por API del fabricante | Hoy llegan por Apple Salud y Health Connect (riesgo 4); las APIs de los fabricantes requieren acuerdos comerciales. |
+| Conservación | Sin política de purga de mediciones viejas: las particiones permiten archivar meses completos cuando se defina. |

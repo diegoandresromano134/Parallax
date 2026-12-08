@@ -25,7 +25,7 @@ Las dos suites crean bases efímeras y no tocan la de desarrollo.
 
 ```bash
 cd apps/api
-# SQL: invariantes, créditos, consentimientos, cobros, historia clínica, medicación, nutrición y RLS
+# SQL: invariantes, créditos, consentimientos, cobros, historia clínica, medicación, nutrición, biometría y RLS
 PGHOST=localhost PGUSER=postgres PGPASSWORD=nexia npm run db:pruebas
 # e2e: la API compilada contra PostgreSQL, con IdP, pagos, almacenamiento y visión falsos
 PRUEBAS_DATABASE_URL=postgres://postgres:nexia@localhost:5432/postgres npm test
@@ -46,5 +46,5 @@ Base nutricional: `npm run db:importar-off -- --archivo <volcado.jsonl.gz>` (o `
 | B · Historia clínica | Completo: toggles de cronicidad con motor de reglas, eventos médicos, estudios en S3 con URLs firmadas, registro de accesos |
 | C · Vademécum y adherencia | Completo: buscador del vademécum, tratamientos con alarmas, tomas y adherencia, motor de interacciones. Pendientes: importar el vademécum oficial, validar las interacciones, envío push (D16–D20) |
 | D · Motor metabólico y nutricional | Completo: analizador de etiquetas (azúcares ocultos, ingredientes a evitar, sellos), escáneres de etiquetas y platos con IA (Bedrock), base nutricional comunitaria, diario nutricional. Pendientes: revisión profesional del diccionario, tarifas de Bedrock, importación inicial de Open Food Facts (D21–D27) |
-| E · IoT y biometría | Pendiente |
+| E · IoT y biometría | Completo salvo las alertas predictivas: registros biométricos con evaluación frente al objetivo personal, sincronización con Apple Salud y Health Connect, equipos Bluetooth (glucómetros, balanzas, tensiómetros, termómetros, bandas), avisos de valores críticos, resumen con GMI. Pendientes: alertas predictivas, revisión clínica de los umbrales, pruebas con equipos reales (D28–D33) |
 | F · OCR de laboratorios + LLM | Puerto LLM con desidentificación obligatoria; resto pendiente |
