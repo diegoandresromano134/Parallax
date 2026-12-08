@@ -18,7 +18,7 @@
     "db:migrar": "node --env-file-if-exists=.env scripts/migrar.mts",
     "db:semillas": "node --env-file-if-exists=.env scripts/migrar.mts --semillas",
     "db:semillas:desarrollo": "node --env-file-if-exists=.env scripts/migrar.mts --semillas --desarrollo",
-    "db:tipos": "node --env-file-if-exists=.env node_modules/kysely-codegen/dist/cli/bin.js --url \"env(DATABASE_URL_MIGRACIONES)\" --dialect postgres --date-parser string --include-pattern \"{identidad,facturacion,clinica,trazabilidad,nucleo}.*\" --exclude-pattern nucleo.migraciones_aplicadas --out-file src/nucleo/base-de-datos/tipos-db.generado.ts",
+    "db:tipos": "node --env-file-if-exists=.env node_modules/kysely-codegen/dist/cli/bin.js --url \"env(DATABASE_URL_MIGRACIONES)\" --dialect postgres --date-parser string --include-pattern \"{identidad,facturacion,clinica,trazabilidad,nucleo,vademecum}.*\" --exclude-pattern nucleo.migraciones_aplicadas --out-file src/nucleo/base-de-datos/tipos-db.generado.ts",
     "db:pruebas": "bash db/pruebas/ejecutar.sh"
   },
   "dependencies": {

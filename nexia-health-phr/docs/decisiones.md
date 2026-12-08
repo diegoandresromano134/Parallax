@@ -1,6 +1,6 @@
 # Nexia Health PHR · Registro de decisiones
 
-Decisiones de producto y de arquitectura, con su motivo y lo que queda abierto: D1–D10 del núcleo de usuarios (Módulo A), D11–D15 de la historia clínica (Módulo B). Si una decisión cambia, se agrega una entrada nueva en lugar de editar la anterior.
+Decisiones de producto y de arquitectura, con su motivo y lo que queda abierto: D1–D10 del núcleo de usuarios (Módulo A), D11–D15 de la historia clínica (Módulo B), D16–D20 de medicación (Módulo C). Si una decisión cambia, se agrega una entrada nueva en lugar de editar la anterior.
 
 | # | Decisión | Estado |
 |---|---|---|
@@ -19,6 +19,11 @@ Decisiones de producto y de arquitectura, con su motivo y lo que queda abierto: 
 | D13 | Datos reservados y registro de accesos | Vigente |
 | D14 | Eliminación lógica con historial de versiones | Vigente |
 | D15 | Pendientes deliberados de la historia clínica | Abierto |
+| D16 | Vademécum e interacciones: fuentes, licencias y validación | Vigente; catálogo a validar e importar |
+| D17 | Alertas graves con confirmación explícita | Vigente |
+| D18 | Alarmas locales y aviso de tomas sin registrar | Vigente; envío push pendiente |
+| D19 | Aviso anónimo de interacción con medicación reservada | Vigente |
+| D20 | Pendientes deliberados de medicación | Abierto |
 
 ---
 
@@ -200,3 +205,62 @@ Decisiones de producto y de arquitectura, con su motivo y lo que queda abierto: 
 | Exportar o compartir la historia (FHIR, PDF) | Interoperabilidad y derecho de acceso. |
 | Supresión de archivos en la baja de cuenta | Parte del procedimiento de supresión (D10). |
 | Límite de tasa de descargas | Junto con el límite de tasa general (D10). |
+
+### D16 · Vademécum e interacciones: fuentes, licencias y validación
+
+- **Productos:** la fuente oficial es el Vademécum Nacional de Medicamentos (VNM) de ANMAT. `vademecum.medicamentos` sigue sus identificadores (certificado, troquel, GTIN) y guarda el origen de cada fila (`fuente`, `fuente_id`), para que una importación sea repetible.
+  - El importador **no está construido**. El conjunto publicado en datos abiertos ([datos.gob.ar](https://datos.gob.ar/dataset/salud-actualizaciones-vademecun-nacional-medicamentos-vnm)) muestra como última actualización la de diciembre de 2018, y desde este entorno no se pudo descargar (error de certificado, respuestas 503 y tiempos agotados), así que no se pudo verificar su formato. Escribir el importador a ciegas sería adivinar las columnas.
+  - Alternativas a evaluar: el VNM publicado en el sitio de ANMAT, que según la prensa se actualiza en forma trimestral ([Aire de Santa Fe](https://www.airedesantafe.com.ar/actualidad/anmat-actualizo-vademecum-nacional-y-elimino-60-medicamentos-la-lista-n602210)), o una base comercial licenciada, que además trae excipientes y presentaciones al día.
+- **Desarrollo:** 30 productos **ficticios** ("Ibuprofeno Demo 400", "Laboratorio de Demostración"), sin certificado ni troquel, con GTIN de prefijo 200. GS1 reserva los prefijos 20 a 29 para números de circulación restringida ([GS1](https://www.gs1.org/prefixes)): no chocan con productos reales.
+- **Interacciones:** no hay una fuente pública, legible por máquina y con licencia de reutilización. Las bases completas (de vademécum comercial o internacionales) requieren licencia.
+  - La semilla `002_vademecum_referencia.sql` trae 24 interacciones medicamento-medicamento y 10 medicamento-patología, de conocimiento farmacológico general, escritas en forma conservadora **sin revisión profesional**. Cada regla lo declara en su `fuente`.
+  - Antes del lanzamiento: revisión por farmacología clínica y, con más cobertura, una base licenciada. El esquema la admite sin cambios: cada lado de la regla es un principio o una clase, con severidad, efecto, recomendación y fuente.
+- **Prescripción por nombre genérico:** el tratamiento puede indicarse por principio activo, como manda la Ley 25.649; su texto actual exige expresar exclusivamente el nombre genérico ([Decreto 63/2024](https://www.argentina.gob.ar/normativa/nacional/396144/texto)). El producto concreto se puede elegir después, al comprarlo.
+- **Encuadre regulatorio:** el motor de interacciones es soporte a decisiones clínicas (ver arquitectura, riesgo 1). Informa y exige confirmar; no prescribe ni cambia dosis.
+
+### D17 · Alertas graves con confirmación explícita
+
+- **Severidades:** `contraindicada`, `grave`, `moderada`, `leve` (del catálogo) e `informativa` (datos faltantes o medicamento fuera del vademécum).
+- **Las graves y contraindicadas bloquean el alta** del tratamiento hasta que se confirman. Una persona puede tener una indicación médica que justifique la combinación: la aplicación no prohíbe, pero tampoco deja pasar la alerta sin una decisión explícita.
+  - La confirmación se hace con la clave de cada alerta. Es estable (no depende del orden de los tratamientos) y relativa al tratamiento nuevo (`interaccion:avk_aine:<id del otro>`).
+  - Queda guardada con el tratamiento (`interacciones_confirmadas`), con su severidad y título, y versionada en el historial: se sabe quién aceptó qué y cuándo.
+- **Por par, la regla más severa:** un par de tratamientos no produce una alerta por cada regla que coincide.
+- **Duplicidad:** el mismo principio activo en dos tratamientos es `grave`, porque suele ser una dosis repetida con otro nombre comercial. Dos de la misma clase es `moderada`, solo en las clases marcadas.
+- **Excipientes:** se cruzan con lo que piden evitar los **toggles** (celiaquía, intolerancias). Si el producto no informa excipientes, o se indicó por nombre genérico, la alerta es `informativa`: no se sabe.
+- **Sin IA ni créditos:** el motor es determinístico. Las alertas funcionan sin consentimiento para IA y sin saldo, como el motor de reglas (D11).
+- **Concurrencia:** las altas de tratamientos de una persona se serializan (advisory lock), para que dos altas simultáneas no se salteen la validación entre sí.
+
+### D18 · Alarmas locales y aviso de tomas sin registrar
+
+- **Las alarmas las programa el dispositivo** como notificaciones locales, a partir de la agenda: instantes concretos, con la hora local, la dosis y la configuración de repetición. Suenan sin conexión y no dependen de la entrega de un push.
+  - iOS admite hasta 64 notificaciones locales pendientes por app ([foro de Apple](https://developer.apple.com/forums/thread/811171)). La app programa solo los próximos horarios y los renueva al abrirse; por eso la agenda se pide por ventana (≤ 31 días).
+  - Que la alarma suene en modo silencio en iOS requiere la autorización de *Critical Alerts*, que Apple concede a pedido y en forma restringida ([foro de Apple](https://developer.apple.com/forums/thread/106042)). Se pide junto con la app móvil.
+- **Botones "Tomado" y "Omitido":** registran la toma del horario. La respuesta es idempotente por horario (índice único): dos dispositivos o un reintento sin conexión dejan una sola toma.
+- **Escalamiento:** con `avisarOmision`, una tarea cada 5 minutos publica `clinica.toma.sin_registrar` en el outbox cuando vence la tolerancia de un horario sin respuesta.
+  - Cada horario se avisa una sola vez (`clinica.avisos_toma`). Solo se miran las últimas 6 horas: un aviso más viejo ya no sirve.
+  - El relay del outbox lo enviará por push a la persona y a sus custodios. Mientras no exista (D20), el evento queda en el outbox.
+- **La agenda se calcula, no se guarda:** se expande de la pauta en cada pedido.
+  - Los cambios de pauta abren tramos (`clinica.tramos_pauta`): el pasado conserva la indicación de entonces.
+  - Solo se esperan tomas desde que el tratamiento se registró: cargar hoy un tratamiento que empezó hace un año no genera un año de tomas sin registrar.
+  - Los horarios son de la pared en la zona del tratamiento. Al viajar, la persona decide si cambia la zona (abre un tramo) o mantiene la hora de origen.
+
+### D19 · Aviso anónimo de interacción con medicación reservada
+
+- **El conflicto:** quien no ve datos reservados no ve, por ejemplo, un antidepresivo (D13). Pero si le agrega tramadol a esa persona, la interacción es real (riesgo de síndrome serotoninérgico).
+- **La solución:** una función `SECURITY DEFINER` devuelve **solo la severidad más alta** de las interacciones y duplicidades con tratamientos reservados vigentes, nunca el medicamento ni la regla. La API la convierte en la alerta `interaccion_reservada` ("posible interacción con medicación reservada: consultar con la persona o su médico"), que se confirma como cualquier otra.
+- **Lo que se acepta revelar:** que existe alguna medicación reservada que interactúa. Se prefiere a callar un riesgo grave. Solo lo recibe quien ya tiene acceso a la historia; quien ve los reservados recibe la alerta concreta.
+- **Límites:** no cubre las reglas medicamento-patología con toggles reservados ni los excipientes que piden evitar toggles reservados: eso revelaría más sobre la patología. La confirmación del aviso anónimo no confirma la interacción concreta: quien ve los reservados la sigue viendo sin confirmar.
+
+### D20 · Pendientes deliberados de medicación
+
+| Pendiente | Nota |
+|---|---|
+| Importador del vademécum oficial | Ver D16: verificar el formato y la vigencia de la fuente, o licenciar una base. Incremental por `fuente` y `fuente_id`, sin borrar productos discontinuados. |
+| Validación del catálogo de interacciones | Revisión por farmacología clínica; evaluar una base licenciada (D16). |
+| Relay del outbox y adaptador push (FCM/APNs) | Envía `clinica.toma.sin_registrar` a la persona y sus custodios (D18), además de los avisos del núcleo (D10). |
+| Programación de alarmas en la app móvil | Notificaciones locales con acciones, renovación de la ventana, pedido de *Critical Alerts* (D18). |
+| Rangos de dosis | Hoy no se valida la dosis contra máximos por principio, edad o peso: importante en pediatría. Requiere datos licenciados y validados. |
+| Stock y reposición | Avisar cuando se acaba la medicación o vence la receta. |
+| Receta electrónica | Integrar plataformas de prescripción ([Ley 27.553](https://www.argentina.gob.ar/justicia/derechofacil/leysimple/recetas-electronicas)) para cargar tratamientos desde la receta. |
+| Cobertura de las reglas reservadas | Ver los límites de D19. |
+| Rendimiento de la agenda | Se calcula en cada pedido. Si el volumen lo pide, materializar los próximos días. |

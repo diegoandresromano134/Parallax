@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TareasModule } from '../../nucleo/tareas/tareas.module.js';
 import { AccesoHistoria } from './acceso-historia.service.js';
+import { CatalogoPatologias } from './catalogo-patologias.js';
 import { CronicidadController } from './cronicidad.controller.js';
 import { CronicidadService } from './cronicidad.service.js';
 import { EstudiosController } from './estudios.controller.js';
@@ -17,14 +18,15 @@ import { ValidadorParametros } from './validador-parametros.js';
  * Módulo B · Historia clínica: perfil de cronicidad (toggles) y motor de
  * reglas, eventos médicos y repositorio de estudios.
  *
- * Exporta AccesoHistoria y MotorReglasService para los módulos que aplican
- * las reglas (D, E y F).
+ * Exporta AccesoHistoria, MotorReglasService y CatalogoPatologias para los
+ * módulos que aplican las reglas (C, D, E y F).
  */
 @Module({
   imports: [TareasModule],
   controllers: [HistoriasController, CronicidadController, EventosController, EstudiosController],
   providers: [
     AccesoHistoria,
+    CatalogoPatologias,
     ValidadorParametros,
     MotorReglasService,
     HistoriasService,
@@ -33,6 +35,6 @@ import { ValidadorParametros } from './validador-parametros.js';
     EstudiosService,
     PurgaArchivosService,
   ],
-  exports: [AccesoHistoria, MotorReglasService],
+  exports: [AccesoHistoria, MotorReglasService, CatalogoPatologias],
 })
 export class HistoriaClinicaModule {}

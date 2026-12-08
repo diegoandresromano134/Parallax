@@ -11,6 +11,12 @@ export type ClinicaEstadoClinico = "confirmada" | "en_remision" | "resuelta" | "
 
 export type ClinicaEstadoEstudio = "disponible" | "pendiente_carga";
 
+export type ClinicaEstadoToma = "omitida" | "tomada";
+
+export type ClinicaMotivoFinalizacion = "completado" | "decision_propia" | "efecto_adverso" | "indicacion_profesional" | "otro";
+
+export type ClinicaMotivoOmision = "efecto_adverso" | "indicacion_profesional" | "olvido" | "otro" | "sin_medicacion";
+
 export type ClinicaOrigenDato = "autodeclarado" | "importado" | "inferido_laboratorio" | "profesional";
 
 export type ClinicaPrecisionFecha = "anio" | "dia" | "mes";
@@ -78,6 +84,16 @@ export type Numeric = ColumnType<string, number | string, number | string>;
 export type Timestamp = ColumnType<Date, Date | string, Date | string>;
 
 export type TrazabilidadResultadoAcceso = "denegado" | "permitido";
+
+export type VademecumCondicionVenta = "bajo_receta" | "bajo_receta_archivada" | "receta_oficial" | "uso_hospitalario" | "venta_libre";
+
+export type VademecumSeveridadInteraccion = "contraindicada" | "grave" | "leve" | "moderada";
+
+export interface ClinicaAvisosToma {
+  avisado_en: Generated<Timestamp>;
+  programada_para: Timestamp;
+  tratamiento_id: string;
+}
 
 export interface ClinicaEstudios {
   actualizado_en: Generated<Timestamp>;
@@ -191,6 +207,63 @@ export interface ClinicaPerfilCronicidadHistorial {
   perfil_cronicidad_id: string;
   registrado_en: Generated<Timestamp>;
   version: number;
+}
+
+export interface ClinicaTomas {
+  actualizado_en: Generated<Timestamp>;
+  creado_en: Generated<Timestamp>;
+  dosis_cantidad: Numeric | null;
+  eliminado_en: Timestamp | null;
+  estado: ClinicaEstadoToma;
+  id: Generated<string>;
+  motivo_omision: ClinicaMotivoOmision | null;
+  nota: string | null;
+  paciente_id: string;
+  programada_para: Timestamp | null;
+  tomada_en: Timestamp | null;
+  tratamiento_id: string;
+  version: Generated<number>;
+}
+
+export interface ClinicaTramosPauta {
+  dosis_cantidad: Numeric;
+  dosis_unidad: string;
+  pauta: Json;
+  tratamiento_id: string;
+  vigente_desde: Timestamp;
+  zona_horaria: string;
+}
+
+export interface ClinicaTratamientos {
+  actualizado_en: Generated<Timestamp>;
+  alarmas_activas: Generated<boolean>;
+  avisar_omision: Generated<boolean>;
+  compartir_con_ia: boolean;
+  creado_en: Generated<Timestamp>;
+  dosis_cantidad: Numeric;
+  dosis_unidad: string;
+  eliminado_en: Timestamp | null;
+  es_reservado: boolean;
+  fecha_fin: string | null;
+  fecha_inicio: string;
+  finalizado_en: Timestamp | null;
+  id: Generated<string>;
+  indicaciones: string | null;
+  interacciones_confirmadas: Generated<Json>;
+  medicamento_id: string | null;
+  motivo_finalizacion: ClinicaMotivoFinalizacion | null;
+  nombre_libre: string | null;
+  origen: Generated<ClinicaOrigenDato>;
+  paciente_id: string;
+  patologia_id: string | null;
+  pauta: Json;
+  prescriptor: string | null;
+  principio_activo_id: string | null;
+  repeticiones_maximas: Generated<number>;
+  repetir_cada_minutos: Generated<number>;
+  tolerancia_minutos: Generated<number>;
+  version: Generated<number>;
+  zona_horaria: Generated<string>;
 }
 
 export interface FacturacionCobrosSuscripcion {
@@ -463,7 +536,106 @@ export interface TrazabilidadRegistroAccesos {
   solicitud_id: string | null;
 }
 
+export interface VademecumClases {
+  actualizado_en: Generated<Timestamp>;
+  alerta_duplicidad: Generated<boolean>;
+  codigo: string;
+  creado_en: Generated<Timestamp>;
+  id: Generated<string>;
+  nombre: string;
+}
+
+export interface VademecumComponentes {
+  cantidad: Numeric | null;
+  medicamento_id: string;
+  principio_id: string;
+  unidad: string | null;
+}
+
+export interface VademecumInteracciones {
+  activa: Generated<boolean>;
+  actualizado_en: Generated<Timestamp>;
+  clase_a_id: string | null;
+  clase_b_id: string | null;
+  codigo: string;
+  creado_en: Generated<Timestamp>;
+  efecto: string;
+  fuente: string;
+  id: Generated<string>;
+  principio_a_id: string | null;
+  principio_b_id: string | null;
+  recomendacion: string;
+  severidad: VademecumSeveridadInteraccion;
+}
+
+export interface VademecumInteraccionesPatologia {
+  activa: Generated<boolean>;
+  actualizado_en: Generated<Timestamp>;
+  clase_id: string | null;
+  codigo: string;
+  condicion: Json | null;
+  creado_en: Generated<Timestamp>;
+  efecto: string;
+  fuente: string;
+  id: Generated<string>;
+  patologia_id: string;
+  principio_id: string | null;
+  recomendacion: string;
+  severidad: VademecumSeveridadInteraccion;
+}
+
+export interface VademecumMedicamentos {
+  actualizado_en: Generated<Timestamp>;
+  certificado_anmat: string | null;
+  comercializado: Generated<boolean>;
+  concentracion: string | null;
+  condicion_venta: VademecumCondicionVenta | null;
+  creado_en: Generated<Timestamp>;
+  excipientes: string[] | null;
+  forma_farmaceutica: string;
+  fuente: string;
+  fuente_id: string | null;
+  gtin: string | null;
+  id: Generated<string>;
+  laboratorio: string | null;
+  nombre_comercial: string;
+  nombre_normalizado: Generated<string>;
+  presentacion: string | null;
+  troquel: string | null;
+  via_administracion: string | null;
+}
+
+export interface VademecumPrincipiosActivos {
+  activo: Generated<boolean>;
+  actualizado_en: Generated<Timestamp>;
+  atc: string | null;
+  codigo: string;
+  creado_en: Generated<Timestamp>;
+  es_sensible: Generated<boolean>;
+  id: Generated<string>;
+  nombre: string;
+  nombre_normalizado: Generated<string>;
+  reglas: Generated<Json>;
+}
+
+export interface VademecumPrincipiosClases {
+  clase_id: string;
+  principio_id: string;
+}
+
+export interface VademecumPrincipiosDetalle {
+  activo: boolean | null;
+  atc: string | null;
+  clases: string[] | null;
+  codigo: string | null;
+  es_sensible: boolean | null;
+  id: string | null;
+  nombre: string | null;
+  reglas: Json | null;
+}
+
 export interface DB {
+  "clinica.avisos_toma": ClinicaAvisosToma;
   "clinica.estudios": ClinicaEstudios;
   "clinica.eventos_medicos": ClinicaEventosMedicos;
   "clinica.historial_cambios": ClinicaHistorialCambios;
@@ -471,6 +643,9 @@ export interface DB {
   "clinica.patologias": ClinicaPatologias;
   "clinica.perfil_cronicidad": ClinicaPerfilCronicidad;
   "clinica.perfil_cronicidad_historial": ClinicaPerfilCronicidadHistorial;
+  "clinica.tomas": ClinicaTomas;
+  "clinica.tramos_pauta": ClinicaTramosPauta;
+  "clinica.tratamientos": ClinicaTratamientos;
   "facturacion.cobros_suscripcion": FacturacionCobrosSuscripcion;
   "facturacion.compras_creditos": FacturacionComprasCreditos;
   "facturacion.consumo_ia_log": FacturacionConsumoIaLog;
@@ -488,4 +663,12 @@ export interface DB {
   "identidad.usuarios": IdentidadUsuarios;
   "nucleo.outbox_eventos": NucleoOutboxEventos;
   "trazabilidad.registro_accesos": TrazabilidadRegistroAccesos;
+  "vademecum.clases": VademecumClases;
+  "vademecum.componentes": VademecumComponentes;
+  "vademecum.interacciones": VademecumInteracciones;
+  "vademecum.interacciones_patologia": VademecumInteraccionesPatologia;
+  "vademecum.medicamentos": VademecumMedicamentos;
+  "vademecum.principios_activos": VademecumPrincipiosActivos;
+  "vademecum.principios_clases": VademecumPrincipiosClases;
+  "vademecum.principios_detalle": VademecumPrincipiosDetalle;
 }

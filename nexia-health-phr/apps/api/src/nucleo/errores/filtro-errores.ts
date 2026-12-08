@@ -59,6 +59,8 @@ const DUPLICADOS: Record<string, string> = {
   estudios_paciente_sha256_uq: 'estudio_duplicado',
   // Toggle existente que el actor no ve (reservado) o creado en paralelo.
   perfil_cronicidad_paciente_patologia_uq: 'cronicidad_no_editable',
+  // Dos respuestas simultáneas al mismo horario de la agenda.
+  tomas_tratamiento_programada_uq: 'toma_ya_registrada',
 };
 
 @Catch()

@@ -5,9 +5,11 @@ import { z } from 'zod';
  * Motor de reglas determinístico (sin IA).
  *
  * Cada patología del catálogo trae una lista de reglas declarativas
- * (clinica.patologias.reglas). El motor toma los toggles ACTIVOS del paciente,
- * resuelve los parámetros personales de cada uno y combina todo en un único
- * conjunto de restricciones, siempre hacia lo más restrictivo:
+ * (clinica.patologias.reglas), y cada principio activo del vademécum también
+ * (vademecum.principios_activos.reglas: alimentos a evitar o vigilar con ese
+ * medicamento). El motor toma los toggles ACTIVOS y la medicación VIGENTE del
+ * paciente, resuelve los parámetros personales de cada toggle y combina todo
+ * en un único conjunto de restricciones, siempre hacia lo más restrictivo:
  *
  * - `evitar_ingrediente`: unión de ingredientes; si alguna patología pide
  *   evitar trazas, se evitan trazas.
@@ -15,7 +17,8 @@ import { z } from 'zod';
  * - `rango_objetivo`: por medida y unidad, la intersección de los rangos.
  *   Si queda vacía, `conflicto: true` (lo resuelve un profesional).
  * - `vigilar`: nutrientes a señalar aunque no tengan un límite numérico.
- * - `advertencia`: textos fijos para mostrar y para el contexto de la IA.
+ * - `advertencia`: textos fijos para mostrar y para el contexto de la IA; la
+ *   misma advertencia (mismo código) se informa una vez, con todos sus orígenes.
  *
  * Toda regla admite `si`: el nombre de un parámetro booleano del toggle que
  * la habilita. Los valores numéricos pueden ser literales o
@@ -60,49 +63,74 @@ export const esquemaReglas = z.array(esquemaRegla);
 
 export type Regla = z.infer<typeof esquemaRegla>;
 
-export interface EntradaMotor {
-  /** Código de la patología. */
-  patologia: string;
+/** De dónde sale una regla: el toggle de una patología o un medicamento vigente (código de su principio activo). */
+export type EntradaMotor = {
   reglas: Regla[];
-  /** Parámetros del toggle, con los valores por defecto del esquema ya aplicados. */
+  /** Parámetros del toggle, con los valores por defecto del esquema ya aplicados ({} para un medicamento). */
   parametros: Record<string, unknown>;
+} & ({ patologia: string; medicamento?: never } | { medicamento: string; patologia?: never });
+
+/** Orígenes de cada restricción, para explicarla ("por tu hipertensión", "por la warfarina"). */
+interface Origenes {
+  patologias: string[];
+  medicamentos: string[];
 }
 
 export interface Restricciones {
-  ingredientesEvitados: { ingrediente: string; incluyeTrazas: boolean; patologias: string[] }[];
-  limitesDiarios: { nutriente: string; unidad: string; maximo: number; patologias: string[] }[];
-  rangosObjetivo: {
+  ingredientesEvitados: ({ ingrediente: string; incluyeTrazas: boolean } & Origenes)[];
+  limitesDiarios: ({ nutriente: string; unidad: string; maximo: number } & Origenes)[];
+  rangosObjetivo: ({
     medida: string;
     unidad: string;
     minimo: number | null;
     maximo: number | null;
     conflicto: boolean;
-    patologias: string[];
-  }[];
-  nutrientesVigilados: { nutriente: string; patologias: string[] }[];
-  advertencias: { codigo: string; texto: string; patologia: string }[];
+  } & Origenes)[];
+  nutrientesVigilados: ({ nutriente: string } & Origenes)[];
+  advertencias: ({ codigo: string; texto: string } & Origenes)[];
 }
 
-/** Interpreta las reglas guardadas en el catálogo. Una regla mal formada es un error: el motor no la ignora. */
-export function leerReglas(patologia: string, reglas: unknown): Regla[] {
+/** Acumula orígenes sin repetir; al final se ordenan. */
+class ConjuntoOrigenes {
+  private readonly patologias = new Set<string>();
+  private readonly medicamentos = new Set<string>();
+
+  agregar(entrada: EntradaMotor): this {
+    if (entrada.patologia !== undefined) this.patologias.add(entrada.patologia);
+    else this.medicamentos.add(entrada.medicamento);
+    return this;
+  }
+
+  ordenados(): Origenes {
+    return { patologias: [...this.patologias].sort(), medicamentos: [...this.medicamentos].sort() };
+  }
+}
+
+/**
+ * Interpreta las reglas guardadas en el catálogo. Una regla mal formada es un
+ * error: el motor no la ignora. `origen` solo identifica el error (p. ej.
+ * "patología celiaquia").
+ */
+export function leerReglas(origen: string, reglas: unknown): Regla[] {
   const resultado = esquemaReglas.safeParse(reglas);
   if (!resultado.success) {
-    throw new Error(`Reglas inválidas en la patología ${patologia}: ${z.prettifyError(resultado.error)}`);
+    throw new Error(`Reglas inválidas (${origen}): ${z.prettifyError(resultado.error)}`);
   }
   return resultado.data;
 }
 
 export function evaluarReglas(entradas: EntradaMotor[]): Restricciones {
-  const ingredientes = new Map<string, { incluyeTrazas: boolean; patologias: Set<string> }>();
-  const limites = new Map<string, { nutriente: string; unidad: string; maximo: number; patologias: Set<string> }>();
+  const ingredientes = new Map<string, { incluyeTrazas: boolean; origenes: ConjuntoOrigenes }>();
+  const limites = new Map<string, { nutriente: string; unidad: string; maximo: number; origenes: ConjuntoOrigenes }>();
   const rangos = new Map<
     string,
-    { medida: string; unidad: string; minimo: number | null; maximo: number | null; patologias: Set<string> }
+    { medida: string; unidad: string; minimo: number | null; maximo: number | null; origenes: ConjuntoOrigenes }
   >();
-  const vigilados = new Map<string, Set<string>>();
-  const advertencias: Restricciones['advertencias'] = [];
+  const vigilados = new Map<string, ConjuntoOrigenes>();
+  const advertencias = new Map<string, { texto: string; origenes: ConjuntoOrigenes }>();
 
-  for (const { patologia, reglas, parametros } of entradas) {
+  for (const entrada of entradas) {
+    const { reglas, parametros } = entrada;
     const numero = (v: z.infer<typeof valor> | undefined): number | null => {
       if (v === undefined) return null;
       if (typeof v === 'number') return v;
@@ -122,9 +150,9 @@ export function evaluarReglas(entradas: EntradaMotor[]): Restricciones {
               : typeof regla.trazas === 'boolean'
                 ? regla.trazas
                 : parametros[regla.trazas.parametro] === true;
-          const actual = ingredientes.get(regla.ingrediente) ?? { incluyeTrazas: false, patologias: new Set<string>() };
+          const actual = ingredientes.get(regla.ingrediente) ?? { incluyeTrazas: false, origenes: new ConjuntoOrigenes() };
           actual.incluyeTrazas ||= trazas;
-          actual.patologias.add(patologia);
+          actual.origenes.agregar(entrada);
           ingredientes.set(regla.ingrediente, actual);
           break;
         }
@@ -134,10 +162,15 @@ export function evaluarReglas(entradas: EntradaMotor[]): Restricciones {
           const clave = `${regla.nutriente}|${regla.unidad}`;
           const actual = limites.get(clave);
           if (!actual) {
-            limites.set(clave, { nutriente: regla.nutriente, unidad: regla.unidad, maximo, patologias: new Set([patologia]) });
+            limites.set(clave, {
+              nutriente: regla.nutriente,
+              unidad: regla.unidad,
+              maximo,
+              origenes: new ConjuntoOrigenes().agregar(entrada),
+            });
           } else {
             actual.maximo = Math.min(actual.maximo, maximo);
-            actual.patologias.add(patologia);
+            actual.origenes.agregar(entrada);
           }
           break;
         }
@@ -151,44 +184,44 @@ export function evaluarReglas(entradas: EntradaMotor[]): Restricciones {
             unidad: regla.unidad,
             minimo: null,
             maximo: null,
-            patologias: new Set<string>(),
+            origenes: new ConjuntoOrigenes(),
           };
           if (minimo !== null) actual.minimo = actual.minimo === null ? minimo : Math.max(actual.minimo, minimo);
           if (maximo !== null) actual.maximo = actual.maximo === null ? maximo : Math.min(actual.maximo, maximo);
-          actual.patologias.add(patologia);
+          actual.origenes.agregar(entrada);
           rangos.set(clave, actual);
           break;
         }
         case 'vigilar': {
-          const actual = vigilados.get(regla.nutriente) ?? new Set<string>();
-          actual.add(patologia);
-          vigilados.set(regla.nutriente, actual);
+          vigilados.set(regla.nutriente, (vigilados.get(regla.nutriente) ?? new ConjuntoOrigenes()).agregar(entrada));
           break;
         }
-        case 'advertencia':
-          advertencias.push({ codigo: regla.codigo, texto: regla.texto, patologia });
+        case 'advertencia': {
+          const actual = advertencias.get(regla.codigo) ?? { texto: regla.texto, origenes: new ConjuntoOrigenes() };
+          actual.origenes.agregar(entrada);
+          advertencias.set(regla.codigo, actual);
           break;
+        }
       }
     }
   }
 
-  const ordenadas = (patologias: Set<string>) => [...patologias].sort();
   const porClave = <T>(mapa: Map<string, T>) => [...mapa.entries()].sort(([a], [b]) => a.localeCompare(b));
 
   return {
     ingredientesEvitados: porClave(ingredientes).map(([ingrediente, v]) => ({
       ingrediente,
       incluyeTrazas: v.incluyeTrazas,
-      patologias: ordenadas(v.patologias),
+      ...v.origenes.ordenados(),
     })),
-    limitesDiarios: porClave(limites).map(([, v]) => ({ ...v, patologias: ordenadas(v.patologias) })),
-    rangosObjetivo: porClave(rangos).map(([, v]) => ({
+    limitesDiarios: porClave(limites).map(([, { origenes, ...v }]) => ({ ...v, ...origenes.ordenados() })),
+    rangosObjetivo: porClave(rangos).map(([, { origenes, ...v }]) => ({
       ...v,
       conflicto: v.minimo !== null && v.maximo !== null && v.minimo > v.maximo,
-      patologias: ordenadas(v.patologias),
+      ...origenes.ordenados(),
     })),
-    nutrientesVigilados: porClave(vigilados).map(([nutriente, patologias]) => ({ nutriente, patologias: ordenadas(patologias) })),
-    advertencias: advertencias.sort((a, b) => `${a.patologia}|${a.codigo}`.localeCompare(`${b.patologia}|${b.codigo}`)),
+    nutrientesVigilados: porClave(vigilados).map(([nutriente, origenes]) => ({ nutriente, ...origenes.ordenados() })),
+    advertencias: porClave(advertencias).map(([codigo, v]) => ({ codigo, texto: v.texto, ...v.origenes.ordenados() })),
   };
 }
 

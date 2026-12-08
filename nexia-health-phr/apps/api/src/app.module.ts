@@ -9,6 +9,7 @@ import { CuentasModule } from './modulos/cuentas/cuentas.module.js';
 import { FacturacionModule } from './modulos/facturacion/facturacion.module.js';
 import { FamiliasModule } from './modulos/familias/familias.module.js';
 import { HistoriaClinicaModule } from './modulos/historia-clinica/historia-clinica.module.js';
+import { MedicacionModule } from './modulos/medicacion/medicacion.module.js';
 import { GuardAutenticacion } from './nucleo/autenticacion/guard-autenticacion.js';
 import { BaseDeDatosModule } from './nucleo/base-de-datos/base-de-datos.module.js';
 import { MonitoreoController } from './nucleo/monitoreo/monitoreo.controller.js';
@@ -29,7 +30,9 @@ import { TareasModule } from './nucleo/tareas/tareas.module.js';
     FacturacionModule,
     // Módulo B · historia clínica
     HistoriaClinicaModule,
-    // Módulos C-F: medicacion, nutricion, biometria, laboratorio
+    // Módulo C · vademécum y adherencia
+    MedicacionModule,
+    // Módulos D-F: nutricion, biometria, laboratorio
   ],
   controllers: [MonitoreoController],
   providers: [{ provide: APP_GUARD, useClass: GuardAutenticacion }],

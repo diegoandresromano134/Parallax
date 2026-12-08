@@ -1,9 +1,10 @@
 # Nexia Health PHR · Arquitectura
 
-> Estado (iteración 3):
+> Estado (iteración 4):
 > - **Módulo A** completo: registro, familias, dependientes, invitaciones, emancipación, permisos de acceso, consentimientos, suscripciones y créditos con Mercado Pago.
 > - **Módulo B** completo: toggles de cronicidad con motor de reglas, eventos médicos y repositorio de estudios en S3 con URLs firmadas (sección 6).
-> - Módulos C–F: estructura creada.
+> - **Módulo C** completo: buscador del vademécum, tratamientos con alarmas, tomas y adherencia, y motor de interacciones (sección 7). El catálogo de interacciones es una semilla a validar y el vademécum oficial todavía no se importa (D16, D20).
+> - Módulos D–F: estructura creada.
 >
 > Decisiones de producto y pendientes: [decisiones.md](decisiones.md).
 
@@ -56,6 +57,8 @@ Ecosistema: API (NestJS + PostgreSQL), app móvil (React Native), portal web (Re
 8. **Base nutricional comunitaria.** Partir de Open Food Facts (licencia ODbL: obliga a compartir mejoras de la base) + reglas deterministas para azúcares ocultos (sinónimos: jarabe de maíz de alta fructosa, dextrosa, maltodextrina…), sellos de la Ley 27.642 y logo "Sin TACC". El LLM propone; un umbral de confianza y la comunidad confirman.
 
 ## 4. Modelo de datos de los módulos A y B
+
+El del módulo C está en la sección 7.
 
 ### Decisiones
 
@@ -110,6 +113,7 @@ erDiagram
 | `0007_consentimientos_y_cobros.sql` | `consentimientos`, emancipación en `invitaciones_familia`, `cobros_suscripcion` con renovación/mora/expiración, `eventos_pago`, vencimientos |
 | `0008_consentimientos_vigentes_y_eventos.sql` | Consentimientos re-otorgables tras revocarlos; evento `identidad.invitacion.creada` en el outbox |
 | `0009_historia_clinica.sql` | Módulo B: `patologias.reglas`, `eventos_medicos`, `estudios`, `historial_cambios`, RLS, cupo de almacenamiento y purga de archivos |
+| `0010_medicacion.sql` | Módulo C: esquema `vademecum` (clases, principios, medicamentos, componentes, interacciones), `tratamientos`, `tramos_pauta`, `tomas`, agenda, avisos de tomas sin registrar, RLS |
 
 ## 5. API del núcleo de usuarios
 
@@ -225,7 +229,114 @@ sequenceDiagram
 
 `…` = `/historias/:usuarioId`. Quien no ve datos reservados no los recibe en ningún endpoint, tampoco en las reglas. No puede crearlos ni quitarles la reserva: `403 sin_acceso_a_datos_reservados`.
 
-## 7. Estructura del repositorio
+## 7. Módulo C · Vademécum y adherencia
+
+### Vademécum
+
+- Esquema `vademecum`, de referencia: la API y los workers solo lo leen; se carga con semillas o importaciones.
+  - `principios_activos` con código ATC y `clases` terapéuticas (AINE, ISRS, antagonistas de la vitamina K…), que permiten reglas por grupo y detectar duplicidades.
+  - `medicamentos`: una fila por presentación comercial, con los identificadores del Vademécum Nacional de Medicamentos (certificado ANMAT, troquel, GTIN), condición de venta y excipientes de declaración relevante (`NULL` = sin datos).
+  - `componentes`: la composición; un producto puede combinar principios (losartán + hidroclorotiazida).
+- **Búsqueda** por nombre comercial o principio activo, sin acentos y tolerante a errores de tipeo (`pg_trgm`), o por el código de barras de la caja (GTIN-13 o GTIN-14, con dígito verificador). La búsqueda por nombre muestra solo lo comercializado; la del código de barras, también lo discontinuado.
+- **Contenido actual:** una semilla de referencia (35 principios, 18 clases, 24 interacciones medicamento-medicamento y 10 medicamento-patología, a validar) y, en desarrollo, 30 productos ficticios. El importador del vademécum oficial está pendiente (D16, D20).
+
+### Tratamientos
+
+- Qué se toma, una de tres formas: un producto del vademécum, un principio activo (prescripción por nombre genérico) o un **nombre libre**, que queda fuera de la validación de interacciones. El medicamento no se cambia: otro medicamento es otro tratamiento.
+- Dosis (cantidad y unidad), pauta y zona horaria. Pautas:
+  - `diaria`: horarios fijos;
+  - `dias_semana`;
+  - `cada_dias`: cada N días desde el inicio;
+  - `cada_horas`: 1, 2, 3, 4, 6, 8 o 12, desde una hora;
+  - `segun_necesidad`: sin agenda, con máximo diario e intervalo mínimo opcionales.
+- Los horarios son **de la pared** en la zona del tratamiento (por defecto `America/Argentina/Buenos_Aires`): las 08:00 siguen siendo las 08:00 aunque cambie el horario de verano.
+- **Tramos:** cada cambio de pauta, dosis o zona abre un tramo (`clinica.tramos_pauta`, lo escribe un trigger). La agenda pasada se calcula con la indicación de entonces y solo desde que el tratamiento se registró.
+- **Vigencia:** sin finalizar, sin eliminar y sin fecha de fin pasada. Finalizar (`completado`, `efecto_adverso`…) es definitivo; eliminar es para un registro erróneo.
+- Un psicofármaco (principio sensible) o un tratamiento vinculado a una patología sensible **nace reservado** y fuera del contexto de la IA, igual que los toggles (D13).
+- Historial de versiones con autor, bloqueo optimista y eventos en el outbox, como eventos y estudios (D14).
+
+### Motor de interacciones
+
+`motor-interacciones.ts` es una función pura y determinística, sin IA ni créditos. Cruza la medicación vigente (y el medicamento que se quiere agregar) con las reglas del vademécum, los toggles activos y los ingredientes que el motor de reglas indica evitar:
+
+| Tipo | Detecta | Severidad |
+|---|---|---|
+| `interaccion` | Medicamento-medicamento, por principio o por clase | La de la regla más severa del par |
+| `duplicidad` | El mismo principio en dos tratamientos (posible dosis repetida) · dos de una clase con alerta de duplicidad | `grave` · `moderada` |
+| `patologia` | Medicamento con un toggle activo; la regla puede depender de un parámetro (p. ej. estadio de la enfermedad renal) | La de la regla |
+| `excipiente` · `excipientes_sin_datos` | Un excipiente declarado que los toggles piden evitar (gluten con celiaquía) · producto sin datos de excipientes | `grave` · `informativa` |
+| `sin_validar` | Medicamento cargado con nombre libre | `informativa` |
+| `interaccion_reservada` | Interacción o duplicidad con medicación reservada que el actor no ve (D19) | La más alta, sin más datos |
+
+- **Confirmación:** las alertas `grave` y `contraindicada` bloquean el alta: `409 interacciones_sin_confirmar`, con las alertas y sus claves. Repetir el pedido con esas claves en `confirmarInteracciones` lo registra, y la confirmación queda guardada con el tratamiento (D17).
+- Al agregar un toggle, la medicación ya registrada también se revisa: `GET …/interacciones` lista las alertas vigentes y cuáles se confirmaron.
+
+### Agenda, alarmas y tomas
+
+```mermaid
+sequenceDiagram
+  participant App
+  participant API
+  participant Tarea as Tarea (cada 5 min)
+  participant Outbox
+  App->>API: GET /agenda (próximos días)
+  API-->>App: horarios con instante, hora local, dosis y configuración de la alarma
+  App->>App: programa notificaciones locales con "Tomado" y "Omitido" (funcionan sin conexión)
+  App->>API: POST /tomas (horario + estado), idempotente por horario
+  Tarea->>API: clinica.avisar_tomas_sin_registrar()
+  API->>Outbox: clinica.toma.sin_registrar (una vez por horario vencido, si el tratamiento lo pide)
+```
+
+- La **agenda** expande las pautas en instantes concretos (`clinica.tomas_programadas`), con su estado: `programada`, `pendiente` (dentro de la tolerancia), `tomada`, `omitida` o `sin_registrar`.
+- La **alarma** la programa el dispositivo (D18): se repite cada `repetirCadaMinutos` hasta `repeticionesMaximas` veces o hasta que la persona responde.
+- **Una respuesta por horario:** responder dos veces lo mismo (dos dispositivos, un reintento sin conexión) devuelve la toma existente (`200`); responder distinto es `409 toma_ya_registrada` y se corrige con `PATCH`. Se puede responder hasta 12 h antes del horario.
+- **A demanda:** las tomas de una pauta `segun_necesidad` avisan si superan el máximo diario o no respetan el intervalo mínimo, sin bloquear: la toma ya ocurrió.
+- **Aviso de tomas sin registrar:** con `avisarOmision`, cada horario cuya tolerancia vence sin respuesta publica `clinica.toma.sin_registrar` en el outbox, una sola vez. El envío push a la persona y sus custodios espera el relay del outbox (D20).
+- **Adherencia:** por tratamiento y total, sobre los horarios ya resueltos (con respuesta, o sin ella y con la tolerancia vencida). Las tomas a demanda se informan aparte.
+
+### Integración con el motor de reglas
+
+- El módulo C le aporta a `MotorReglasService` (módulo B) la medicación vigente, sin que B lea sus tablas: un elemento por principio activo, con sus reglas (p. ej. warfarina: vigilar la vitamina K; tramadol: evitar el alcohol).
+- `GET …/reglas` las suma a las de los toggles: `medicamentosActivos`, restricciones con origen en `patologias` y `medicamentos`, y `contextoIa.medicamentos` (solo los tratamientos que se comparten con la IA).
+- El módulo C usa de B el acceso a la historia (`AccesoHistoria`), los toggles y el catálogo de patologías (`CatalogoPatologias`).
+
+### Modelo
+
+```mermaid
+erDiagram
+  CLASES }o--o{ PRINCIPIOS_ACTIVOS : agrupa
+  MEDICAMENTOS ||--o{ COMPONENTES : contiene
+  PRINCIPIOS_ACTIVOS ||--o{ COMPONENTES : "es parte de"
+  PRINCIPIOS_ACTIVOS |o--o{ INTERACCIONES : "lado a o b"
+  CLASES |o--o{ INTERACCIONES : "lado a o b"
+  PATOLOGIAS ||--o{ INTERACCIONES_PATOLOGIA : condiciona
+  PACIENTES ||--o{ TRATAMIENTOS : toma
+  MEDICAMENTOS |o--o{ TRATAMIENTOS : producto
+  PRINCIPIOS_ACTIVOS |o--o{ TRATAMIENTOS : generico
+  TRATAMIENTOS ||--o{ TRAMOS_PAUTA : "indicación por período"
+  TRATAMIENTOS ||--o{ TOMAS : registra
+  TRATAMIENTOS ||--o{ AVISOS_TOMA : "avisos enviados"
+  TRATAMIENTOS ||--o{ HISTORIAL_CAMBIOS : versiona
+```
+
+### API
+
+| Método y ruta | Quién | Qué hace |
+|---|---|---|
+| `GET /vademecum/medicamentos?q=` · `?gtin=` | Usuario | Búsqueda por nombre o principio (≥ 3 letras) o por código de barras |
+| `GET /vademecum/medicamentos/:id` · `GET /vademecum/principios?q=` | Usuario | Detalle con composición y excipientes · principios activos con sus clases |
+| `GET …/tratamientos?estado=` · `POST …/tratamientos` | Lectura · escritura | `vigentes` (por defecto), `finalizados` o `todos` · alta con validación de interacciones (`409 interacciones_sin_confirmar`) |
+| `GET` · `PATCH` · `DELETE …/tratamientos/:id` | Lectura · escritura | Detalle, cambio de indicación (`version` → `409 conflicto_de_version`), eliminación lógica |
+| `POST …/tratamientos/:id/finalizacion` | Escritura | Finaliza con motivo |
+| `GET …/tratamientos/:id/historial` | Control pleno | Versiones con autor |
+| `GET …/interacciones` · `POST …/interacciones/verificacion` | Lectura | Alertas de la medicación vigente · qué pasaría al agregar un medicamento (no registra nada) |
+| `GET …/agenda?desde=&hasta=` | Lectura | Horarios (ventana ≤ 31 días) con estado y configuración de la alarma |
+| `GET` · `POST …/tomas` · `PATCH` · `DELETE …/tomas/:id` | Lectura · escritura | Tomas: respuesta a un horario o a demanda (`201`, o `200` si ya estaba), corrección, eliminación lógica |
+| `GET …/adherencia?desde=&hasta=` | Lectura | Adherencia por tratamiento y total (ventana ≤ 366 días) |
+
+`…` = `/historias/:usuarioId`. Quien no ve datos reservados no ve los tratamientos reservados ni sus tomas, y no puede crearlos (`403 sin_acceso_a_datos_reservados`).
+
+## 8. Estructura del repositorio
 
 ```
 nexia-health-phr/
@@ -240,7 +351,7 @@ nexia-health-phr/
 apps/api/
 ├── db/
 │   ├── migraciones/                 SQL versionado e inmutable
-│   ├── semillas/                    catálogo de patologías (+ desarrollo/: planes y tarifas demo)
+│   ├── semillas/                    patologías y vademécum de referencia (+ desarrollo/: planes, tarifas y medicamentos demo)
 │   ├── pruebas/                     pruebas SQL (una base aislada por archivo)
 │   └── docker/                      roles para el contenedor local
 ├── scripts/                         migrar.mts + lib/migrador.mts (checksums, advisory lock)
@@ -253,25 +364,25 @@ apps/api/
     │   ├── autenticacion/           guard OIDC (JWKS) + decoradores de sesión
     │   ├── validacion/              pipe Standard Schema (422) + esquemas comunes
     │   ├── errores/                 SQLSTATE → HTTP sin exponer datos de la fila
-    │   ├── tareas/                  vencimientos, reservas y purga de archivos (advisory lock por tarea)
+    │   ├── tareas/                  tareas periódicas con advisory lock (vencimientos, reservas, purga, avisos de tomas)
     │   └── monitoreo/               sondas /monitoreo/vivo y /monitoreo/listo
     ├── modulos/
     │   ├── cuentas/          (A)    registro, perfil, consentimientos
     │   ├── familias/         (A)    familias, dependientes, invitaciones, emancipación, permisos
     │   ├── facturacion/      (A)    planes, suscripciones, pagos, créditos de IA
     │   ├── historia-clinica/ (B)    toggles y motor de reglas, eventos médicos, estudios, registro de accesos
-    │   ├── medicacion/       (C)
+    │   ├── medicacion/       (C)    vademécum, tratamientos, agenda y tomas, adherencia, motor de interacciones
     │   ├── nutricion/        (D)
     │   ├── biometria/        (E)
     │   └── laboratorio/      (F)
     └── integraciones/               puertos y adaptadores: almacenamiento/ (S3) cifrado/ pagos/ llm/ ocr/ notificaciones/
 ```
 
-## 8. Próximos pasos
+## 9. Próximos pasos
 
-1. **Módulo C:** vademécum, tratamientos, tomas e interacciones. Usará `MotorReglasService` para cruzar la medicación con los toggles.
+1. **Módulo D:** escáner nutricional. Usará `MotorReglasService`, que ya combina toggles y medicación.
 2. **Transversal:**
-   - relay del outbox y notificaciones (email de invitación, avisos de créditos y de mora);
+   - relay del outbox y notificaciones: push (FCM/APNs) de tomas sin registrar, email de invitación, avisos de créditos y de mora;
    - id de correlación;
    - logs sin PHI (pino con redacción).
 3. **Producción:**
@@ -280,4 +391,5 @@ apps/api/
    - pruebas del adaptador S3 contra un bucket real (firma y checksum);
    - CI con PostgreSQL de servicio (`npm run db:pruebas` + `npm test`);
    - límites de tasa.
-4. Pendientes de producto: ver [decisiones.md](decisiones.md), D10 (núcleo) y D15 (historia clínica).
+4. **Medicación:** importador del vademécum oficial y validación del catálogo de interacciones (D16).
+5. Pendientes de producto: ver [decisiones.md](decisiones.md), D10 (núcleo), D15 (historia clínica) y D20 (medicación).

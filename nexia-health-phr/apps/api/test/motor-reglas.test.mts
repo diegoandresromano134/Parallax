@@ -1,6 +1,7 @@
 /**
  * Motor de reglas (función pura): combinación hacia lo más restrictivo,
- * condiciones, parámetros, conflictos y huella estable.
+ * condiciones, parámetros, conflictos, orígenes (toggles y medicamentos) y
+ * huella estable.
  */
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
@@ -15,7 +16,7 @@ const glucemia = (minimo: string, maximo: string) => ({
 });
 
 describe('motor de reglas', () => {
-  it('sin toggles activos no hay restricciones', () => {
+  it('sin toggles ni medicación no hay restricciones', () => {
     assert.deepEqual(evaluarReglas([]), {
       ingredientesEvitados: [],
       limitesDiarios: [],
@@ -33,7 +34,9 @@ describe('motor de reglas', () => {
     const sinTrazas = evaluarReglas([
       { patologia: 'celiaquia', reglas, parametros: { evitar_trazas: false, intolerancia_lactosa_asociada: false } },
     ]);
-    assert.deepEqual(sinTrazas.ingredientesEvitados, [{ ingrediente: 'gluten', incluyeTrazas: false, patologias: ['celiaquia'] }]);
+    assert.deepEqual(sinTrazas.ingredientesEvitados, [
+      { ingrediente: 'gluten', incluyeTrazas: false, patologias: ['celiaquia'], medicamentos: [] },
+    ]);
 
     const conLactosa = evaluarReglas([
       { patologia: 'celiaquia', reglas, parametros: { evitar_trazas: true, intolerancia_lactosa_asociada: true } },
@@ -53,7 +56,7 @@ describe('motor de reglas', () => {
       { patologia: 'otra', reglas: limite('ausente'), parametros: {} },
     ]);
     assert.deepEqual(r.limitesDiarios, [
-      { nutriente: 'sodio', unidad: 'mg', maximo: 1500, patologias: ['enfermedad_renal_cronica', 'hipertension'] },
+      { nutriente: 'sodio', unidad: 'mg', maximo: 1500, patologias: ['enfermedad_renal_cronica', 'hipertension'], medicamentos: [] },
     ]);
   });
 
@@ -64,7 +67,7 @@ describe('motor de reglas', () => {
       { patologia: 'b', reglas, parametros: { min: 90, max: 150 } },
     ]);
     assert.deepEqual(compatible.rangosObjetivo, [
-      { medida: 'glucemia', unidad: 'mg/dL', minimo: 90, maximo: 150, conflicto: false, patologias: ['a', 'b'] },
+      { medida: 'glucemia', unidad: 'mg/dL', minimo: 90, maximo: 150, conflicto: false, patologias: ['a', 'b'], medicamentos: [] },
     ]);
     const incompatible = evaluarReglas([
       { patologia: 'a', reglas, parametros: { min: 70, max: 100 } },
@@ -74,8 +77,31 @@ describe('motor de reglas', () => {
   });
 
   it('una regla mal formada es un error, no se ignora', () => {
-    assert.throws(() => leerReglas('x', [{ tipo: 'desconocida' }]), /Reglas inválidas en la patología x/);
+    assert.throws(() => leerReglas('patología x', [{ tipo: 'desconocida' }]), /Reglas inválidas \(patología x\)/);
     assert.throws(() => leerReglas('x', [{ tipo: 'vigilar', nutriente: 'sodio', extra: true }]));
+  });
+
+  it('la medicación suma sus reglas; una advertencia repetida se informa una vez con todos sus orígenes', () => {
+    const vitaminaK = leerReglas('principio activo warfarina', [
+      { tipo: 'vigilar', nutriente: 'vitamina_k' },
+      { tipo: 'advertencia', codigo: 'anticoagulante_vitamina_k', texto: 'Mantener estable la vitamina K.' },
+    ]);
+    const r = evaluarReglas([
+      { medicamento: 'warfarina', reglas: vitaminaK, parametros: {} },
+      { medicamento: 'acenocumarol', reglas: vitaminaK, parametros: {} },
+      { patologia: 'fibrilacion_auricular', reglas: leerReglas('x', [{ tipo: 'vigilar', nutriente: 'vitamina_k' }]), parametros: {} },
+    ]);
+    assert.deepEqual(r.nutrientesVigilados, [
+      { nutriente: 'vitamina_k', patologias: ['fibrilacion_auricular'], medicamentos: ['acenocumarol', 'warfarina'] },
+    ]);
+    assert.deepEqual(r.advertencias, [
+      {
+        codigo: 'anticoagulante_vitamina_k',
+        texto: 'Mantener estable la vitamina K.',
+        patologias: [],
+        medicamentos: ['acenocumarol', 'warfarina'],
+      },
+    ]);
   });
 
   it('la huella no depende del orden de entrada', () => {

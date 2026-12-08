@@ -127,7 +127,7 @@ describe('toggles de cronicidad y motor de reglas', () => {
     assert.equal(r.cuerpo.cronicidad.esReservado, false);
     assert.equal(r.cuerpo.cronicidad.compartirConIa, true);
     assert.deepEqual(r.cuerpo.reglas.restricciones.ingredientesEvitados, [
-      { ingrediente: 'gluten', incluyeTrazas: true, patologias: ['celiaquia'] },
+      { ingrediente: 'gluten', incluyeTrazas: true, patologias: ['celiaquia'], medicamentos: [] },
     ]);
     assert.equal(r.cuerpo.reglas.contextoIa.habilitado, true);
     assert.deepEqual(r.cuerpo.reglas.contextoIa.patologias.map((p: any) => p.patologia), ['celiaquia']);
@@ -150,7 +150,7 @@ describe('toggles de cronicidad y motor de reglas', () => {
     });
     const { restricciones } = r.cuerpo.reglas;
     assert.deepEqual(restricciones.limitesDiarios, [
-      { nutriente: 'sodio', unidad: 'mg', maximo: 1500, patologias: ['hipertension'] },
+      { nutriente: 'sodio', unidad: 'mg', maximo: 1500, patologias: ['hipertension'], medicamentos: [] },
     ]);
     assert.deepEqual(
       restricciones.nutrientesVigilados.map((v: any) => v.nutriente),
@@ -233,7 +233,7 @@ describe('toggles de cronicidad y motor de reglas', () => {
   it('sin el consentimiento para IA, el contexto de la IA queda vacío pero las restricciones siguen', async () => {
     assert.equal((await ana.delete('/v1/consentimientos/procesamiento_ia')).estado, 204);
     const r = await ana.get(`${historia(ids.ana)}/reglas`);
-    assert.deepEqual(r.cuerpo.contextoIa, { habilitado: false, patologias: [] });
+    assert.deepEqual(r.cuerpo.contextoIa, { habilitado: false, patologias: [], medicamentos: [] });
     assert.equal(r.cuerpo.restricciones.limitesDiarios[0].maximo, 1800);
   });
 

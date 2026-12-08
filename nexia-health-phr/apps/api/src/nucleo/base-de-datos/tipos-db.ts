@@ -45,3 +45,11 @@ export const ESTADOS_SUSCRIPCION_VIGENTE = ['pendiente_pago', 'prueba', 'activa'
 export function comoJson(valor: Record<string, unknown>): JsonObject {
   return valor as JsonObject;
 }
+
+/**
+ * Lista para una columna jsonb. node-postgres convierte los arrays de JS en
+ * arrays de PostgreSQL ('{...}'), no en JSON: la lista va serializada.
+ */
+export function comoJsonLista(valor: readonly unknown[]): string {
+  return JSON.stringify(valor);
+}
