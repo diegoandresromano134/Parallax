@@ -55,6 +55,10 @@ const DUPLICADOS: Record<string, string> = {
   permisos_acceso_vigente_uq: 'permiso_vigente_existente',
   suscripciones_vigente_por_familia_uq: 'suscripcion_vigente_existente',
   consentimientos_vigente_uq: 'consentimiento_vigente_existente',
+  // Carrera entre dos cargas del mismo archivo, o un duplicado que el actor no ve (reservado).
+  estudios_paciente_sha256_uq: 'estudio_duplicado',
+  // Toggle existente que el actor no ve (reservado) o creado en paralelo.
+  perfil_cronicidad_paciente_patologia_uq: 'cronicidad_no_editable',
 };
 
 @Catch()

@@ -1,10 +1,10 @@
 # Nexia Health PHR · Arquitectura
 
-> Estado (iteración 2): el núcleo de usuarios (Módulo A) está completo:
-> - registro, familias, dependientes, invitaciones, emancipación, permisos de acceso y consentimientos;
-> - suscripciones y paquetes de créditos con Mercado Pago, y tareas de vencimiento.
+> Estado (iteración 3):
+> - **Módulo A** completo: registro, familias, dependientes, invitaciones, emancipación, permisos de acceso, consentimientos, suscripciones y créditos con Mercado Pago.
+> - **Módulo B** completo: toggles de cronicidad con motor de reglas, eventos médicos y repositorio de estudios en S3 con URLs firmadas (sección 6).
+> - Módulos C–F: estructura creada.
 >
-> `perfil_cronicidad` está listo en la base. Módulos B–F: estructura creada.
 > Decisiones de producto y pendientes: [decisiones.md](decisiones.md).
 
 ## 1. Alcance
@@ -55,7 +55,7 @@ Ecosistema: API (NestJS + PostgreSQL), app móvil (React Native), portal web (Re
 
 8. **Base nutricional comunitaria.** Partir de Open Food Facts (licencia ODbL: obliga a compartir mejoras de la base) + reglas deterministas para azúcares ocultos (sinónimos: jarabe de maíz de alta fructosa, dextrosa, maltodextrina…), sellos de la Ley 27.642 y logo "Sin TACC". El LLM propone; un umbral de confianza y la comunidad confirman.
 
-## 4. Modelo de datos del Módulo A + cronicidad
+## 4. Modelo de datos de los módulos A y B
 
 ### Decisiones
 
@@ -89,6 +89,12 @@ erDiagram
   USUARIOS ||--o{ CONSENTIMIENTOS : acepta
   SUSCRIPCIONES ||--o{ COBROS_SUSCRIPCION : "débitos mensuales"
   EVENTOS_PAGO }o..o{ COBROS_SUSCRIPCION : "notifica (se re-consulta)"
+  PACIENTES ||--o{ EVENTOS_MEDICOS : historia
+  PATOLOGIAS |o--o{ EVENTOS_MEDICOS : relaciona
+  PACIENTES ||--o{ ESTUDIOS : repositorio
+  EVENTOS_MEDICOS |o--o{ ESTUDIOS : adjunta
+  EVENTOS_MEDICOS ||--o{ HISTORIAL_CAMBIOS : versiona
+  ESTUDIOS ||--o{ HISTORIAL_CAMBIOS : versiona
 ```
 
 ### Archivos
@@ -103,6 +109,7 @@ erDiagram
 | `0006_estado_pendiente_pago.sql` | Estado `pendiente_pago` de la suscripción (migración propia por el `ALTER TYPE`) |
 | `0007_consentimientos_y_cobros.sql` | `consentimientos`, emancipación en `invitaciones_familia`, `cobros_suscripcion` con renovación/mora/expiración, `eventos_pago`, vencimientos |
 | `0008_consentimientos_vigentes_y_eventos.sql` | Consentimientos re-otorgables tras revocarlos; evento `identidad.invitacion.creada` en el outbox |
+| `0009_historia_clinica.sql` | Módulo B: `patologias.reglas`, `eventos_medicos`, `estudios`, `historial_cambios`, RLS, cupo de almacenamiento y purga de archivos |
 
 ## 5. API del núcleo de usuarios
 
@@ -136,7 +143,89 @@ A quien no integra una familia se le responde `404` (no se revela que existe). L
 - coherencia entre rol y tipo de cuenta;
 - unicidad de email y documento (`409 email_ya_registrado` / `documento_ya_registrado`).
 
-## 6. Estructura del repositorio
+## 6. Módulo B · Historia clínica
+
+### Toggles de cronicidad y motor de reglas
+
+- `PUT /historias/:usuarioId/cronicidad/:patologia` crea o modifica el toggle de una patología y **responde con las reglas ya recalculadas**: activar o desactivar un toggle cambia las reglas en la misma respuesta. Además, cada cambio publica `clinica.perfil_cronicidad.cambiado` en el outbox para los consumidores asíncronos.
+- Las reglas son **datos del catálogo** (`clinica.patologias.reglas`), no código. Cinco tipos:
+  - `evitar_ingrediente` (con o sin trazas);
+  - `limite_diario` (por nutriente);
+  - `rango_objetivo` (glucemia, presión, HbA1c);
+  - `vigilar`;
+  - `advertencia`.
+- Cada regla puede depender de un parámetro personal del toggle, que se valida con el JSON Schema de la patología.
+- El motor (`motor-reglas.ts`, función pura) combina todos los toggles activos hacia lo más restrictivo:
+  - el límite más bajo;
+  - la intersección de los rangos;
+  - si la intersección queda vacía, `conflicto: true`.
+- La respuesta lleva una `huella` (SHA-256), que también va como `ETag`: con `If-None-Match`, `304`.
+- **Seguridad antes que consentimiento:** las restricciones se aplican con todo toggle activo. El `contextoIa` (lo que podrá recibir el asistente) exige además el consentimiento `procesamiento_ia` vigente y `compartirConIa` en el toggle. Las patologías sensibles nacen reservadas y fuera del contexto de la IA.
+- Cambiar las reglas de una patología en el catálogo sube `version_reglas` y publica `clinica.patologia.reglas_cambiadas`.
+
+### Eventos médicos
+
+- Tipos: cirugía, internación, vacuna, accidente, consulta, diagnóstico y otro.
+- Fecha con precisión de día, mes o año, para lo que se recuerda aproximado ("en 2015"). Fecha de fin opcional, para internaciones.
+- Detalles propios de cada tipo, validados: vacuna (dosis y lote), cirugía (anestesia) e internación (terapia intensiva).
+- Vincular un evento a una patología sensible lo reserva.
+
+### Repositorio de estudios
+
+```mermaid
+sequenceDiagram
+  participant App
+  participant API
+  participant S3
+  App->>API: POST /estudios (metadatos + nombre, tipo, tamaño, SHA-256)
+  API->>API: cupo de la familia, deduplicación, fila pendiente_carga
+  API-->>App: URL firmada de PUT (5 min; tipo, tamaño y checksum firmados)
+  App->>S3: PUT del archivo (S3 verifica el checksum)
+  App->>API: POST /estudios/:id/confirmacion
+  API->>S3: HEAD (tamaño, tipo, SHA-256)
+  API-->>App: estudio disponible
+  App->>API: GET /estudios/:id/descarga
+  API-->>App: URL firmada de GET (5 min), registrada si no es la propia persona
+```
+
+- **El archivo nunca pasa por la API.**
+- La clave del objeto (`pacientes/<seudónimo>/estudios/<id>`) la deriva la base.
+- Formatos: PDF, JPEG, PNG, HEIC, WebP y DICOM, hasta 50 MiB.
+- **Cupo:** es de la familia (`planes.almacenamiento_mb`) y cuenta también las cargas pendientes. Sin suscripción vigente responde `402 suscripcion_requerida`; sin espacio, `402 almacenamiento_insuficiente`.
+- **Mismo archivo:** el mismo archivo no se guarda dos veces para un paciente (`409 estudio_duplicado`). Reintentar una carga sin terminar reutiliza el estudio.
+- **Limpieza:** una tarea horaria descarta las cargas no confirmadas en 24 h y borra del bucket los archivos de estudios eliminados.
+
+### Acceso y trazabilidad
+
+- `AccesoHistoria` es la puerta de todos los endpoints. Resuelve los permisos del actor con las mismas funciones que usa RLS:
+  - lectura;
+  - escritura;
+  - datos reservados;
+  - control pleno: la propia persona o su custodio.
+- Sin acceso responde `404 historia_no_encontrada`, y el intento denegado queda en `trazabilidad.registro_accesos`.
+- Toda lectura, escritura o descarga hecha por otra persona queda registrada. El paciente (o su custodio) la consulta en `GET …/accesos`.
+- **Eliminación lógica:** eventos y estudios eliminados quedan congelados. Cada versión queda en `clinica.historial_cambios`, con quién hizo el cambio.
+
+### API
+
+| Método y ruta | Quién | Qué hace |
+|---|---|---|
+| `GET /patologias` | Público | Catálogo con esquema de parámetros y reglas |
+| `GET /historias` | Usuario | Historias que puede abrir: propia, a cargo, compartidas |
+| `GET /historias/:usuarioId` | Con acceso | Resumen: persona, permisos, toggles activos, conteos, cupo |
+| `GET …/cronicidad` · `PUT …/cronicidad/:patologia` | Lectura · escritura | Toggles; el `PUT` devuelve las reglas recalculadas (`version` opcional → `409 conflicto_de_version`) |
+| `GET …/cronicidad/:patologia/historial` | Control pleno | Línea de tiempo del toggle |
+| `GET …/reglas` | Con acceso | Restricciones y contexto de IA, con `ETag` |
+| `GET` · `POST …/eventos` · `GET` · `PATCH` · `DELETE …/eventos/:id` | Lectura · escritura | Eventos médicos (filtros: `tipo`, `desde`, `hasta`) |
+| `POST …/estudios` · `POST …/estudios/:id/confirmacion` | Escritura | Carga en dos pasos |
+| `GET …/estudios` · `GET` · `PATCH` · `DELETE …/estudios/:id` | Lectura · escritura | Repositorio (filtros: `tipo`, `eventoId`) |
+| `GET …/estudios/:id/descarga` | Con acceso | URL firmada de descarga (`disposicion`: `inline` o `attachment`) |
+| `GET …/eventos/:id/historial` · `GET …/estudios/:id/historial` | Control pleno | Versiones con autor |
+| `GET …/accesos` | Control pleno | Registro de accesos (`limite` ≤ 200) |
+
+`…` = `/historias/:usuarioId`. Quien no ve datos reservados no los recibe en ningún endpoint, tampoco en las reglas. No puede crearlos ni quitarles la reserva: `403 sin_acceso_a_datos_reservados`.
+
+## 7. Estructura del repositorio
 
 ```
 nexia-health-phr/
@@ -146,7 +235,7 @@ nexia-health-phr/
 │   └── web/                         React, portal web (próximo)
 ├── packages/contratos/              esquemas Zod compartidos (próximo)
 ├── docs/                            arquitectura.md · decisiones.md
-└── docker-compose.yml               PostgreSQL 16 local
+└── docker-compose.yml               PostgreSQL 16 + MinIO (S3) locales
 
 apps/api/
 ├── db/
@@ -155,7 +244,7 @@ apps/api/
 │   ├── pruebas/                     pruebas SQL (una base aislada por archivo)
 │   └── docker/                      roles para el contenedor local
 ├── scripts/                         migrar.mts + lib/migrador.mts (checksums, advisory lock)
-├── test/                            e2e con node:test: IdP falso, base efímera, pagos falsos
+├── test/                            e2e con node:test: IdP falso, base efímera, pagos y almacenamiento falsos
 └── src/
     ├── main.ts · aplicacion.ts · app.module.ts
     ├── config/                      variables de entorno validadas con Zod
@@ -164,31 +253,31 @@ apps/api/
     │   ├── autenticacion/           guard OIDC (JWKS) + decoradores de sesión
     │   ├── validacion/              pipe Standard Schema (422) + esquemas comunes
     │   ├── errores/                 SQLSTATE → HTTP sin exponer datos de la fila
-    │   ├── tareas/                  vencimientos y reservas (advisory lock por tarea)
+    │   ├── tareas/                  vencimientos, reservas y purga de archivos (advisory lock por tarea)
     │   └── monitoreo/               sondas /monitoreo/vivo y /monitoreo/listo
     ├── modulos/
     │   ├── cuentas/          (A)    registro, perfil, consentimientos
     │   ├── familias/         (A)    familias, dependientes, invitaciones, emancipación, permisos
     │   ├── facturacion/      (A)    planes, suscripciones, pagos, créditos de IA
-    │   ├── historia-clinica/ (B)
+    │   ├── historia-clinica/ (B)    toggles y motor de reglas, eventos médicos, estudios, registro de accesos
     │   ├── medicacion/       (C)
     │   ├── nutricion/        (D)
     │   ├── biometria/        (E)
     │   └── laboratorio/      (F)
-    └── integraciones/               puertos y adaptadores: cifrado/ pagos/ llm/ ocr/ almacenamiento/ notificaciones/
+    └── integraciones/               puertos y adaptadores: almacenamiento/ (S3) cifrado/ pagos/ llm/ ocr/ notificaciones/
 ```
 
-## 7. Próximos pasos
+## 8. Próximos pasos
 
-1. **Módulo B:** endpoints de los toggles de cronicidad (`perfil_cronicidad`), eventos médicos y repositorio de estudios con URLs firmadas.
+1. **Módulo C:** vademécum, tratamientos, tomas e interacciones. Usará `MotorReglasService` para cruzar la medicación con los toggles.
 2. **Transversal:**
    - relay del outbox y notificaciones (email de invitación, avisos de créditos y de mora);
-   - registro de accesos por interceptor;
    - id de correlación;
    - logs sin PHI (pino con redacción).
 3. **Producción:**
    - adaptador AWS KMS;
    - pruebas de Mercado Pago contra el sandbox;
+   - pruebas del adaptador S3 contra un bucket real (firma y checksum);
    - CI con PostgreSQL de servicio (`npm run db:pruebas` + `npm test`);
    - límites de tasa.
-4. Pendientes de producto del núcleo: ver [decisiones.md](decisiones.md#d10--pendientes-deliberados-del-núcleo).
+4. Pendientes de producto: ver [decisiones.md](decisiones.md), D10 (núcleo) y D15 (historia clínica).

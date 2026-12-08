@@ -47,17 +47,33 @@ export const esquemaConfiguracion = z
     PAGOS_MP_ACCESS_TOKEN: textoOpcional,
     PAGOS_MP_WEBHOOK_SECRETO: textoOpcional,
 
-    /** Tareas periódicas (vencimientos, reservas). Una sola instancia las ejecuta por vez. */
+    /**
+     * Repositorio de estudios en S3. Sin bucket, las operaciones con archivos
+     * responden 503 almacenamiento_no_configurado. Las credenciales salen de la
+     * cadena por defecto de AWS (rol IAM en producción, AWS_* en desarrollo).
+     */
+    ALMACEN_S3_BUCKET: textoOpcional,
+    ALMACEN_S3_REGION: z.string().min(1).default('sa-east-1'),
+    /** Solo para servicios compatibles con S3 (MinIO, LocalStack) en desarrollo. */
+    ALMACEN_S3_ENDPOINT: textoOpcional.pipe(z.url({ protocol: /^https?$/ }).optional()),
+    ALMACEN_S3_FORZAR_RUTA: z.stringbool().default(false),
+    /** Vigencia de las URLs firmadas de carga y descarga. */
+    ALMACEN_URL_VIGENCIA_SEGUNDOS: z.coerce.number().int().min(60).max(900).default(300),
+
+    /** Tareas periódicas (vencimientos, reservas, purga de archivos). Una sola instancia las ejecuta por vez. */
     TAREAS_PROGRAMADAS: z.stringbool().default(true),
   })
   .superRefine((config, ctx) => {
     if (config.NODE_ENV !== 'production') {
       return;
     }
-    for (const clave of ['PAGOS_MP_ACCESS_TOKEN', 'PAGOS_MP_WEBHOOK_SECRETO'] as const) {
+    for (const clave of ['PAGOS_MP_ACCESS_TOKEN', 'PAGOS_MP_WEBHOOK_SECRETO', 'ALMACEN_S3_BUCKET'] as const) {
       if (!config[clave]) {
         ctx.addIssue({ code: 'custom', path: [clave], message: 'obligatoria en producción' });
       }
+    }
+    if (config.ALMACEN_S3_ENDPOINT) {
+      ctx.addIssue({ code: 'custom', path: ['ALMACEN_S3_ENDPOINT'], message: 'en producción se usa S3 de AWS' });
     }
     if (config.CIFRADO_CLAVE_DATOS === config.CIFRADO_CLAVE_INDICE) {
       ctx.addIssue({ code: 'custom', path: ['CIFRADO_CLAVE_INDICE'], message: 'debe ser distinta de CIFRADO_CLAVE_DATOS' });

@@ -9,11 +9,19 @@ export type ClinicaCategoriaPatologia = "autoinmune" | "cardiovascular" | "diges
 
 export type ClinicaEstadoClinico = "confirmada" | "en_remision" | "resuelta" | "sospecha";
 
+export type ClinicaEstadoEstudio = "disponible" | "pendiente_carga";
+
 export type ClinicaOrigenDato = "autodeclarado" | "importado" | "inferido_laboratorio" | "profesional";
+
+export type ClinicaPrecisionFecha = "anio" | "dia" | "mes";
 
 export type ClinicaSeveridad = "leve" | "moderada" | "severa";
 
 export type ClinicaSexoBiologico = "femenino" | "intersexual" | "masculino" | "no_informado";
+
+export type ClinicaTipoEstudio = "certificado" | "imagen" | "informe" | "laboratorio" | "otro" | "receta";
+
+export type ClinicaTipoEventoMedico = "accidente" | "cirugia" | "consulta" | "diagnostico" | "internacion" | "otro" | "vacuna";
 
 export type FacturacionEstadoCobro = "aprobado" | "pendiente" | "rechazado" | "reembolsado";
 
@@ -51,6 +59,8 @@ export type IdentidadTipoCuenta = "autonoma" | "gestionada";
 
 export type IdentidadTipoDocumento = "cedula" | "dni" | "otro" | "pasaporte";
 
+export type Int8 = ColumnType<string, bigint | number | string, bigint | number | string>;
+
 export type Json = JsonValue;
 
 export type JsonArray = JsonValue[];
@@ -68,6 +78,63 @@ export type Numeric = ColumnType<string, number | string, number | string>;
 export type Timestamp = ColumnType<Date, Date | string, Date | string>;
 
 export type TrazabilidadResultadoAcceso = "denegado" | "permitido";
+
+export interface ClinicaEstudios {
+  actualizado_en: Generated<Timestamp>;
+  archivo_purgado_en: Timestamp | null;
+  cargado_en: Timestamp | null;
+  clave_objeto: Generated<string>;
+  creado_en: Generated<Timestamp>;
+  descripcion: string | null;
+  eliminado_en: Timestamp | null;
+  es_reservado: boolean;
+  estado: Generated<ClinicaEstadoEstudio>;
+  evento_medico_id: string | null;
+  fecha_estudio: string | null;
+  id: Generated<string>;
+  nombre_archivo: string;
+  origen: Generated<ClinicaOrigenDato>;
+  paciente_id: string;
+  sha256: Buffer;
+  tamanio_bytes: Int8;
+  tipo: ClinicaTipoEstudio;
+  tipo_contenido: string;
+  titulo: string;
+  version: Generated<number>;
+}
+
+export interface ClinicaEventosMedicos {
+  actualizado_en: Generated<Timestamp>;
+  creado_en: Generated<Timestamp>;
+  descripcion: string | null;
+  detalles: Generated<Json>;
+  eliminado_en: Timestamp | null;
+  es_reservado: boolean;
+  fecha: string;
+  fecha_fin: string | null;
+  id: Generated<string>;
+  institucion: string | null;
+  origen: Generated<ClinicaOrigenDato>;
+  paciente_id: string;
+  patologia_id: string | null;
+  precision_fecha: Generated<ClinicaPrecisionFecha>;
+  profesional: string | null;
+  tipo: ClinicaTipoEventoMedico;
+  titulo: string;
+  version: Generated<number>;
+}
+
+export interface ClinicaHistorialCambios {
+  actor_usuario_id: string | null;
+  id: Generated<string>;
+  instantanea: Json;
+  operacion: string;
+  paciente_id: string;
+  registrado_en: Generated<Timestamp>;
+  registro_id: string;
+  tabla: string;
+  version: number;
+}
 
 export interface ClinicaPacientes {
   actualizado_en: Generated<Timestamp>;
@@ -88,6 +155,7 @@ export interface ClinicaPatologias {
   esquema_parametros: Generated<Json>;
   id: Generated<string>;
   nombre: string;
+  reglas: Generated<Json>;
   snomed_ct: string | null;
   version_reglas: Generated<number>;
 }
@@ -396,6 +464,9 @@ export interface TrazabilidadRegistroAccesos {
 }
 
 export interface DB {
+  "clinica.estudios": ClinicaEstudios;
+  "clinica.eventos_medicos": ClinicaEventosMedicos;
+  "clinica.historial_cambios": ClinicaHistorialCambios;
   "clinica.pacientes": ClinicaPacientes;
   "clinica.patologias": ClinicaPatologias;
   "clinica.perfil_cronicidad": ClinicaPerfilCronicidad;

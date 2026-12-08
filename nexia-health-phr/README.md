@@ -11,9 +11,9 @@ Historia clínica electrónica personal (PHR) y asistente metabólico con IA, pa
 Requisitos: Node.js 22.12+, Docker y `psql`.
 
 ```bash
-docker compose up -d                         # PostgreSQL 16
+docker compose up -d                         # PostgreSQL 16 + MinIO (S3 local)
 cd apps/api
-cp .env.example .env                         # completar AUTH_* y las dos claves CIFRADO_CLAVE_*
+cp .env.example .env                         # completar AUTH_*, CIFRADO_CLAVE_* y, para estudios, ALMACEN_S3_*
 npm install
 npm run db:semillas:desarrollo               # migraciones + catálogo + planes demo
 npm run start:dev                            # http://localhost:3000/monitoreo/listo
@@ -25,10 +25,13 @@ Las dos suites crean bases efímeras y no tocan la de desarrollo.
 
 ```bash
 cd apps/api
-# SQL: invariantes, créditos, consentimientos, cobros y RLS
+# SQL: invariantes, créditos, consentimientos, cobros, historia clínica y RLS
 PGHOST=localhost PGUSER=postgres PGPASSWORD=nexia npm run db:pruebas
-# e2e: la API compilada contra PostgreSQL, con un IdP y un proveedor de pagos falsos
+# e2e: la API compilada contra PostgreSQL, con IdP, pagos y almacenamiento falsos
 PRUEBAS_DATABASE_URL=postgres://postgres:nexia@localhost:5432/postgres npm test
+# opcional: ida y vuelta real del adaptador S3 (p. ej. contra el MinIO local)
+PRUEBAS_S3_ENDPOINT=http://localhost:9000 PRUEBAS_S3_BUCKET=nexia-estudios \
+  AWS_ACCESS_KEY_ID=nexia AWS_SECRET_ACCESS_KEY=nexia-minio npm test
 ```
 
 Tras cambiar una migración: `npm run db:migrar && npm run db:tipos` regenera los tipos de Kysely.
@@ -38,7 +41,7 @@ Tras cambiar una migración: `npm run db:migrar && npm run db:tipos` regenera lo
 | Módulo | Estado |
 |---|---|
 | A · Cuentas, nodos familiares, créditos de IA | Completo: registro, familias, invitaciones, emancipación, permisos, consentimientos, Mercado Pago |
-| B · Historia clínica (toggles de cronicidad) | `perfil_cronicidad` completo y probado |
+| B · Historia clínica | Completo: toggles de cronicidad con motor de reglas, eventos médicos, estudios en S3 con URLs firmadas, registro de accesos |
 | C · Vademécum y adherencia | Pendiente |
 | D · Motor metabólico y nutricional | Pendiente |
 | E · IoT y biometría | Pendiente |

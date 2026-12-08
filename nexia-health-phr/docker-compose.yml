@@ -1,4 +1,5 @@
-# Entorno local: PostgreSQL 16 (versión con la que se probaron las migraciones).
+# Entorno local: PostgreSQL 16 (versión con la que se probaron las migraciones)
+# y MinIO como reemplazo local de S3 para el repositorio de estudios.
 #   docker compose up -d
 #   cd apps/api && cp .env.example .env && npm install
 #   npm run db:semillas:desarrollo && npm run start:dev
@@ -19,5 +20,37 @@ services:
       interval: 5s
       retries: 10
 
+  # S3 local. Variables de la API: ver "Repositorio de estudios" en apps/api/.env.example.
+  # Nota: este servicio no se probó en el entorno donde se escribió el módulo B
+  # (allí se usó un emulador de S3 en memoria); si la imagen no está disponible,
+  # sirve cualquier servicio compatible con S3.
+  minio:
+    image: minio/minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: nexia
+      MINIO_ROOT_PASSWORD: nexia-minio
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - datos_minio:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      retries: 10
+
+  # Crea el bucket privado al levantar el entorno.
+  minio-bucket:
+    image: minio/mc
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      sh -c "mc alias set local http://minio:9000 nexia nexia-minio &&
+             mc mb --ignore-existing local/nexia-estudios"
+    restart: "no"
+
 volumes:
   datos_postgres:
+  datos_minio:

@@ -1,6 +1,6 @@
 # Nexia Health PHR · Registro de decisiones
 
-Decisiones de producto y de arquitectura tomadas durante el núcleo de usuarios, con su motivo y lo que queda abierto. Si una decisión cambia, se agrega una entrada nueva en lugar de editar la anterior.
+Decisiones de producto y de arquitectura, con su motivo y lo que queda abierto: D1–D10 del núcleo de usuarios (Módulo A), D11–D15 de la historia clínica (Módulo B). Si una decisión cambia, se agrega una entrada nueva en lugar de editar la anterior.
 
 | # | Decisión | Estado |
 |---|---|---|
@@ -14,6 +14,11 @@ Decisiones de producto y de arquitectura tomadas durante el núcleo de usuarios,
 | D8 | Emancipación de dependientes desde los 13 años | Vigente |
 | D9 | Documento cifrado con índice ciego | Vigente |
 | D10 | Pendientes deliberados del núcleo | Abierto |
+| D11 | Motor de reglas declarativo y determinístico | Vigente; reglas a validar por profesionales |
+| D12 | Estudios en S3 con URLs firmadas y carga verificada | Vigente |
+| D13 | Datos reservados y registro de accesos | Vigente |
+| D14 | Eliminación lógica con historial de versiones | Vigente |
+| D15 | Pendientes deliberados de la historia clínica | Abierto |
 
 ---
 
@@ -124,3 +129,74 @@ Decisiones de producto y de arquitectura tomadas durante el núcleo de usuarios,
 | Adaptador AWS KMS para `CifradorCampos` | — |
 | Abuso del período de prueba | Una persona podría transferir la titularidad y crear otra familia con una prueba nueva. |
 | Límite de tasa | En registro, invitaciones y búsqueda de beneficiarios por email. |
+
+### D11 · Motor de reglas declarativo y determinístico
+
+- **Dónde viven las reglas:** en el catálogo (`clinica.patologias.reglas`), no en el código.
+  - Agregar una patología o ajustar una regla es un cambio de datos, versionado (`version_reglas`) y auditado por el evento `clinica.patologia.reglas_cambiadas`.
+  - El motor rechaza una regla mal formada en lugar de ignorarla: es preferible un error a omitir, por ejemplo, la restricción de gluten de una persona celíaca.
+- **Cómo se combinan:** siempre hacia lo más restrictivo.
+  - Si dos rangos objetivo no se superponen, el motor lo marca como `conflicto` y no elige uno: lo resuelve un profesional.
+- **Tiempo real:** las reglas se calculan en cada pedido a partir de los toggles; no hay caché del lado del servidor que invalidar.
+  - Los clientes guardan la `huella` (y el `ETag`) para no descargar lo que no cambió.
+  - Los consumidores asíncronos (módulos D y E) reciben los eventos del outbox.
+- **Seguridad antes que consentimiento:**
+  - Las restricciones se aplican con todo toggle activo, aunque la persona no haya aceptado el procesamiento con IA.
+  - Lo que puede llegar al LLM (`contextoIa`) exige el consentimiento vigente y `compartirConIa` en cada toggle.
+  - Las patologías sensibles empiezan con `compartirConIa = false`.
+  - El contexto nunca incluye las notas libres.
+- **A validar antes del lanzamiento:** las reglas de la semilla son un punto de partida conservador, escrito sin asesoría médica. Deben revisarlas profesionales de la salud (nutrición, endocrinología, nefrología, psiquiatría), igual que los rangos por defecto de los parámetros.
+
+### D12 · Estudios en S3 con URLs firmadas y carga verificada
+
+- **Carga en dos pasos:** el archivo va directo del dispositivo a S3.
+  - La URL de carga dura 5 minutos y firma el tipo de contenido, el tamaño y el SHA-256: S3 rechaza cualquier otro archivo.
+  - Al confirmar, la API verifica el objeto (`HEAD`) antes de marcarlo disponible.
+- **Descarga:** URL firmada de 5 minutos, con el nombre original y `Cache-Control: private, no-store`.
+- **Cupo:**
+  - Es de la familia (`planes.almacenamiento_mb`) y lo comparten sus integrantes.
+  - Las cargas pendientes lo ocupan: así no se lo puede eludir dejando cargas sin confirmar.
+  - Una carga por paciente a la vez (advisory lock): el control de cupo no admite carreras.
+- **Duplicados:** se detectan por SHA-256 y por paciente.
+- **Configuración del bucket en AWS** (fuera de la API, con infraestructura como código):
+  - privado, con *Block Public Access*;
+  - cifrado por defecto SSE-KMS con *bucket key*;
+  - versionado, con una regla de ciclo de vida que borra las versiones no vigentes a los 30 días: es la ventana de recuperación ante un borrado por error;
+  - CORS solo para los orígenes del portal web y los métodos `PUT` y `GET`;
+  - el rol de la API con `s3:PutObject`, `s3:GetObject` (cubre también `HEAD`) y `s3:DeleteObject`, solo sobre el prefijo `pacientes/`.
+- **La URL contiene el seudónimo clínico** del paciente. Solo la reciben quienes ya tienen acceso a esa historia.
+- **Sin bucket configurado** (desarrollo), las operaciones con archivos responden `503 almacenamiento_no_configurado`. El resto de la historia clínica funciona igual.
+
+### D13 · Datos reservados y registro de accesos
+
+- **Quién ve los datos reservados:** los ve la propia persona, su custodio y quien tenga un permiso con `incluye_reservados`.
+- **Quien no los ve no los recibe en ningún endpoint**, tampoco indirectamente:
+  - las reglas excluyen las patologías reservadas;
+  - un estudio nunca es menos reservado que el evento al que está vinculado.
+- **Qué se registra:** toda lectura, escritura o descarga de una historia ajena (incluida la del custodio sobre su dependiente) queda en `trazabilidad.registro_accesos`.
+  - Los intentos denegados se registran en una transacción aparte, para que el rollback no los borre.
+  - El paciente ve quién accedió, sin la IP del actor.
+- **Sin acceso, `404`:** no se revela si la persona existe.
+
+### D14 · Eliminación lógica con historial de versiones
+
+- **Eventos y estudios:**
+  - se eliminan en forma lógica (`eliminado_en`);
+  - una vez eliminados quedan congelados;
+  - cada alta o modificación guarda la fila completa en `clinica.historial_cambios`, con su autor, por triggers que la API no puede eludir.
+- **Archivos:** el de un estudio eliminado se borra del bucket con la tarea periódica (quedan las versiones no vigentes del bucket, D12).
+- **Estudios de un evento eliminado:** se conservan y se muestran sin evento.
+- **Bloqueo optimista:** las modificaciones aceptan la `version` que conoce el cliente. Si quedó vieja, `409 conflicto_de_version`.
+
+### D15 · Pendientes deliberados de la historia clínica
+
+| Pendiente | Nota |
+|---|---|
+| Revisión médica de las reglas y parámetros | Ver D11. |
+| Escaneo antivirus de los archivos | Por ejemplo, GuardDuty Malware Protection for S3 antes de marcar un estudio como disponible. |
+| Verificación del adaptador S3 contra AWS | Se probó la forma de las URLs y una ida y vuelta contra un emulador que no valida firmas ni checksums. Falta un bucket real (y MinIO local, que no se pudo probar en este entorno). |
+| Acceso de los workers de IA a eventos y estudios | Se define con los módulos E y F (hoy no tienen privilegios). |
+| Miniaturas y visor DICOM | Para la app y el portal. |
+| Exportar o compartir la historia (FHIR, PDF) | Interoperabilidad y derecho de acceso. |
+| Supresión de archivos en la baja de cuenta | Parte del procedimiento de supresión (D10). |
+| Límite de tasa de descargas | Junto con el límite de tasa general (D10). |

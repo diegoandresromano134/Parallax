@@ -20,11 +20,13 @@ const ROL_API = 'nexia_api_e2e';
 export interface Respuesta<T = any> {
   estado: number;
   cuerpo: T;
+  encabezados: Headers;
 }
 
 export interface Cliente {
-  get<T = any>(ruta: string): Promise<Respuesta<T>>;
+  get<T = any>(ruta: string, encabezados?: Record<string, string>): Promise<Respuesta<T>>;
   post<T = any>(ruta: string, cuerpo?: unknown, encabezados?: Record<string, string>): Promise<Respuesta<T>>;
+  put<T = any>(ruta: string, cuerpo?: unknown): Promise<Respuesta<T>>;
   patch<T = any>(ruta: string, cuerpo?: unknown): Promise<Respuesta<T>>;
   delete<T = any>(ruta: string): Promise<Respuesta<T>>;
 }
@@ -102,6 +104,7 @@ export async function crearEntorno(opciones: { sobrescribir?: Array<{ token: unk
     CIFRADO_CLAVE_INDICE: randomBytes(32).toString('base64'),
     PAGOS_MP_ACCESS_TOKEN: '',
     PAGOS_MP_WEBHOOK_SECRETO: '',
+    ALMACEN_S3_BUCKET: '',
     TAREAS_PROGRAMADAS: 'false',
   });
 
@@ -143,11 +146,12 @@ export async function crearEntorno(opciones: { sobrescribir?: Array<{ token: unk
           body: cuerpo === undefined ? undefined : JSON.stringify(cuerpo),
         });
         const texto = await respuesta.text();
-        return { estado: respuesta.status, cuerpo: texto ? JSON.parse(texto) : undefined };
+        return { estado: respuesta.status, cuerpo: texto ? JSON.parse(texto) : undefined, encabezados: respuesta.headers };
       };
       return {
-        get: (ruta) => pedir('GET', ruta),
+        get: (ruta, encabezados) => pedir('GET', ruta, undefined, encabezados),
         post: (ruta, cuerpo, encabezados) => pedir('POST', ruta, cuerpo, encabezados),
+        put: (ruta, cuerpo) => pedir('PUT', ruta, cuerpo),
         patch: (ruta, cuerpo) => pedir('PATCH', ruta, cuerpo),
         delete: (ruta) => pedir('DELETE', ruta),
       };

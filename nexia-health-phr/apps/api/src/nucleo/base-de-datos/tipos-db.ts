@@ -18,6 +18,7 @@ import type {
   IdentidadTipoConsentimiento,
   IdentidadTipoCuenta,
   IdentidadTipoDocumento,
+  JsonObject,
 } from './tipos-db.generado.js';
 
 export type BaseDeDatos = DB;
@@ -36,3 +37,11 @@ export type TipoDocumento = IdentidadTipoDocumento;
 
 /** Estados en los que una familia tiene una suscripción vigente (índice único parcial en la base). */
 export const ESTADOS_SUSCRIPCION_VIGENTE = ['pendiente_pago', 'prueba', 'activa', 'en_mora'] as const satisfies readonly EstadoSuscripcion[];
+
+/**
+ * Objeto para una columna jsonb. Solo para valores que ya son JSON válido
+ * (validados con Zod o JSON Schema): node-postgres los serializa tal cual.
+ */
+export function comoJson(valor: Record<string, unknown>): JsonObject {
+  return valor as JsonObject;
+}
