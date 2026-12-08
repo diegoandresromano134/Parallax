@@ -5,11 +5,13 @@ import { validarConfiguracion } from './config/configuracion.js';
 import { AlmacenamientoModule } from './integraciones/almacenamiento/almacenamiento.module.js';
 import { CifradoModule } from './integraciones/cifrado/cifrado.module.js';
 import { PagosModule } from './integraciones/pagos/pagos.module.js';
+import { VisionModule } from './integraciones/vision/vision.module.js';
 import { CuentasModule } from './modulos/cuentas/cuentas.module.js';
 import { FacturacionModule } from './modulos/facturacion/facturacion.module.js';
 import { FamiliasModule } from './modulos/familias/familias.module.js';
 import { HistoriaClinicaModule } from './modulos/historia-clinica/historia-clinica.module.js';
 import { MedicacionModule } from './modulos/medicacion/medicacion.module.js';
+import { NutricionModule } from './modulos/nutricion/nutricion.module.js';
 import { GuardAutenticacion } from './nucleo/autenticacion/guard-autenticacion.js';
 import { BaseDeDatosModule } from './nucleo/base-de-datos/base-de-datos.module.js';
 import { MonitoreoController } from './nucleo/monitoreo/monitoreo.controller.js';
@@ -24,6 +26,7 @@ import { TareasModule } from './nucleo/tareas/tareas.module.js';
     AlmacenamientoModule,
     CifradoModule,
     PagosModule,
+    VisionModule,
     // Módulo A · núcleo de usuarios
     CuentasModule,
     FamiliasModule,
@@ -32,7 +35,9 @@ import { TareasModule } from './nucleo/tareas/tareas.module.js';
     HistoriaClinicaModule,
     // Módulo C · vademécum y adherencia
     MedicacionModule,
-    // Módulos D-F: nutricion, biometria, laboratorio
+    // Módulo D · motor metabólico y nutricional
+    NutricionModule,
+    // Módulos E-F: biometria, laboratorio
   ],
   controllers: [MonitoreoController],
   providers: [{ provide: APP_GUARD, useClass: GuardAutenticacion }],

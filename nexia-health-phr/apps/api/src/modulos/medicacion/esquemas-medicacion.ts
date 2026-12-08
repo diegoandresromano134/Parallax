@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { uuid } from '../../nucleo/validacion/esquemas.js';
+import { gtin, uuid } from '../../nucleo/validacion/esquemas.js';
 import { codigoPatologia } from '../historia-clinica/esquemas-historia.js';
 
 export const ZONA_HORARIA_ARGENTINA = 'America/Argentina/Buenos_Aires';
@@ -280,23 +280,12 @@ export type CambioToma = z.infer<typeof esquemaCambioToma>;
 // Vademécum
 // -----------------------------------------------------------------------------
 
-/** GTIN-8, 12, 13 o 14 con dígito verificador GS1 (módulo 10), igual que vademecum.gtin_valido. */
-export function gtinValido(gtin: string): boolean {
-  if (!/^(\d{8}|\d{12,14})$/.test(gtin)) return false;
-  const suma = [...gtin.padStart(14, '0')].reduce((total, digito, i) => total + Number(digito) * (i % 2 === 0 ? 3 : 1), 0);
-  return suma % 10 === 0;
-}
-
 export const esquemaBusquedaMedicamentos = z
   .object({
     /** Nombre comercial o principio activo (al menos 3 letras). */
     q: z.string().trim().min(3, 'al menos 3 caracteres').max(100).optional(),
     /** Código de barras de la caja. */
-    gtin: z
-      .string()
-      .regex(/^(\d{8}|\d{12,14})$/, 'GTIN de 8, 12, 13 o 14 dígitos')
-      .refine(gtinValido, 'dígito verificador incorrecto')
-      .optional(),
+    gtin: gtin.optional(),
     limite: z.coerce.number().int().min(1).max(50).default(20),
   })
   .strict()

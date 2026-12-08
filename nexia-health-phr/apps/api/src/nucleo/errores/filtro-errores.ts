@@ -61,6 +61,10 @@ const DUPLICADOS: Record<string, string> = {
   perfil_cronicidad_paciente_patologia_uq: 'cronicidad_no_editable',
   // Dos respuestas simultáneas al mismo horario de la agenda.
   tomas_tratamiento_programada_uq: 'toma_ya_registrada',
+  // Una persona tiene a lo sumo una propuesta pendiente por producto.
+  propuestas_pendiente_autor_uq: 'propuesta_pendiente_existente',
+  // Dos altas simultáneas del mismo código de barras.
+  productos_gtin_uq: 'producto_existente',
 };
 
 @Catch()

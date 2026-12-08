@@ -1,6 +1,6 @@
 # Nexia Health PHR · Registro de decisiones
 
-Decisiones de producto y de arquitectura, con su motivo y lo que queda abierto: D1–D10 del núcleo de usuarios (Módulo A), D11–D15 de la historia clínica (Módulo B), D16–D20 de medicación (Módulo C). Si una decisión cambia, se agrega una entrada nueva en lugar de editar la anterior.
+Decisiones de producto y de arquitectura, con su motivo y lo que queda abierto: D1–D10 del núcleo de usuarios (Módulo A), D11–D15 de la historia clínica (Módulo B), D16–D20 de medicación (Módulo C), D21–D27 de nutrición (Módulo D). Si una decisión cambia, se agrega una entrada nueva en lugar de editar la anterior.
 
 | # | Decisión | Estado |
 |---|---|---|
@@ -24,6 +24,13 @@ Decisiones de producto y de arquitectura, con su motivo y lo que queda abierto: 
 | D18 | Alarmas locales y aviso de tomas sin registrar | Vigente; envío push pendiente |
 | D19 | Aviso anónimo de interacción con medicación reservada | Vigente |
 | D20 | Pendientes deliberados de medicación | Abierto |
+| D21 | Nutrición: análisis determinístico; la IA solo lee o estima | Vigente |
+| D22 | Diccionario de ingredientes: base inicial a revisar | Vigente; a revisar por un profesional |
+| D23 | Sellos: Tabla 1 del Decreto 151/2022 con los criterios del manual de ANMAT | Vigente |
+| D24 | Base nutricional comunitaria: la IA propone, las personas confirman | Vigente |
+| D25 | Open Food Facts: importación con atribución | Vigente; importación inicial pendiente |
+| D26 | Créditos y consentimiento en los escáneres con foto | Vigente |
+| D27 | Pendientes deliberados de nutrición | Abierto |
 
 ---
 
@@ -264,3 +271,115 @@ Decisiones de producto y de arquitectura, con su motivo y lo que queda abierto: 
 | Receta electrónica | Integrar plataformas de prescripción ([Ley 27.553](https://www.argentina.gob.ar/justicia/derechofacil/leysimple/recetas-electronicas)) para cargar tratamientos desde la receta. |
 | Cobertura de las reglas reservadas | Ver los límites de D19. |
 | Rendimiento de la agenda | Se calcula en cada pedido. Si el volumen lo pide, materializar los próximos días. |
+
+### D21 · Nutrición: análisis determinístico; la IA solo lee o estima
+
+- **Lo que decide la aplicación** no pasa por la IA: ingredientes a evitar, azúcares ocultos, sellos, aporte frente a los límites diarios y veredicto. Lo calculan funciones puras (`analizador-etiquetas.ts`, `estimador-platos.ts`) con el diccionario de ingredientes y el motor de reglas (D11). Por código de barras o con la ficha transcripta, el análisis funciona sin consentimiento para IA y sin créditos, como las interacciones (D17).
+- **La IA hace dos cosas acotadas:** transcribir una etiqueta y estimar un plato.
+  - Responde con salida estructurada (JSON Schema) y la API la valida con Zod; lo que no cumple el esquema es `502 respuesta_ia_invalida` y no se usa.
+  - Informa su confianza y los problemas de la foto. Una etiqueta ilegible o una foto sin comida no se cobran.
+- **Sin datos de la persona en el pedido:** las instrucciones son fijas y en español; no viajan toggles, medicación, nombre ni identificadores, solo la imagen y un `solicitud_id` aleatorio (riesgo 2). La personalización ocurre en la API, después.
+- **Imagen depurada:** JPEG, PNG o WebP de hasta 5 MB. Se quitan EXIF (ubicación, teléfono), XMP, comentarios y fechas sin recomprimir, y la imagen no se guarda.
+- **Proveedor:** Amazon Bedrock en la cuenta de AWS (D2), detrás del puerto `ProveedorVision`.
+  - El modelo se configura con `IA_BEDROCK_MODELO`.
+  - Si el modelo principal declina responder, el pedido se repite con un modelo de respaldo (`IA_BEDROCK_MODELO_RESPALDO`; vacío lo desactiva). El consumo se cobra con la tarifa del modelo que respondió.
+  - Sin proveedor configurado (`IA_PROVEEDOR=ninguno`, el valor por defecto), los escáneres con foto responden `503 ia_no_configurada` y el resto del módulo funciona.
+- **Consentimiento:** el de `procesamiento_ia` de la persona dueña de la historia, el mismo que habilita el contexto de IA del motor de reglas (D11).
+- **Platos:** la estimación se expresa en rangos y siempre lleva el aviso de que no sirve para calcular insulina (riesgo 7).
+
+### D22 · Diccionario de ingredientes: base inicial a revisar
+
+- `nutricion.terminos_ingrediente` (semilla `003_nutricion_referencia.sql`, 190 términos) dice cómo aparece cada ingrediente en un rótulo argentino.
+  - Un término puede tener varias categorías: el dulce de leche es azúcar agregado y lactosa.
+  - Las frases neutras evitan falsos positivos: "sin azúcar", "harina de arroz", "colorante caramelo".
+- **Criterios conservadores:**
+  - Gluten = trigo, avena, cebada y centeno (TACC, [Ley 26.588](https://www.argentina.gob.ar/normativa/nacional/162428/texto)); "harina" sin especificar el cereal se toma como trigo.
+  - Con celiaquía, un producto sin gluten detectado pero sin el logo "Sin TACC" lleva un aviso de precaución: no detectar no es certificar.
+  - Azúcares añadidos con el alcance de la ley y del manual de ANMAT (D23): jarabes, miel, maltodextrinas, jugos, pulpas, purés y la lactosa agregada como tal.
+- **Límite:** un ingrediente que el diccionario no conoce no se detecta. Por eso, cuando no hay lista de ingredientes, el análisis lo dice (`sin_lista_de_ingredientes`) en lugar de dar el producto por apto.
+- **Revisión pendiente:** el diccionario se escribió sin asesoría bromatológica. Antes del lanzamiento lo revisa un profesional en nutrición. La semilla es idempotente y la API lo recarga cada 10 minutos, así que una corrección no requiere desplegar la API.
+
+### D23 · Sellos: Tabla 1 del Decreto 151/2022 con los criterios del manual de ANMAT
+
+- **Umbrales** (segunda etapa, los definitivos de la [Tabla 1 del Decreto 151/2022](https://www.argentina.gob.ar/normativa/nacional/362577/texto)):
+
+| Sello | Se calcula si se agregó | Umbral |
+|---|---|---|
+| Exceso en azúcares | Azúcar | Azúcares añadidos ≥ 10 % de la energía |
+| Exceso en grasas totales · saturadas | Grasa | ≥ 30 % · ≥ 10 % de la energía |
+| Exceso en sodio | Sodio | ≥ 1 mg/kcal o ≥ 300 mg cada 100 g o 100 ml; bebidas sin aporte energético: ≥ 40 mg cada 100 ml |
+| Exceso en calorías | — | Con un sello de azúcares o grasas: ≥ 275 kcal cada 100 g, o ≥ 25 kcal cada 100 ml |
+| Contiene edulcorantes · cafeína | — | Siempre que estén en la lista (la cafeína también de café, té, yerba mate o guaraná) |
+
+- **Cada nutriente se evalúa solo si se agregó.** Lo dice el manual de aplicación aprobado por la Disposición ANMAT 11362/2024 ([texto del manual](http://www.legisalud.gov.ar/pdf/anmatdis11362_2024anexo.pdf), [copia](https://www.ocla.org.ar/noticias/32136104-anexo-i-disposicion-11362-2024-anmat-etiquetado-frontal)), título V: si a un alimento solo se le agregó azúcar, solo se verifica el criterio de azúcar añadido, y lo mismo vale para el sodio y las grasas. Un yogur con azúcar agregado no lleva el sello de grasas saturadas por la grasa de la leche.
+- **Bebidas sin aporte energético:** hasta 4 kcal por porción. En ellas, hasta 0,5 g de azúcares añadidos por porción cuentan como cero.
+- **Datos incompletos:**
+  - Sin lista de ingredientes se asume que se agregaron los tres nutrientes.
+  - Si el rótulo no informa los azúcares añadidos, se usan los totales (cota superior).
+  - En los dos casos el resultado se marca `estimados`. Si falta un nutriente, ese sello no se evalúa y no se acusa una diferencia.
+- **Para qué se usa:** completar la información de un producto sin sellos en la base y avisar (`sellos_no_coinciden`, nivel informativo) si los impresos no coinciden con la tabla. No reemplaza la [calculadora oficial de sellos](https://argentina.gob.ar/sites/default/files/instructivo_calculadora_de_sellos_empresa_v4_0.pdf) ni tiene valor oficial. No se modelan:
+  - la primera etapa;
+  - los productos no alcanzados (sin procesar, miel o yerba mate envasadas como tales);
+  - los que se reconstituyen o se preparan;
+  - la excepción de los edulcorantes de mesa;
+  - la grasa propia de la leche en los lácteos.
+
+### D24 · Base nutricional comunitaria: la IA propone, las personas confirman
+
+- **Fuentes:** semilla, Open Food Facts (D25) y comunidad. Cada ficha guarda su fuente y una versión; el código de barras es inmutable.
+- **Verificación:** una versión pasa de `provisorio` a `verificado` con dos confirmaciones de personas distintas (una por persona y versión). Corregirla abre una versión nueva, que vuelve a `provisorio`.
+- **Propuestas:** de alta o de corrección, manuales o surgidas de una lectura con IA.
+  - Una pendiente por persona y producto. La propia no se vota. Las pendientes de otros se muestran sin su autor.
+  - **Resolución:** con 2 votos a favor y más a favor que en contra se acepta: la ficha cambia, y el autor y quienes votaron a favor quedan como confirmaciones de la versión nueva. Con 2 en contra y más en contra que a favor, se rechaza.
+  - Si la ficha cambió desde que se hizo la propuesta, se descarta, en vez de pisar una versión que nadie revisó.
+- **Revisión por IA de una lectura antes de que entre a la base:**
+  - Confianza ≥ 0,7 y tabla con base conocida (por 100 g/ml o por porción).
+  - Controles de coherencia: energía contra macronutrientes (Atwater, ±25 %), azúcares que no superan los carbohidratos ni los añadidos a los totales, saturadas y trans que no superan las totales, macronutrientes que no superan los 100 g (con margen de redondeo).
+  - Con una incoherencia grave, la lectura se le muestra a la persona pero no entra a la base.
+- **Qué hace una lectura que pasa:**
+  - si coincide con la ficha vigente, la confirma (con la tolerancia de redondeo de los rótulos: 5 kcal, 0,5 g, 10 mg o 5 %);
+  - si otra persona ya propuso lo mismo, cuenta como voto a favor;
+  - si difiere, abre una propuesta con las diferencias;
+  - si el producto no existe, lo da de alta como `provisorio` con la confirmación de quien lo escaneó.
+- **Sin datos de salud:** el esquema `nutricion` guarda fichas, propuestas y votos con el usuario que los hizo, nunca qué consumió ni para quién escaneó.
+- **Robustez:** si registrar el aporte falla, el escaneo igual responde (la persona ya pagó la lectura) y el error queda en el log.
+
+### D25 · Open Food Facts: importación con atribución
+
+- `npm run db:importar-off` carga productos desde el volcado JSONL (también comprimido) o por código de barras con la API v2 ([documentación](https://openfoodfacts.github.io/openfoodfacts-server/api/)).
+  - Se identifica con un User-Agent genérico y no envía datos de usuarios.
+  - Inserta o actualiza por código de barras solo las fichas que vienen de Open Food Facts: nunca pisa una de la comunidad ni de la semilla.
+- **Filtro:** productos vendidos en Argentina (etiqueta `en:argentina`), con código válido, nombre, y lista de ingredientes o algún nutriente. Se informan los descartes por motivo.
+- **Conversión:** sodio, potasio y fósforo de g a mg; energía en kcal (o kJ / 4,184). Los alérgenos se toman de las etiquetas de Open Food Facts que corresponden a los del Código Alimentario Argentino.
+  - "Sin TACC" solo con la etiqueta argentina (`es:sin-tacc` y sus variantes), nunca deducido de un "sin gluten" de otro país, porque el umbral y la certificación difieren.
+  - Los sellos no se importan: los calcula el analizador (D23).
+- **Licencia:** la base de Open Food Facts es [ODbL](https://wiki.openfoodfacts.org/ODBL_License).
+  - Cada ficha importada muestra la atribución y el enlace al producto de origen.
+  - Si se distribuye una base derivada, sus mejoras deben compartirse con la misma licencia; conviene confirmarlo con un abogado antes de publicar datos.
+- Las fichas importadas nacen `provisorio`: las verifica la comunidad como a las demás.
+
+### D26 · Créditos y consentimiento en los escáneres con foto
+
+- **Quién paga:** una familia con suscripción en prueba o activa de la que quien escanea es integrante activo y no dependiente. Se elige, en este orden:
+  1. una familia que comparte con la persona escaneada;
+  2. la familia de la que quien escanea es titular;
+  3. la más antigua.
+  Sin ninguna, `402 suscripcion_no_habilitada`. Un dependiente no usa los créditos de la familia: el escaneo con foto lo hace quien lo cuida.
+- **Orden de los controles, antes de reservar créditos:** proveedor configurado, imagen válida, acceso a la historia, consentimiento para IA de la persona (`403 consentimiento_ia_requerido`) y familia que paga. Un pedido rechazado no reserva nada.
+- **Cobro real:**
+  - Se reservan 20 créditos (etiqueta) o 25 (plato) y se confirma lo que informa el proveedor (tokens y unidades) con la tarifa del modelo que respondió.
+  - Si la foto no sirve (etiqueta ilegible, sin comida) o la respuesta es inválida, la reserva se libera.
+- **Acceso:** basta con lectura de la historia, porque el escaneo no modifica la historia: el registro en el diario es un paso aparte (`registroSugerido`), que exige escritura.
+
+### D27 · Pendientes deliberados de nutrición
+
+| Pendiente | Nota |
+|---|---|
+| Tarifas de Bedrock | `facturacion.tarifas_ia` solo tiene las tarifas de desarrollo (`llm_demo`). En producción hacen falta filas para `ocr_etiqueta` y `vision_plato` con el proveedor `bedrock` y los modelos configurados (principal y de respaldo); sin ellas no se puede confirmar el consumo y la reserva queda sin cerrar. |
+| Prueba real del adaptador de visión | Se probó con un proveedor falso. Falta una llamada real a Bedrock y un set de evaluación con etiquetas y platos argentinos antes de cada cambio de modelo (ver arquitectura, stack). |
+| Revisión del diccionario | Por un profesional en nutrición (D22). |
+| Límite de tasa de los escáneres | Además de los créditos, un límite por persona (D10). |
+| Casos de sellos no modelados | Ver D23. |
+| Importación inicial de Open Food Facts | Correr el importador con el volcado completo y programar su actualización (D25). |
+| Moderación de abusos | Hoy cualquier usuario propone y vota. Con volumen, ponderar por reputación y permitir reportar fichas. |
+| Escaneo en la app | Lector de códigos de barras y cámara en React Native; el análisis por código funciona sin conexión si la app guarda las fichas. |

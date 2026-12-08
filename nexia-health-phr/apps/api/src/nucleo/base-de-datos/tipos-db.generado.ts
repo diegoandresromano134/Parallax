@@ -5,6 +5,14 @@
 
 import type { ColumnType } from "kysely";
 
+export type ArrayType<T> = ArrayTypeImpl<T> extends (infer U)[]
+  ? U[]
+  : ArrayTypeImpl<T>;
+
+export type ArrayTypeImpl<T> = T extends ColumnType<infer S, infer I, infer U>
+  ? ColumnType<S[], I[], U[]>
+  : T[];
+
 export type ClinicaCategoriaPatologia = "autoinmune" | "cardiovascular" | "digestiva" | "endocrina" | "metabolica" | "neurologica" | "otra" | "renal" | "respiratoria" | "salud_mental";
 
 export type ClinicaEstadoClinico = "confirmada" | "en_remision" | "resuelta" | "sospecha";
@@ -13,11 +21,15 @@ export type ClinicaEstadoEstudio = "disponible" | "pendiente_carga";
 
 export type ClinicaEstadoToma = "omitida" | "tomada";
 
+export type ClinicaMomentoComida = "almuerzo" | "cena" | "colacion" | "desayuno" | "merienda";
+
 export type ClinicaMotivoFinalizacion = "completado" | "decision_propia" | "efecto_adverso" | "indicacion_profesional" | "otro";
 
 export type ClinicaMotivoOmision = "efecto_adverso" | "indicacion_profesional" | "olvido" | "otro" | "sin_medicacion";
 
 export type ClinicaOrigenDato = "autodeclarado" | "importado" | "inferido_laboratorio" | "profesional";
+
+export type ClinicaOrigenRegistroNutricional = "codigo_barras" | "etiqueta" | "foto_plato" | "manual";
 
 export type ClinicaPrecisionFecha = "anio" | "dia" | "mes";
 
@@ -81,6 +93,18 @@ export type JsonValue = JsonArray | JsonObject | JsonPrimitive;
 
 export type Numeric = ColumnType<string, number | string, number | string>;
 
+export type NutricionCategoriaTermino = "azucar_agregado" | "cafeina" | "edulcorante" | "grasa_agregada" | "ingrediente" | "neutro" | "sodio_agregado";
+
+export type NutricionEstadoProducto = "provisorio" | "verificado";
+
+export type NutricionEstadoPropuesta = "aceptada" | "descartada" | "pendiente" | "rechazada";
+
+export type NutricionFuenteProducto = "comunidad" | "open_food_facts" | "semilla";
+
+export type NutricionOrigenPropuesta = "lectura_ia" | "manual";
+
+export type NutricionSello = "contiene_cafeina" | "contiene_edulcorantes" | "exceso_azucares" | "exceso_calorias" | "exceso_grasas_saturadas" | "exceso_grasas_totales" | "exceso_sodio";
+
 export type Timestamp = ColumnType<Date, Date | string, Date | string>;
 
 export type TrazabilidadResultadoAcceso = "denegado" | "permitido";
@@ -93,6 +117,26 @@ export interface ClinicaAvisosToma {
   avisado_en: Generated<Timestamp>;
   programada_para: Timestamp;
   tratamiento_id: string;
+}
+
+export interface ClinicaDiarioNutricional {
+  actualizado_en: Generated<Timestamp>;
+  cantidad: Numeric | null;
+  consumido_en: Timestamp;
+  creado_en: Generated<Timestamp>;
+  descripcion: string;
+  eliminado_en: Timestamp | null;
+  es_reservado: Generated<boolean>;
+  id: Generated<string>;
+  momento: ClinicaMomentoComida | null;
+  nota: string | null;
+  nutrientes: Generated<Json>;
+  origen: ClinicaOrigenRegistroNutricional;
+  paciente_id: string;
+  producto_id: string | null;
+  unidad: string | null;
+  version: Generated<number>;
+  zona_horaria: Generated<string>;
 }
 
 export interface ClinicaEstudios {
@@ -522,6 +566,78 @@ export interface NucleoOutboxEventos {
   ultimo_error: string | null;
 }
 
+export interface NutricionConfirmacionesProducto {
+  creado_en: Generated<Timestamp>;
+  origen: NutricionOrigenPropuesta;
+  producto_id: string;
+  usuario_id: string;
+  version: number;
+}
+
+export interface NutricionProductos {
+  actualizado_en: Generated<Timestamp>;
+  alergenos: Generated<string[]>;
+  confirmaciones: Generated<number>;
+  creado_en: Generated<Timestamp>;
+  es_liquido: Generated<boolean>;
+  estado: Generated<NutricionEstadoProducto>;
+  fuente: NutricionFuenteProducto;
+  fuente_id: string | null;
+  gtin: string;
+  id: Generated<string>;
+  ingredientes: string | null;
+  marca: string | null;
+  nombre: string;
+  nombre_normalizado: Generated<string>;
+  nutrientes: Generated<Json>;
+  porcion_cantidad: Numeric | null;
+  porcion_descripcion: string | null;
+  sellos: Generated<ArrayType<NutricionSello>>;
+  sin_tacc: Generated<boolean>;
+  trazas: Generated<string[]>;
+  version: Generated<number>;
+}
+
+export interface NutricionPropuestas {
+  actualizado_en: Generated<Timestamp>;
+  autor_usuario_id: string;
+  confianza_ia: Numeric | null;
+  creado_en: Generated<Timestamp>;
+  diferencias: Generated<string[]>;
+  estado: Generated<NutricionEstadoPropuesta>;
+  ficha: Json;
+  gtin: string;
+  id: Generated<string>;
+  observaciones: Generated<Json>;
+  origen: NutricionOrigenPropuesta;
+  producto_id: string | null;
+  resuelta_en: Timestamp | null;
+  version_base: number | null;
+  votos_a_favor: Generated<number>;
+  votos_en_contra: Generated<number>;
+}
+
+export interface NutricionTerminosIngrediente {
+  actualizado_en: Generated<Timestamp>;
+  categoria: NutricionCategoriaTermino;
+  creado_en: Generated<Timestamp>;
+  id: Generated<string>;
+  ingrediente: string | null;
+  nota: string | null;
+  oculto: Generated<boolean>;
+  termino: string;
+  termino_normalizado: Generated<string>;
+}
+
+export interface NutricionVotosPropuesta {
+  a_favor: boolean;
+  actualizado_en: Generated<Timestamp>;
+  creado_en: Generated<Timestamp>;
+  origen: Generated<NutricionOrigenPropuesta>;
+  propuesta_id: string;
+  usuario_id: string;
+}
+
 export interface TrazabilidadRegistroAccesos {
   accion: string;
   actor_usuario_id: string | null;
@@ -636,6 +752,7 @@ export interface VademecumPrincipiosDetalle {
 
 export interface DB {
   "clinica.avisos_toma": ClinicaAvisosToma;
+  "clinica.diario_nutricional": ClinicaDiarioNutricional;
   "clinica.estudios": ClinicaEstudios;
   "clinica.eventos_medicos": ClinicaEventosMedicos;
   "clinica.historial_cambios": ClinicaHistorialCambios;
@@ -662,6 +779,11 @@ export interface DB {
   "identidad.permisos_acceso": IdentidadPermisosAcceso;
   "identidad.usuarios": IdentidadUsuarios;
   "nucleo.outbox_eventos": NucleoOutboxEventos;
+  "nutricion.confirmaciones_producto": NutricionConfirmacionesProducto;
+  "nutricion.productos": NutricionProductos;
+  "nutricion.propuestas": NutricionPropuestas;
+  "nutricion.terminos_ingrediente": NutricionTerminosIngrediente;
+  "nutricion.votos_propuesta": NutricionVotosPropuesta;
   "trazabilidad.registro_accesos": TrazabilidadRegistroAccesos;
   "vademecum.clases": VademecumClases;
   "vademecum.componentes": VademecumComponentes;

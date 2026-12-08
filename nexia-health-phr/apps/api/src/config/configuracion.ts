@@ -60,10 +60,32 @@ export const esquemaConfiguracion = z
     /** Vigencia de las URLs firmadas de carga y descarga. */
     ALMACEN_URL_VIGENCIA_SEGUNDOS: z.coerce.number().int().min(60).max(900).default(300),
 
+    /**
+     * Proveedor de IA (Claude en Amazon Bedrock, dentro de la cuenta de AWS).
+     * Sin proveedor, las funciones con IA (lectura de etiquetas por foto,
+     * estimación de platos) responden 503 ia_no_configurada; el análisis
+     * determinista sigue funcionando.
+     */
+    IA_PROVEEDOR: z.enum(['ninguno', 'bedrock']).default('ninguno'),
+    IA_BEDROCK_REGION: textoOpcional,
+    IA_BEDROCK_MODELO: z.string().min(1).default('anthropic.claude-opus-5-5'),
+    /**
+     * Modelo que responde cuando el principal declina una solicitud (filtro de
+     * seguridad). Vacío: se informa el rechazo (422 ia_no_analizo_la_imagen).
+     * La tarifa de créditos se busca por el modelo que efectivamente respondió.
+     */
+    IA_BEDROCK_MODELO_RESPALDO: z
+      .string()
+      .optional()
+      .transform((valor) => (valor === undefined ? 'anthropic.claude-opus-4-8' : valor.trim() || undefined)),
+
     /** Tareas periódicas (vencimientos, reservas, purga de archivos). Una sola instancia las ejecuta por vez. */
     TAREAS_PROGRAMADAS: z.stringbool().default(true),
   })
   .superRefine((config, ctx) => {
+    if (config.IA_PROVEEDOR === 'bedrock' && !config.IA_BEDROCK_REGION) {
+      ctx.addIssue({ code: 'custom', path: ['IA_BEDROCK_REGION'], message: 'obligatoria con IA_PROVEEDOR=bedrock' });
+    }
     if (config.NODE_ENV !== 'production') {
       return;
     }

@@ -31,5 +31,18 @@ export const parentesco = z.enum([
   'otro',
 ]);
 
+/** GTIN-8, 12, 13 o 14 con dígito verificador GS1 (módulo 10), igual que vademecum.gtin_valido. */
+export function gtinValido(codigo: string): boolean {
+  if (!/^(\d{8}|\d{12,14})$/.test(codigo)) return false;
+  const suma = [...codigo.padStart(14, '0')].reduce((total, digito, i) => total + Number(digito) * (i % 2 === 0 ? 3 : 1), 0);
+  return suma % 10 === 0;
+}
+
+/** Código de barras de un producto (caja de un medicamento, envase de un alimento). */
+export const gtin = z
+  .string()
+  .regex(/^(\d{8}|\d{12,14})$/, 'GTIN de 8, 12, 13 o 14 dígitos')
+  .refine(gtinValido, 'dígito verificador incorrecto');
+
 /** Parámetro de ruta con un UUID. */
 export const conUuid = { schema: uuid };

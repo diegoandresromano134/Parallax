@@ -6,13 +6,13 @@ const OCULTAS = new Set(['paciente_id', 'clave_objeto']);
 const aCamel = (clave: string) => clave.replace(/_([a-z0-9])/g, (_, letra: string) => letra.toUpperCase());
 
 /**
- * Versiones de un evento, estudio o tratamiento, de la más nueva a la más vieja, con quién
+ * Versiones de un evento, estudio, tratamiento o registro del diario nutricional, de la más nueva a la más vieja, con quién
  * hizo cada cambio. RLS limita el historial a quien tiene control pleno.
  */
 export async function historialDe(
   trx: Trx,
   pacienteId: string,
-  tabla: 'eventos_medicos' | 'estudios' | 'tratamientos',
+  tabla: 'eventos_medicos' | 'estudios' | 'tratamientos' | 'diario_nutricional',
   registroId: string,
 ) {
   const filas = await trx

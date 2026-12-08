@@ -1,10 +1,11 @@
 # Nexia Health PHR · Arquitectura
 
-> Estado (iteración 4):
+> Estado (iteración 5):
 > - **Módulo A** completo: registro, familias, dependientes, invitaciones, emancipación, permisos de acceso, consentimientos, suscripciones y créditos con Mercado Pago.
 > - **Módulo B** completo: toggles de cronicidad con motor de reglas, eventos médicos y repositorio de estudios en S3 con URLs firmadas (sección 6).
 > - **Módulo C** completo: buscador del vademécum, tratamientos con alarmas, tomas y adherencia, y motor de interacciones (sección 7). El catálogo de interacciones es una semilla a validar y el vademécum oficial todavía no se importa (D16, D20).
-> - Módulos D–F: estructura creada.
+> - **Módulo D** completo: analizador de etiquetas con sellos y azúcares ocultos, escáneres de etiquetas y platos con IA, base nutricional comunitaria y diario nutricional (sección 8). El diccionario de ingredientes es una base a revisar por un profesional (D22, D27).
+> - Módulos E–F: estructura creada.
 >
 > Decisiones de producto y pendientes: [decisiones.md](decisiones.md).
 
@@ -58,7 +59,7 @@ Ecosistema: API (NestJS + PostgreSQL), app móvil (React Native), portal web (Re
 
 ## 4. Modelo de datos de los módulos A y B
 
-El del módulo C está en la sección 7.
+El del módulo C está en la sección 7 y el del D, en la 8.
 
 ### Decisiones
 
@@ -114,6 +115,7 @@ erDiagram
 | `0008_consentimientos_vigentes_y_eventos.sql` | Consentimientos re-otorgables tras revocarlos; evento `identidad.invitacion.creada` en el outbox |
 | `0009_historia_clinica.sql` | Módulo B: `patologias.reglas`, `eventos_medicos`, `estudios`, `historial_cambios`, RLS, cupo de almacenamiento y purga de archivos |
 | `0010_medicacion.sql` | Módulo C: esquema `vademecum` (clases, principios, medicamentos, componentes, interacciones), `tratamientos`, `tramos_pauta`, `tomas`, agenda, avisos de tomas sin registrar, RLS |
+| `0011_nutricion.sql` | Módulo D: esquema `nutricion` (diccionario de ingredientes, `productos`, `confirmaciones_producto`, `propuestas`, `votos_propuesta`), `diario_nutricional`, RLS |
 
 ## 5. API del núcleo de usuarios
 
@@ -336,7 +338,125 @@ erDiagram
 
 `…` = `/historias/:usuarioId`. Quien no ve datos reservados no ve los tratamientos reservados ni sus tomas, y no puede crearlos (`403 sin_acceso_a_datos_reservados`).
 
-## 8. Estructura del repositorio
+## 8. Módulo D · Motor metabólico y nutricional
+
+### Principio
+
+Lo que decide (ingredientes a evitar, azúcares ocultos, sellos, límites diarios) es **determinístico**: `analizador-etiquetas.ts` y `estimador-platos.ts` son funciones puras que cruzan una ficha con las restricciones del motor de reglas (toggles del módulo B y medicación del C). La IA solo **lee** una etiqueta o **estima** un plato, y no recibe datos de la persona (D21).
+
+| Camino | Entrada | IA y créditos |
+|---|---|---|
+| Código de barras | `gtin` o `productoId` de la base nutricional | No |
+| Ficha transcripta | nutrientes, ingredientes, alérgenos y sellos que la persona carga a mano | No |
+| Foto de la etiqueta | imagen (y `?gtin=` opcional) | Sí: `ocr_etiqueta`, con el consentimiento `procesamiento_ia` de la persona |
+| Foto del plato | imagen | Sí: `vision_plato`, con el mismo consentimiento |
+
+### Analizador de etiquetas
+
+- **Diccionario de ingredientes** (`nutricion.terminos_ingrediente`, semilla de 190 términos, a revisar por un profesional: D22). Cubre:
+  - los ingredientes de las reglas del motor (gluten, lactosa, alcohol, pomelo…);
+  - azúcares agregados, con la marca `oculto` para los que no dicen "azúcar" (dextrosa, jarabe de maíz de alta fructosa, maltodextrina…);
+  - edulcorantes, cafeína, sal y grasas agregadas;
+  - frases neutras que no deben leerse como otra cosa ("sin gluten", "harina de arroz").
+- **Lectura de la lista:** palabras completas, sin acentos, con el término más largo primero ("harina de arroz" gana sobre "harina"); los códigos INS/E se normalizan. La declaración de trazas ("puede contener…") se separa de la lista.
+- **Cruce con la persona:**
+
+| Alerta | Nivel |
+|---|---|
+| `contiene_ingrediente_evitado` | `evitar` |
+| `trazas_de_ingrediente_evitado` | `evitar` si la regla incluye trazas (celiaquía), si no `info` |
+| `sin_certificacion_sin_tacc` | `precaucion`: con celiaquía, sin gluten detectado pero sin el logo "Sin TACC" (Ley 26.588) |
+| `puede_contener_lactosa` · `probable_ingrediente_evitado` | `precaucion`: alérgeno declarado sin lista de ingredientes · ingrediente probable en un plato |
+| `sin_lista_de_ingredientes` | `precaucion` |
+| `supera_limite_diario` · `aporte_alto_limite_diario` | `evitar`: una porción supera el límite diario · `precaucion`: aporta el 25 % o más |
+| `nutriente_vigilado_en_exceso` | `precaucion` |
+| `azucares_ocultos` | `precaucion` si alguna regla limita o vigila el azúcar, si no `info` |
+| `contiene_edulcorantes` · `contiene_cafeina` · `sellos_no_coinciden` | `info` |
+
+- **Sellos:** se calculan con la Tabla 1 del Decreto 151/2022 y los criterios del manual de ANMAT: cada nutriente se evalúa solo si se agregó (D23). Se comparan con los impresos en el envase.
+- **Veredicto:** `evitar`, `precaucion` o `apto`, con cada alerta, su motivo (`patologias`, `medicamentos`) y el aporte por porción frente a cada límite diario. Informa: no prohíbe ni prescribe.
+
+### Escáneres con IA
+
+```mermaid
+sequenceDiagram
+  participant App
+  participant API
+  participant Creditos as Créditos IA
+  participant IA as Proveedor de visión
+  App->>API: POST …/nutricion/etiquetas (foto)
+  API->>API: depura la imagen (sin EXIF/GPS), acceso, consentimiento IA, familia que paga
+  API->>Creditos: reserva (solicitud_id)
+  API->>IA: imagen + instrucciones fijas + JSON Schema (sin datos de la persona)
+  IA-->>API: lectura estructurada con confianza
+  API->>Creditos: confirma lo que informó el proveedor (o libera si la foto no sirve)
+  API->>API: ficha → analizador con las reglas de la persona
+  API->>API: aporte a la base comunitaria (sin bloquear la respuesta)
+  API-->>App: lectura, análisis, aporte y créditos cobrados
+```
+
+- **Puerto `ProveedorVision`** (`integraciones/vision/`): adaptador Bedrock con salida estructurada (JSON Schema) y validación posterior con Zod. Sin proveedor configurado responde `503 ia_no_configurada`.
+- **Imagen depurada:** JPEG, PNG o WebP de hasta 5 MB. Se quitan EXIF (con la ubicación), XMP y comentarios sin recomprimir; otro formato es `422 imagen_formato_no_admitido`.
+- **Etiqueta:** la IA transcribe nombre, código de barras, tabla nutricional (por 100 g/ml o por porción), ingredientes, alérgenos, sellos y logo, con un nivel de confianza. Si se conoce el producto, la ficha de la base completa lo que no se vio en la foto. Una etiqueta ilegible es `422 etiqueta_ilegible` y no cobra.
+- **Plato:** la IA identifica los componentes y estima porciones y nutrientes **como rangos**. La API marca los ingredientes probables que la persona evita y compara el rango con sus límites. Propone reemplazos (sin ingredientes evitados) y devuelve un `registroSugerido` para el diario. Siempre avisa (`estimacion_aproximada`) que la estimación no sirve para calcular insulina (riesgo 7). Una foto sin comida es `422 imagen_sin_comida` y no cobra.
+- **Créditos:** los paga una familia con suscripción vigente de la que el actor es integrante (D26); sin ella, `402 suscripcion_no_habilitada`.
+
+### Base nutricional comunitaria
+
+- **Fichas** (`nutricion.productos`): una por código de barras (EAN-13 y su forma GTIN-14 son el mismo producto). Cada ficha guarda:
+  - nutrientes por 100 g o 100 ml, porción, ingredientes, alérgenos, trazas, sellos y logo "Sin TACC";
+  - su fuente: `semilla`, `open_food_facts` o `comunidad`;
+  - una versión.
+- **Estados:** una ficha nace `provisorio` y pasa a `verificado` con dos confirmaciones de personas distintas. Cambiarla abre una versión nueva y la vuelve a `provisorio`.
+- **Propuestas** de alta o corrección: manuales o surgidas de una lectura con IA. Se resuelven con votos (D24).
+  - Con dos a favor y más a favor que en contra, se aceptan; la ficha cambia y el autor y quienes votaron a favor quedan como confirmaciones.
+  - Si la ficha cambió mientras tanto, la propuesta se descarta.
+- **Lectura de la etiqueta como aporte:** si coincide con la ficha vigente, confirma; si la mejora, propone; si es la primera, da el alta. Solo con confianza ≥ 0,7 y sin incoherencias graves (energía que no cierra con los macronutrientes, azúcares que superan los carbohidratos…).
+- **Open Food Facts:** `npm run db:importar-off` importa productos argentinos desde el volcado JSONL o por código, con atribución ODbL en cada ficha (D25).
+
+### Diario nutricional
+
+- `clinica.diario_nutricional`: qué, cuándo (`consumido_en` y zona horaria), momento (`desayuno`…`colacion`) y origen (`manual`, `codigo_barras`, `etiqueta`, `foto_plato`).
+- **Nutrientes como rango** (`{min, max}`; si es exacto, iguales), porque las estimaciones por foto lo son.
+  - Con `productoId` y una cantidad (g, ml, porciones o unidades), la API calcula los nutrientes con la ficha y no se editan a mano (`422 nutrientes_calculados_del_producto`).
+- Datos reservados, historial de versiones con autor, bloqueo optimista y baja lógica, como eventos y tratamientos.
+- **Resumen diario:** totales del día (en la fecha local de la zona) frente a los límites diarios de la persona. Cada límite trae su estado: `dentro`, `cerca` (≥ 80 %), `posible_exceso` (el máximo del rango lo supera) o `excedido`. También trae los nutrientes vigilados.
+
+### Modelo
+
+```mermaid
+erDiagram
+  TERMINOS_INGREDIENTE }o..o{ PRODUCTOS : "lee la lista (en memoria)"
+  PRODUCTOS ||--o{ CONFIRMACIONES_PRODUCTO : "confirma una versión"
+  PRODUCTOS |o--o{ PROPUESTAS : "corrección (o alta sin producto)"
+  PROPUESTAS ||--o{ VOTOS_PROPUESTA : votos
+  PACIENTES ||--o{ DIARIO_NUTRICIONAL : registra
+  PRODUCTOS |o--o{ DIARIO_NUTRICIONAL : "calculado con la ficha"
+  DIARIO_NUTRICIONAL ||--o{ HISTORIAL_CAMBIOS : versiona
+```
+
+El esquema `nutricion` no tiene datos de salud: fichas, propuestas y votos de cualquier usuario, sin RLS de paciente. El diario está en `clinica`, con la misma matriz de RLS que eventos y tratamientos.
+
+### API
+
+| Método y ruta | Quién | Qué hace |
+|---|---|---|
+| `GET /nutricion/productos?gtin=` · `?q=` | Usuario | Ficha por código de barras o búsqueda por nombre y marca (≥ 2 letras, tolera errores de tipeo) |
+| `GET /nutricion/productos/:id` | Usuario | Ficha con su estado, versión y atribución |
+| `POST /nutricion/productos/:id/confirmaciones` | Usuario | Confirma la versión vigente (`version` → `409 conflicto_de_version`) |
+| `POST /nutricion/propuestas` · `GET /nutricion/propuestas?gtin=` | Usuario | Propone un alta o una corrección · propuestas pendientes de otros |
+| `POST /nutricion/propuestas/:id/votos` | Usuario | Vota (`aFavor`); la propia no se vota (`422 propuesta_propia`) |
+| `POST …/nutricion/analisis` | Lectura | Análisis personalizado por `gtin`, `productoId` o `ficha` (sin IA) |
+| `POST …/nutricion/etiquetas?gtin=` | Lectura | Foto de la etiqueta (`multipart`, campo `imagen`): lectura, análisis y aporte a la base |
+| `POST …/nutricion/platos` | Lectura | Foto del plato: estimación en rangos, alertas, reemplazos y registro sugerido |
+| `GET …/diario-nutricional?desde=&hasta=` · `POST` | Lectura · escritura | Registros (ventana ≤ 31 días) · alta |
+| `GET …/diario-nutricional/resumen?fecha=` | Lectura | Totales del día frente a límites y nutrientes vigilados |
+| `GET` · `PATCH` · `DELETE …/diario-nutricional/:id` | Lectura · escritura | Detalle, corrección (`version`), eliminación lógica |
+| `GET …/diario-nutricional/:id/historial` | Control pleno | Versiones con autor |
+
+`…` = `/historias/:usuarioId`. Los escáneres con foto, además, requieren el consentimiento para IA de la persona (`403 consentimiento_ia_requerido`) y que quien escanea integre una familia con suscripción, que paga los créditos (`402 suscripcion_no_habilitada`, D26). Quien no ve datos reservados no ve los registros reservados del diario ni puede crearlos.
+
+## 9. Estructura del repositorio
 
 ```
 nexia-health-phr/
@@ -351,11 +471,11 @@ nexia-health-phr/
 apps/api/
 ├── db/
 │   ├── migraciones/                 SQL versionado e inmutable
-│   ├── semillas/                    patologías y vademécum de referencia (+ desarrollo/: planes, tarifas y medicamentos demo)
+│   ├── semillas/                    patologías, vademécum y diccionario de ingredientes (+ desarrollo/: planes, tarifas, medicamentos y alimentos demo)
 │   ├── pruebas/                     pruebas SQL (una base aislada por archivo)
 │   └── docker/                      roles para el contenedor local
-├── scripts/                         migrar.mts + lib/migrador.mts (checksums, advisory lock)
-├── test/                            e2e con node:test: IdP falso, base efímera, pagos y almacenamiento falsos
+├── scripts/                         migrar.mts + lib/migrador.mts (checksums, advisory lock) · importar-open-food-facts.mts
+├── test/                            e2e con node:test: IdP falso, base efímera, pagos, almacenamiento y visión falsos
 └── src/
     ├── main.ts · aplicacion.ts · app.module.ts
     ├── config/                      variables de entorno validadas con Zod
@@ -372,15 +492,15 @@ apps/api/
     │   ├── facturacion/      (A)    planes, suscripciones, pagos, créditos de IA
     │   ├── historia-clinica/ (B)    toggles y motor de reglas, eventos médicos, estudios, registro de accesos
     │   ├── medicacion/       (C)    vademécum, tratamientos, agenda y tomas, adherencia, motor de interacciones
-    │   ├── nutricion/        (D)
+    │   ├── nutricion/        (D)    analizador de etiquetas, escáneres con IA, base comunitaria, diario nutricional
     │   ├── biometria/        (E)
     │   └── laboratorio/      (F)
-    └── integraciones/               puertos y adaptadores: almacenamiento/ (S3) cifrado/ pagos/ llm/ ocr/ notificaciones/
+    └── integraciones/               puertos y adaptadores: almacenamiento/ (S3) cifrado/ pagos/ llm/ ocr/ vision/ (Bedrock) notificaciones/
 ```
 
-## 9. Próximos pasos
+## 10. Próximos pasos
 
-1. **Módulo D:** escáner nutricional. Usará `MotorReglasService`, que ya combina toggles y medicación.
+1. **Módulo E:** IoT y biometría. Las alertas predictivas usarán el motor de reglas y, para la glucemia, el diario nutricional.
 2. **Transversal:**
    - relay del outbox y notificaciones: push (FCM/APNs) de tomas sin registrar, email de invitación, avisos de créditos y de mora;
    - id de correlación;
@@ -390,6 +510,8 @@ apps/api/
    - pruebas de Mercado Pago contra el sandbox;
    - pruebas del adaptador S3 contra un bucket real (firma y checksum);
    - CI con PostgreSQL de servicio (`npm run db:pruebas` + `npm test`);
-   - límites de tasa.
+   - límites de tasa (en particular, de los escáneres con IA);
+   - tarifas de IA de los modelos de Bedrock y una prueba real del adaptador de visión (D27).
 4. **Medicación:** importador del vademécum oficial y validación del catálogo de interacciones (D16).
-5. Pendientes de producto: ver [decisiones.md](decisiones.md), D10 (núcleo), D15 (historia clínica) y D20 (medicación).
+5. **Nutrición:** revisión profesional del diccionario de ingredientes (D22) e importación inicial de Open Food Facts (D25).
+6. Pendientes de producto: ver [decisiones.md](decisiones.md), D10 (núcleo), D15 (historia clínica), D20 (medicación) y D27 (nutrición).

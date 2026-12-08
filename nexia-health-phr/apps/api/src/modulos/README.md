@@ -9,7 +9,7 @@ Un módulo NestJS por contexto de dominio. Cada uno es dueño de sus tablas y so
 | `facturacion/` | **A** · Planes, suscripciones (Mercado Pago), paquetes de créditos, créditos de IA | Completo; `CreditosIaService` listo para los módulos de IA |
 | `historia-clinica/` | **B** · Toggles de cronicidad y motor de reglas, eventos médicos, repositorio de estudios, registro de accesos | Completo; exporta `AccesoHistoria`, `MotorReglasService` y `CatalogoPatologias` para C–F |
 | `medicacion/` | **C** · Vademécum, tratamientos, agenda y tomas, adherencia, motor de interacciones | Completo; aporta la medicación vigente al motor de reglas (`FuenteMedicacion`) |
-| `nutricion/` | **D** · OCR de etiquetas, visión de platos, diario nutricional | Pendiente |
+| `nutricion/` | **D** · Analizador de etiquetas, escáneres de etiquetas y platos con IA, base nutricional comunitaria, diario nutricional | Completo; usa `MotorReglasService` (toggles y medicación) y `CreditosIaService` |
 | `biometria/` | **E** · Registros manuales e IoT, alertas predictivas | Pendiente |
 | `laboratorio/` | **F** · OCR de informes, parseo con LLM, series históricas | Pendiente |
 

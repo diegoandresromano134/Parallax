@@ -29,6 +29,8 @@ export interface Cliente {
   put<T = any>(ruta: string, cuerpo?: unknown): Promise<Respuesta<T>>;
   patch<T = any>(ruta: string, cuerpo?: unknown): Promise<Respuesta<T>>;
   delete<T = any>(ruta: string): Promise<Respuesta<T>>;
+  /** multipart/form-data con un archivo (o sin ninguno, para probar el error). */
+  postArchivo<T = any>(ruta: string, archivo?: { datos: Buffer; tipo: string; nombre?: string; campo?: string }): Promise<Respuesta<T>>;
 }
 
 export interface Reclamos {
@@ -139,11 +141,12 @@ export async function crearEntorno(opciones: { sobrescribir?: Array<{ token: unk
       const pedir = async (metodo: string, ruta: string, cuerpo?: unknown, extra: Record<string, string> = {}) => {
         const encabezados: Record<string, string> = { ...extra };
         if (reclamos) encabezados.authorization = `Bearer ${await firmar(reclamos)}`;
-        if (cuerpo !== undefined) encabezados['content-type'] = 'application/json';
+        const esFormulario = cuerpo instanceof FormData;
+        if (cuerpo !== undefined && !esFormulario) encabezados['content-type'] = 'application/json';
         const respuesta = await fetch(`${url}${ruta}`, {
           method: metodo,
           headers: encabezados,
-          body: cuerpo === undefined ? undefined : JSON.stringify(cuerpo),
+          body: cuerpo === undefined ? undefined : esFormulario ? cuerpo : JSON.stringify(cuerpo),
         });
         const texto = await respuesta.text();
         return { estado: respuesta.status, cuerpo: texto ? JSON.parse(texto) : undefined, encabezados: respuesta.headers };
@@ -154,6 +157,15 @@ export async function crearEntorno(opciones: { sobrescribir?: Array<{ token: unk
         put: (ruta, cuerpo) => pedir('PUT', ruta, cuerpo),
         patch: (ruta, cuerpo) => pedir('PATCH', ruta, cuerpo),
         delete: (ruta) => pedir('DELETE', ruta),
+        postArchivo: (ruta, archivo) => {
+          const formulario = new FormData();
+          if (archivo) {
+            formulario.append(archivo.campo ?? 'imagen', new Blob([archivo.datos], { type: archivo.tipo }), archivo.nombre ?? 'foto');
+          } else {
+            formulario.append('otro', 'sin archivo');
+          }
+          return pedir('POST', ruta, formulario);
+        },
       };
     },
     async sql(texto, valores) {
