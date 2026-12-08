@@ -79,6 +79,17 @@ export const esquemaConfiguracion = z
       .optional()
       .transform((valor) => (valor === undefined ? 'anthropic.claude-opus-4-8' : valor.trim() || undefined)),
 
+    /**
+     * Identificadores de las apps de Nexia (bundle de iOS, paquete de Android),
+     * separados por comas. Lo que esas apps escribieron en Apple Salud o
+     * Health Connect se descarta al sincronizar: ya está guardado con su
+     * origen real (carga manual o equipo Bluetooth).
+     */
+    BIOMETRIA_APPS_PROPIAS: z
+      .string()
+      .default('')
+      .transform((valor) => valor.split(',').map((a) => a.trim()).filter(Boolean)),
+
     /** Tareas periódicas (vencimientos, reservas, purga de archivos). Una sola instancia las ejecuta por vez. */
     TAREAS_PROGRAMADAS: z.stringbool().default(true),
   })

@@ -15,6 +15,9 @@ export function configurarAplicacion(app: NestExpressApplication): NestExpressAp
   app.set('trust proxy', 'loopback, uniquelocal');
 
   app.use(helmet());
+  // Los lotes de sincronización de biometría (hasta 500 muestras) superan los
+  // 100 kB que acepta Express por defecto.
+  app.useBodyParser('json', { limit: '1mb' });
   app.enableCors({ origin: config.get('CORS_ORIGENES', { infer: true }), credentials: false });
   app.setGlobalPrefix('v1', { exclude: ['monitoreo/vivo', 'monitoreo/listo'] });
   app.useGlobalPipes(crearPipeValidacion());

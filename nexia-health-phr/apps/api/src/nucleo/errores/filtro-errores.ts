@@ -65,6 +65,8 @@ const DUPLICADOS: Record<string, string> = {
   propuestas_pendiente_autor_uq: 'propuesta_pendiente_existente',
   // Dos altas simultáneas del mismo código de barras.
   productos_gtin_uq: 'producto_existente',
+  // El equipo Bluetooth ya está vinculado a la historia.
+  dispositivos_biometricos_identificador_uq: 'dispositivo_ya_vinculado',
 };
 
 @Catch()

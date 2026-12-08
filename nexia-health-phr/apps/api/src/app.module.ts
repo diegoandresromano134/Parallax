@@ -6,6 +6,7 @@ import { AlmacenamientoModule } from './integraciones/almacenamiento/almacenamie
 import { CifradoModule } from './integraciones/cifrado/cifrado.module.js';
 import { PagosModule } from './integraciones/pagos/pagos.module.js';
 import { VisionModule } from './integraciones/vision/vision.module.js';
+import { BiometriaModule } from './modulos/biometria/biometria.module.js';
 import { CuentasModule } from './modulos/cuentas/cuentas.module.js';
 import { FacturacionModule } from './modulos/facturacion/facturacion.module.js';
 import { FamiliasModule } from './modulos/familias/familias.module.js';
@@ -37,7 +38,9 @@ import { TareasModule } from './nucleo/tareas/tareas.module.js';
     MedicacionModule,
     // Módulo D · motor metabólico y nutricional
     NutricionModule,
-    // Módulos E-F: biometria, laboratorio
+    // Módulo E · IoT y biometría
+    BiometriaModule,
+    // Módulo F: laboratorio
   ],
   controllers: [MonitoreoController],
   providers: [{ provide: APP_GUARD, useClass: GuardAutenticacion }],

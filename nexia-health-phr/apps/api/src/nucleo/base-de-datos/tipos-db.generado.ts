@@ -23,9 +23,13 @@ export type ClinicaEstadoToma = "omitida" | "tomada";
 
 export type ClinicaMomentoComida = "almuerzo" | "cena" | "colacion" | "desayuno" | "merienda";
 
+export type ClinicaMotivoBajaBiometrica = "origen" | "usuario";
+
 export type ClinicaMotivoFinalizacion = "completado" | "decision_propia" | "efecto_adverso" | "indicacion_profesional" | "otro";
 
 export type ClinicaMotivoOmision = "efecto_adverso" | "indicacion_profesional" | "olvido" | "otro" | "sin_medicacion";
+
+export type ClinicaOrigenBiometrico = "bluetooth" | "health_connect" | "healthkit" | "manual";
 
 export type ClinicaOrigenDato = "autodeclarado" | "importado" | "inferido_laboratorio" | "profesional";
 
@@ -33,9 +37,13 @@ export type ClinicaOrigenRegistroNutricional = "codigo_barras" | "etiqueta" | "f
 
 export type ClinicaPrecisionFecha = "anio" | "dia" | "mes";
 
+export type ClinicaServicioBluetooth = "balanza" | "composicion_corporal" | "frecuencia_cardiaca" | "glucosa" | "presion_arterial" | "termometro";
+
 export type ClinicaSeveridad = "leve" | "moderada" | "severa";
 
 export type ClinicaSexoBiologico = "femenino" | "intersexual" | "masculino" | "no_informado";
+
+export type ClinicaTipoBiometrico = "frecuencia_cardiaca" | "frecuencia_cardiaca_reposo" | "glucemia" | "grasa_corporal" | "imc" | "masa_magra" | "masa_muscular" | "pasos" | "peso" | "presion_arterial" | "saturacion_oxigeno" | "temperatura";
 
 export type ClinicaTipoEstudio = "certificado" | "imagen" | "informe" | "laboratorio" | "otro" | "receta";
 
@@ -137,6 +145,24 @@ export interface ClinicaDiarioNutricional {
   unidad: string | null;
   version: Generated<number>;
   zona_horaria: Generated<string>;
+}
+
+export interface ClinicaDispositivosBiometricos {
+  actualizado_en: Generated<Timestamp>;
+  creado_en: Generated<Timestamp>;
+  desvinculado_en: Timestamp | null;
+  fabricante: string | null;
+  firmware: string | null;
+  id: Generated<string>;
+  identificador_local: string | null;
+  modelo: string | null;
+  nombre: string;
+  numero_serie: string | null;
+  paciente_id: string;
+  servicio: ClinicaServicioBluetooth;
+  ultima_lectura_en: Timestamp | null;
+  ultima_secuencia: number | null;
+  usuario_equipo: number | null;
 }
 
 export interface ClinicaEstudios {
@@ -251,6 +277,30 @@ export interface ClinicaPerfilCronicidadHistorial {
   perfil_cronicidad_id: string;
   registrado_en: Generated<Timestamp>;
   version: number;
+}
+
+export interface ClinicaRegistrosBiometricos {
+  actualizado_en: Generated<Timestamp>;
+  creado_en: Generated<Timestamp>;
+  detalle: Generated<Json>;
+  dispositivo_id: string | null;
+  duplicado_de: string | null;
+  eliminado_en: Timestamp | null;
+  es_reservado: Generated<boolean>;
+  fuente: Generated<Json>;
+  id: Generated<string>;
+  medido_en: Timestamp;
+  medido_hasta: Timestamp | null;
+  motivo_baja: ClinicaMotivoBajaBiometrica | null;
+  nota: string | null;
+  origen: ClinicaOrigenBiometrico;
+  origen_id: string | null;
+  paciente_id: string;
+  tipo: ClinicaTipoBiometrico;
+  valor: Numeric;
+  valor_secundario: Numeric | null;
+  version: Generated<number>;
+  zona_horaria: Generated<string>;
 }
 
 export interface ClinicaTomas {
@@ -753,6 +803,7 @@ export interface VademecumPrincipiosDetalle {
 export interface DB {
   "clinica.avisos_toma": ClinicaAvisosToma;
   "clinica.diario_nutricional": ClinicaDiarioNutricional;
+  "clinica.dispositivos_biometricos": ClinicaDispositivosBiometricos;
   "clinica.estudios": ClinicaEstudios;
   "clinica.eventos_medicos": ClinicaEventosMedicos;
   "clinica.historial_cambios": ClinicaHistorialCambios;
@@ -760,6 +811,7 @@ export interface DB {
   "clinica.patologias": ClinicaPatologias;
   "clinica.perfil_cronicidad": ClinicaPerfilCronicidad;
   "clinica.perfil_cronicidad_historial": ClinicaPerfilCronicidadHistorial;
+  "clinica.registros_biometricos": ClinicaRegistrosBiometricos;
   "clinica.tomas": ClinicaTomas;
   "clinica.tramos_pauta": ClinicaTramosPauta;
   "clinica.tratamientos": ClinicaTratamientos;
