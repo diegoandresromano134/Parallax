@@ -21,6 +21,7 @@
     'chevron-left': '<path d="M15 6l-6 6 6 6"/>',
     'chevron-right': '<path d="M9 6l6 6-6 6"/>',
     'chevron-down': '<path d="M6 9l6 6 6-6"/>',
+    'chevron-up': '<path d="M6 15l6-6 6 6"/>',
     external: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
     eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.01"/>',
