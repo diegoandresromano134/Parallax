@@ -226,7 +226,7 @@
       const grupo = (g, fict, guion) => {
         const conv = Object.assign({ id: `grp_demo_${g.icono}`, tipo: 'grupo', seq: 0, creadoEn: iso(60 * 24 * 20), creadoPor: idRol('admin') }, g, { miembros: todosRoles.concat(fict.map((f) => ({ userId: f, rol: 'miembro' }))) });
         db.convs[conv.id] = conv;
-        agregar(db, conv, { autor: idRol('admin'), tipo: 'sistema', texto: `Dirección (demo) creó el grupo «${conv.nombre}»` }, iso(60 * 24 * 20));
+        agregar(db, conv, { autor: idRol('admin'), tipo: 'sistema', texto: `Diego Andrés Romano creó el grupo «${conv.nombre}»` }, iso(60 * 24 * 20));
         guion.forEach(([autor, texto, min, clave]) => {
           const a = clave ? adj(clave, autor) : null;
           if (a) db.adjuntos[a.id].conv = conv.id;

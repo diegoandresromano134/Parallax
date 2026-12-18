@@ -202,10 +202,10 @@ function crearFirmas(o) {
   async function api(req, res, url, ruta, user) {
     if (ruta === 'clave' && req.method === 'GET') {
       const k = claves[user.id];
-      return json(res, 200, { firmaMedica: modelo.firmaMedica(user.rol), firmaAuditoria: modelo.firmaAuditoria(user.rol), tiene: !!k, huella: k ? k.huella : null, matricula: k ? k.matricula : '', nombre: k ? k.nombre : '', creada: k ? k.creada : null });
+      return json(res, 200, { firmaMedica: modelo.firmaMedica(user.rol), firmaAuditoria: modelo.firmaAuditoria(user.rol), firmaOverride: modelo.firmaOverride(user.rol), tiene: !!k, huella: k ? k.huella : null, matricula: k ? k.matricula : '', nombre: k ? k.nombre : '', creada: k ? k.creada : null });
     }
     if (ruta === 'clave' && req.method === 'POST') {
-      if (!modelo.tieneFirma(user.rol)) throw err(403, 'Tu rol no firma documentos: tienen firma el Director o Médico Auditor y las auditoras de Fichas.');
+      if (!modelo.tieneFirma(user.rol)) throw err(403, 'Tu rol no firma documentos: tienen firma el Director o Médico Auditor, las auditoras de Fichas y el Administrador Principal (override).');
       const b = await readJsonBody(req, 8 * 1024);
       const pin = String(b.pin || '');
       if (pin.length < 6) throw err(400, 'El PIN de firma tiene que tener al menos 6 caracteres.');

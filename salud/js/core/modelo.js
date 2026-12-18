@@ -54,9 +54,9 @@
       colecciones: ['consultasTele', 'registrosSalud']
     },
     ventas: {
-      nombre: 'Ventas y auditoría de Fichas',
+      nombre: 'Módulo Comercial: Fichas y auditoría',
       corto: 'Ventas',
-      colecciones: ['fichas', 'listaNegra', 'firmasFicha', 'normativa', 'eventos']
+      colecciones: ['fichas', 'listaNegra', 'firmasFicha', 'normativa', 'eventos', 'motivosFicha']
     },
     comercial: {
       nombre: 'Comercial, CRM y afiliados',
@@ -80,7 +80,7 @@
     // Registro de llamadas del asistente telefónico y registros de salud del afiliado (con su consentimiento)
     'llamadas', 'registrosSalud', 'consultasTele',
     // Fichas de venta: todo cambio pasa por el embudo del servidor (fases, firmas, lista negra)
-    'fichas', 'listaNegra', 'firmasFicha', 'normativa', 'eventos'];
+    'fichas', 'listaNegra', 'firmasFicha', 'normativa', 'eventos', 'motivosFicha'];
 
   /** Colecciones del legajo: solo las modifica Recursos humanos. */
   const LEGAJO = ['personal', 'ausencias', 'legales'];
@@ -115,12 +115,13 @@
   const ROLES = {
     admin: {
       nombre: 'Dirección y administración',
-      descripcion: 'Acceso total: finanzas, recursos humanos, prestacional, comercial, usuarios y configuración. Ve los legajos completos; los modifica Recursos humanos. Ve las firmas médicas, pero firma solo el Director médico.',
+      descripcion: 'Acceso total: finanzas, recursos humanos, prestacional, comercial, usuarios y configuración. Ve los legajos completos; los modifica Recursos humanos. Ve las firmas médicas, pero firma solo el Director médico. Como Administrador Principal edita el catálogo de motivos de las Fichas y puede aprobar una Ficha en lugar del Médico Auditor (override), con su firma.',
       modulos: ['finanzas', 'personal', 'prestacional', 'comercial', 'direccionMedica', 'legal', 'telemedicina', 'ventas'],
       escritura: true,
       configuracion: true,
       legajos: 'ver',
-      salud: true
+      salud: true,
+      firmaOverride: true
     },
     contable: {
       nombre: 'Contabilidad y finanzas',
@@ -219,7 +220,9 @@
   const firmaMedica = (rol) => { const r = rolDe(rol); return !!r && !!r.firmaMedica && r.escritura; };
   /** ¿Tiene clave de firma propia (Ed25519 con PIN)? Director/Médico Auditor y auditoras de Fichas. */
   const firmaAuditoria = (rol) => { const r = rolDe(rol); return !!r && !!r.firmaAuditoria && r.escritura; };
-  const tieneFirma = (rol) => firmaMedica(rol) || firmaAuditoria(rol);
+  /** ¿Puede aprobar una Ficha en lugar del Médico Auditor (override gerencial del Administrador Principal)? */
+  const firmaOverride = (rol) => { const r = rolDe(rol); return !!r && !!r.firmaOverride && r.escritura; };
+  const tieneFirma = (rol) => firmaMedica(rol) || firmaAuditoria(rol) || firmaOverride(rol);
   const editaLegajos = (rol) => { const r = rolDe(rol); return !!r && r.escritura && r.legajos === 'editar'; };
   const veSalud = (rol) => { const r = rolDe(rol); return !!r && !!r.salud && r.modulos.includes('personal'); };
   const puedeEscribir = (rol, col) => {
@@ -257,13 +260,31 @@
   const AUSENCIA_BASICA = ['id', 'personalId', 'desde', 'hasta', 'dias', 'tipo', 'justificada', 'creadoEn', 'actualizadoEn'];
 
   /** Copia de la base con solo lo que el rol puede ver. */
-  /** Lo que ve un broker de su Ficha: sin pre-dictamen, lecturas de la IA, notas ni grabaciones de auditoría. */
+  /** La Clave Fiscal de ARCA nunca viaja con los datos (está cifrada en el servidor y se revela solo por su ruta, con registro). */
+  function sinClaveArca(f) {
+    if (!f || !f.arca || !f.arca.clave) return f;
+    const a = Object.assign({}, f.arca);
+    delete a.clave;
+    return Object.assign({}, f, { arca: a });
+  }
+  /** Tipos de documento que el broker no ve: grabación de la auditoría, QR de ARCA y la evidencia de las firmas. */
+  const DOC_INTERNO_FICHA = (d) => ['grabacion_auditoria', 'qr_arca'].includes(d.tipo) || /^evidencia/.test(d.tipo);
+  /**
+   * Lo que ve un broker de su Ficha: sin pre-dictamen de la IA, lecturas, notas, grabaciones,
+   * quién de Auditoría hizo cada paso, ni el detalle del override. Sí ve el cruce del DNI y el motivo.
+   */
   function fichaParaBroker(f) {
-    const x = Object.assign({}, f);
-    delete x.preDictamen; delete x.lecturas; delete x.historialInterno;
+    const x = Object.assign({}, sinClaveArca(f));
+    delete x.preDictamen; delete x.lecturas; delete x.historialInterno; delete x.asignadaA; delete x.slaAlertadaEn; delete x.override; delete x.medico;
     if (x.auditoria) x.auditoria = { observacion: x.auditoria.observacion || '' };
     if (x.telefonica) x.telefonica = { fecha: x.telefonica.fecha, medio: x.telefonica.medio };
-    x.documentos = (x.documentos || []).filter((d) => d.tipo !== 'grabacion_auditoria' && !/^evidencia/.test(d.tipo)).map((d) => { const y = Object.assign({}, d); delete y.lectura; return y; });
+    const motivo = (m) => (m ? { motivoId: m.motivoId, motivo: m.motivo, comentario: m.comentario || '', en: m.en } : m);
+    if (x.observacion) x.observacion = motivo(x.observacion);
+    if (x.observacionAnterior) x.observacionAnterior = motivo(x.observacionAnterior);
+    if (x.rechazo) x.rechazo = motivo(x.rechazo);
+    if (x.transiciones) x.transiciones = x.transiciones.map((t) => ({ de: t.de, a: t.a, en: t.en }));
+    if (x.arca) x.arca = { autogestion: !!x.arca.autogestion, tieneClave: !!x.arca.tieneClave };
+    x.documentos = (x.documentos || []).filter((d) => !DOC_INTERNO_FICHA(d)).map((d) => { const y = Object.assign({}, d); delete y.lectura; delete y.marcas; return y; });
     return x;
   }
   /**
@@ -284,8 +305,10 @@
       // Registros de salud del afiliado: no viajan con los datos del panel; el profesional los ve solo dentro de la consulta y con consentimiento
       else if (c === 'registrosSalud') out[c] = [];
       // Ventas: el broker ve solo sus Fichas (sin lo interno); nunca la lista negra, la base normativa ni los eventos
+      // (aislamiento por broker: cada uno recibe solo lo suyo, sin métricas ni datos de otros)
       else if (c === 'fichas' && (rolDe(rol) || {}).broker) out[c] = list.filter((f) => usuario && f.broker && f.broker.id === usuario.id).map(fichaParaBroker);
-      else if (['listaNegra', 'normativa', 'eventos', 'firmasFicha'].includes(c) && (rolDe(rol) || {}).broker) out[c] = c === 'firmasFicha' ? list.filter((x) => usuario && (db.fichas || []).some((f) => f.id === x.fichaId && f.broker && f.broker.id === usuario.id)).map((x) => ({ id: x.id, fichaId: x.fichaId, etapa: x.etapa, firmadoEn: x.firmadoEn, orden: x.orden })) : [];
+      else if (['listaNegra', 'normativa', 'eventos', 'firmasFicha', 'motivosFicha'].includes(c) && (rolDe(rol) || {}).broker) out[c] = c === 'firmasFicha' ? list.filter((x) => usuario && (db.fichas || []).some((f) => f.id === x.fichaId && f.broker && f.broker.id === usuario.id)).map((x) => ({ id: x.id, fichaId: x.fichaId, etapa: x.etapa === 'override' ? 'medico' : x.etapa, firmadoEn: x.firmadoEn, orden: x.orden })) : [];
+      else if (c === 'fichas') out[c] = list.map(sinClaveArca);
       // Notas clínicas de telemedicina: solo para los profesionales de telemedicina
       else if (c === 'consultasTele' && !(rolDe(rol) || {}).modulos.includes('telemedicina')) out[c] = [];
       else if (c === 'consultasTele' && rol !== 'telemedico') out[c] = list.map((x) => Object.assign({}, x, { nota: x.nota ? { reservado: true } : null }));
@@ -480,8 +503,10 @@
     puedeEscribir,
     firmaMedica,
     firmaAuditoria,
+    firmaOverride,
     tieneFirma,
     fichaParaBroker,
+    sinClaveArca,
     SOLO_SERVIDOR,
     editaLegajos,
     veSalud,

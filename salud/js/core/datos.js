@@ -18,7 +18,7 @@
   const KEY_DB = 'gestion-salud.db.v1';
   const KEY_SESION = 'gestion-salud.sesion.v1';
   const DEMO_USUARIOS = {
-    admin: { usuario: 'direccion', nombre: 'Dirección (demo)', rol: 'admin' },
+    admin: { usuario: 'direccion', nombre: 'Diego Andrés Romano', rol: 'admin' },
     contable: { usuario: 'contable', nombre: 'Contabilidad (demo)', rol: 'contable' },
     rrhh: { usuario: 'rrhh', nombre: 'RR. HH. (demo)', rol: 'rrhh' },
     comercial: { usuario: 'comercial', nombre: 'Comercial (demo)', rol: 'comercial' },

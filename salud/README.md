@@ -231,6 +231,7 @@ Entrá a `http://localhost:3100`. Si no definís `SALUD_ADMIN_PASSWORD`, el serv
 | `PORT` | Puerto | `3100` |
 | `SALUD_DATA_DIR` | Carpeta de datos (base, usuarios, archivos, conversaciones, respaldos) | `salud/data` |
 | `SALUD_ADMIN_USER` / `SALUD_ADMIN_PASSWORD` | Usuario de dirección inicial | `admin` / aleatoria |
+| `SALUD_ADMIN_NOMBRE` | Nombre del Administrador Principal (firma los override de Fichas a su nombre) | `Dirección` |
 | `SALUD_ADMIN_EMAIL` / `SALUD_ADMIN_CELULAR` | Email o celular del usuario inicial, para el código de verificación (si no se definen, se piden en el primer ingreso) | — |
 | `SALUD_DOS_PASOS` | `0` desactiva la verificación en 2 pasos (no recomendado) | activa |
 | `SALUD_SMTP_HOST` / `SALUD_SMTP_PORT` | Servidor de correo saliente para enviar los códigos por email | — / `587` |

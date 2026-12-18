@@ -7,6 +7,8 @@
    · Permisos: crear, editar y eliminar grupos es exclusivo del
      Administrador Principal (rol «admin», Dirección). En un grupo, cada
      integrante es «miembro» (lee y escribe) o «lector» (solo lee).
+   · Brokers: aislamiento total. Cada broker tiene un único canal privado
+     con el equipo Comercial y no ve a nadie más.
    · Validación de mensajes, grupos y archivos (tipo real por su firma, no
      por la extensión).
    Sirve en el navegador (SALUD.chatNucleo) y en el servidor (require).
@@ -83,6 +85,34 @@
     return m ? m.userId : null;
   };
 
+  /* ---------- Brokers: un único canal privado con el equipo Comercial ----------
+     El broker no ve empleados, grupos ni otros brokers. Al abrir la burbuja
+     tiene un solo chat, con «Equipo Comercial» (quien le responda aparece con
+     ese nombre). Del lado interno, Comercial y el Administrador Principal ven
+     un chat separado por cada broker. El bot de Fichas escribe en ese canal. */
+  const ROLES_EQUIPO = ['comercial', 'admin'];
+  const esBroker = (rol) => rol === 'broker';
+  const esEquipoComercial = (rol) => ROLES_EQUIPO.includes(rol);
+  const idCanalBroker = (brokerId) => `brk_${String(brokerId).replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  const EQUIPO = { id: 'equipo-comercial', nombre: 'Equipo Comercial', usuario: 'comercial', rol: 'comercial', rolNombre: 'Comercial', area: 'Comercial', activo: true };
+  const BOT = { id: 'bot-fichas', nombre: 'Avisos de Fichas', usuario: 'avisos', rol: 'bot', rolNombre: 'Aviso automático', area: '', activo: true };
+  /** Integrantes del canal: el broker y el equipo Comercial activo (se recalcula cuando cambian los usuarios). */
+  function miembrosCanalBroker(brokerId, usuarios) {
+    return [{ userId: brokerId, rol: 'broker' }].concat((usuarios || [])
+      .filter((u) => u.activo !== false && esEquipoComercial(u.rol) && u.id !== brokerId)
+      .map((u) => ({ userId: u.id, rol: 'equipo' })));
+  }
+  /** Presencia del equipo que ve el broker: la mejor entre sus integrantes. */
+  function presenciaEquipo(estados) {
+    let mejor = 'desconectado';
+    (estados || []).forEach((e) => { if (ordenDe(e) < ordenDe(mejor)) mejor = e; });
+    return mejor;
+  }
+  /** Autor que ve el broker: él mismo, el bot o «Equipo Comercial» (nunca el nombre del empleado). */
+  const autorParaBroker = (autor, brokerId) => (autor === brokerId || autor === BOT.id ? autor : EQUIPO.id);
+  /** ¿Pueden hablar estas dos personas por chat individual? Nadie le escribe por privado a un broker ni un broker a nadie. */
+  const puedenChatear = (a, b) => !!a && !!b && a.id !== b.id && !esBroker(a.rol) && !esBroker(b.rol);
+
   /* ---------- Grupos ---------- */
   const COLORES_GRUPO = ['turquesa', 'violeta', 'rosa', 'ambar', 'azul', 'verde', 'naranja', 'gris'];
   const ICONOS_GRUPO = {
@@ -131,6 +161,7 @@
     if (!m) return '';
     if (m.eliminado) return 'Mensaje eliminado';
     if (m.tipo === 'sistema') return m.texto || '';
+    if (m.tipo === 'bot' && m.ficha) return `${m.ficha.afiliado || 'Ficha'} · ${(m.ficha.estado && m.ficha.estado.etiqueta) || 'cambió de estado'}`;
     const t = String(m.texto || '').replace(/\s+/g, ' ').trim();
     if (m.tipo === 'audio') return `Nota de voz${m.adjunto && m.adjunto.duracion ? ` (${duracionTexto(m.adjunto.duracion)})` : ''}`;
     if (m.tipo === 'imagen') return t ? `Foto · ${t}` : 'Foto';
@@ -192,6 +223,7 @@
   return {
     LIMITES, TIEMPOS, PRESENCIA, calcularPresencia, colorDe, etiquetaDe, ordenDe,
     esAdministrador, puedeGestionarGrupos, idDirecto, miembroDe, esMiembro, puedeEscribir, noLeidos, otroDe,
+    ROLES_EQUIPO, esBroker, esEquipoComercial, idCanalBroker, EQUIPO, BOT, miembrosCanalBroker, presenciaEquipo, autorParaBroker, puedenChatear,
     COLORES_GRUPO, ICONOS_GRUPO, GRUPOS_SUGERIDOS, validarGrupo,
     limpiarTexto, duracionTexto, tamanoTexto, vistaPrevia, resumenUltimo,
     TIPOS, ACEPTA, detectarTipo, nombreArchivo

@@ -151,7 +151,7 @@ if (!users.some((u) => u.rol === 'admin')) {
   const password = process.env.SALUD_ADMIN_PASSWORD || crypto.randomBytes(9).toString('base64url');
   const email = mensajeria.emailValido(process.env.SALUD_ADMIN_EMAIL) ? process.env.SALUD_ADMIN_EMAIL.trim() : '';
   const celular = mensajeria.celularValido(mensajeria.normalizarCelular(process.env.SALUD_ADMIN_CELULAR)) ? mensajeria.normalizarCelular(process.env.SALUD_ADMIN_CELULAR) : '';
-  users.push(Object.assign({ id: uid('usr'), usuario, rol: 'admin', nombre: 'Dirección', email, celular, canalPreferido: email ? 'email' : celular ? 'sms' : null, activo: true, creadoEn: new Date().toISOString() }, hashPassword(password)));
+  users.push(Object.assign({ id: uid('usr'), usuario, rol: 'admin', nombre: String(process.env.SALUD_ADMIN_NOMBRE || 'Dirección').trim().slice(0, 80) || 'Dirección', email, celular, canalPreferido: email ? 'email' : celular ? 'sms' : null, activo: true, creadoEn: new Date().toISOString() }, hashPassword(password)));
   saveUsers();
   if (!process.env.SALUD_ADMIN_PASSWORD) {
     console.log('\n  Usuario de dirección creado');
@@ -278,7 +278,7 @@ function send(res, status, body, headers = {}) {
   res.end(body);
 }
 const json = (res, status, data, headers = {}) => send(res, status, JSON.stringify(data), Object.assign({ 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Salud': 'servidor' }, headers));
-const fail = (res, status, error) => json(res, status, { error });
+const fail = (res, status, error, extra) => json(res, status, Object.assign({ error }, extra || {}));
 
 function readBody(req, limit) {
   return new Promise((resolve, reject) => {
@@ -371,7 +371,9 @@ const eventos = crearEventos({ db: () => db, guardar: saveDb, registrar, uid, in
 const fichas = crearFichas({
   db: () => db, guardar: saveDb, registrar, uid, limitado: limited, dir: path.join(DATA_DIR, 'fichas'),
   usuarios: () => users, mensajeria, whatsapp: whatsappFichas, agente, firmas, credenciales, eventos,
-  empresa: () => (db.config || {}).empresa || {}, http: { json, fail, readJsonBody, SECURITY_HEADERS }
+  empresa: () => (db.config || {}).empresa || {}, http: { json, fail, readJsonBody, SECURITY_HEADERS },
+  // Bot de avisos: cada cambio de estado de una Ficha llega al chat privado de su broker (WebSocket)
+  avisar: (aviso) => chat.avisoFicha(aviso.brokerId, aviso)
 });
 Object.assign(internosEventos, fichas.internos);
 const normativa = crearNormativa({ db: () => db, guardar: saveDb, registrar, uid, limitado: limited, dir: path.join(DATA_DIR, 'normativa'), agente, http: { json, fail, readJsonBody } });
@@ -627,7 +629,7 @@ async function handleApi(req, res, url) {
   }
   if (p === 'legales/buzon' && await juridico.apiPublica(req, res, url, p)) return undefined;
   if (p.startsWith('voz/') && await voz.apiPublica(req, res, url, p)) return undefined;
-  if ((p.startsWith('firma-afiliado/') || p.startsWith('verificar/ficha/')) && await fichas.apiPublica(req, res, url, p)) return undefined;
+  if ((p.startsWith('firma-afiliado/') || p.startsWith('verificar/ficha/') || p.startsWith('qr-arca/')) && await fichas.apiPublica(req, res, url, p)) return undefined;
 
   if (p === 'salir' && req.method === 'POST') {
     const token = parseCookies(req)[COOKIE];

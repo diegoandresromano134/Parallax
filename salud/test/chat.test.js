@@ -12,6 +12,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const nucleo = require('../js/core/chat.js');
+const ventas = require('../js/core/ventas.js');
 
 /* ---------- Reglas compartidas ---------- */
 test('presencia: verde, amarillo y rojo según conexión, «No molestar» e inactividad', () => {
@@ -108,6 +109,7 @@ function conectar(cookie, origen = BASE) {
       return undefined;
     });
     ws.mandar = (m) => ws.send(JSON.stringify(m));
+    ws.eventos = eventos;
     ws.on('open', () => resolve(ws));
     ws.on('unexpected-response', (req, res) => reject(Object.assign(new Error(`HTTP ${res.statusCode}`), { status: res.statusCode })));
     ws.on('error', reject);
@@ -239,5 +241,74 @@ test('chat en tiempo real: presencia, mensajes, lecturas, grupos, permisos y adj
   assert.equal(nucleo.colorDe(rojo.estado), 'rojo');
   assert.ok(rojo.vistoEn);
 
+  // Brokers: aislamiento total. Un único canal con «Equipo Comercial»; no ve empleados, grupos ni otros brokers
+  const alta2 = async (usuario, rol, nombre) => (await pedir(admin, '/api/usuarios', { json: { usuario, password: `clave-${usuario}-123`, rol, nombre, email: `${usuario}@example.com` } })).data.usuario.id;
+  const comId = await alta2('marta', 'comercial', 'Marta Comercial');
+  const b1Id = await alta2('broker1', 'broker', 'Broker Uno');
+  const b2Id = await alta2('broker2', 'broker', 'Broker Dos');
+  await alta2('jose', 'contable', 'José Contable');
+  const canal1 = nucleo.idCanalBroker(b1Id);
+  const nuevoCanal = await wa.esperar((m) => m.t === 'conversacion' && m.conv.id === canal1);
+  assert.equal(nuevoCanal.conv.nombre, 'Broker Uno', 'el equipo ve el chat del broker nuevo al instante');
+  const wc = await conectar(await ingresar('marta', 'clave-marta-123'));
+  const holaC = await wc.esperar((m) => m.t === 'hola');
+  assert.deepEqual(holaC.conversaciones.filter((c) => c.tipo === 'broker').map((c) => c.nombre).sort(), ['Broker Dos', 'Broker Uno'], 'Comercial ve un chat separado por broker');
+  assert.ok(holaC.usuarios.some((u) => u.id === b1Id && u.broker));
+  const cb1 = await ingresar('broker1', 'clave-broker1-123');
+  const wb1 = await conectar(cb1);
+  const holaB = await wb1.esperar((m) => m.t === 'hola');
+  assert.equal(holaB.broker, true);
+  assert.equal(holaB.admin, false);
+  assert.deepEqual(holaB.usuarios.map((u) => u.id).sort(), [b1Id, nucleo.EQUIPO.id, nucleo.BOT.id].sort(), 'el broker no ve empleados ni otros brokers');
+  assert.equal(holaB.usuarios.find((u) => u.id === nucleo.EQUIPO.id).estado, 'activo', 've la presencia del equipo (agregada)');
+  assert.deepEqual(holaB.conversaciones.map((c) => [c.id, c.nombre]), [[canal1, 'Equipo Comercial']], 'un único canal privado');
+  assert.deepEqual(holaB.conversaciones[0].miembros.map((m) => m.userId).sort(), [b1Id, nucleo.EQUIPO.id].sort(), 'ni siquiera ve quiénes integran el equipo');
+  const wj = await conectar(await ingresar('jose', 'clave-jose-123'));
+  const holaJ = await wj.esperar((m) => m.t === 'hola');
+  assert.ok(!holaJ.usuarios.some((u) => u.broker), 'los demás empleados no ven a los brokers');
+  assert.ok(!holaJ.conversaciones.some((c) => c.tipo === 'broker'));
+  await new Promise((r) => setTimeout(r, 150));
+  assert.ok(!wb1.eventos.some((m) => m.t === 'presencia' && m.userId !== b1Id && m.userId !== nucleo.EQUIPO.id), 'la presencia de los empleados no le llega al broker');
+  // Nadie le escribe por privado a un broker, ni el broker a nadie; tampoco entra a grupos
+  wb1.mandar({ t: 'mensaje', para: comId, texto: 'Hola Marta', tmp: 'x1' });
+  assert.match((await wb1.esperar((m) => m.t === 'error' && m.tmp === 'x1')).mensaje, /no está disponible/);
+  wa.mandar({ t: 'mensaje', para: b1Id, texto: 'Hola', tmp: 'x2' });
+  await wa.esperar((m) => m.t === 'error' && m.tmp === 'x2');
+  const gv = await pedir(admin, '/api/chat/grupos', { json: { nombre: 'Ventas', miembros: [{ userId: adminId }, { userId: b1Id }] } });
+  assert.equal(gv.status, 201);
+  assert.deepEqual(gv.data.grupo.miembros.map((m) => m.userId), [adminId], 'un broker nunca integra un grupo');
+  // El broker escribe: el equipo ve quién es; la respuesta le llega como «Equipo Comercial»
+  wb1.mandar({ t: 'mensaje', conv: canal1, texto: '¿Cómo va la Ficha de Pérez?', tmp: 'b1' });
+  await wb1.esperar((m) => m.t === 'mensaje' && m.tmp === 'b1');
+  assert.equal((await wc.esperar((m) => m.t === 'mensaje' && m.conv.id === canal1)).mensaje.autor, b1Id);
+  await wa.esperar((m) => m.t === 'mensaje' && m.conv.id === canal1);
+  wc.mandar({ t: 'escribiendo', conv: canal1 });
+  assert.equal((await wb1.esperar((m) => m.t === 'escribiendo')).userId, nucleo.EQUIPO.id);
+  wc.mandar({ t: 'mensaje', conv: canal1, texto: 'Está en Auditoría Médica', tmp: 'c1' });
+  const resp = await wb1.esperar((m) => m.t === 'mensaje' && m.mensaje.texto === 'Está en Auditoría Médica');
+  assert.equal(resp.mensaje.autor, nucleo.EQUIPO.id, 'el broker no ve qué empleado le respondió');
+  assert.equal(resp.conv.ultimo.autor, nucleo.EQUIPO.id);
+  wb1.mandar({ t: 'leido', conv: canal1, seq: resp.mensaje.seq });
+  assert.equal((await wc.esperar((m) => m.t === 'leido' && m.conv === canal1)).userId, b1Id);
+  const hb = await pedir(cb1, `/api/chat/conversaciones/${canal1}/mensajes`);
+  assert.ok(hb.data.mensajes.every((m) => [b1Id, nucleo.EQUIPO.id].includes(m.autor)), 'tampoco en el historial');
+  const cb2 = await ingresar('broker2', 'clave-broker2-123');
+  assert.equal((await pedir(cb2, `/api/chat/conversaciones/${canal1}/mensajes`)).status, 404, 'otro broker no entra al canal');
+  assert.equal((await pedir(cb1, `/api/chat/conversaciones/${gv.data.grupo.id}/mensajes`)).status, 404);
+  // Bot de Fichas: cada cambio de estado llega al canal del broker (contador rojo y sonido); al equipo no le suma «sin leer»
+  const ficha = { id: 'fic_1', numero: 'FI-000009', estado: 'en_auditoria', titular: { nombre: 'Laura', apellido: 'Pérez', cuit: '27301112223' }, broker: { id: b1Id } };
+  const aviso = ventas.observar(null, ficha, { id: comId, nombre: 'Marta', rol: 'comercial' }, { motivo: { id: 'obs-doc', texto: 'Documentación incompleta o ilegible' } });
+  chat.avisoFicha(aviso.brokerId, aviso);
+  const bot = await wb1.esperar((m) => m.t === 'mensaje' && m.mensaje.tipo === 'bot');
+  assert.equal(bot.mensaje.autor, nucleo.BOT.id);
+  assert.equal(bot.mensaje.texto, `Afiliado: Laura Pérez\nCUIT: 27-30111222-3\nNuevo Estado: 🟡 Observada\nMotivo / Detalle: Documentación incompleta o ilegible · ${ventas.AVISO_SIN_COMENTARIO}`);
+  assert.equal(bot.mensaje.ficha.estado.color, 'amarillo');
+  assert.equal(bot.conv.noLeidos, 1);
+  assert.equal(bot.conv.ultimo.texto, 'Laura Pérez · Observada');
+  assert.equal((await wc.esperar((m) => m.t === 'mensaje' && m.mensaje.tipo === 'bot')).conv.noLeidos, 0);
+  assert.equal(chat.avisoFicha('no-existe', aviso), null);
+  assert.equal(chat.avisoFicha(comId, aviso), null, 'el bot solo escribe en canales de brokers');
+
+  [wc, wb1, wj].forEach((w) => w.close());
   wa.close();
 });

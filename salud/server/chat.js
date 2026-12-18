@@ -13,6 +13,12 @@
        🔴 inactivo      conectado, sin actividad hace más de 60 minutos
        🔴 desconectado  sin ninguna pestaña abierta (8 s de gracia al recargar)
      Cada cambio se difunde a todos al instante.
+   · Brokers (aislamiento total): cada broker tiene un único canal privado
+     con el equipo Comercial (Comercial + Administrador Principal). No ve
+     empleados, grupos ni otros brokers; de la empresa solo ve «Equipo
+     Comercial» (nombre y presencia agregada). Nadie le escribe por privado.
+   · Bot de Fichas: cada cambio de estado de una Ficha llega a ese canal en
+     tiempo real (avisoFicha), con la plantilla fija del núcleo comercial.
    · Mensajes, archivos e historial: ver docs/chat-interno.md.
    · Datos en data/chat/:
        conversaciones.json   grupos y chats individuales (integrantes y roles)
@@ -135,6 +141,9 @@ function crearChat(o) {
   const usuario = (id) => o.usuarios().find((u) => u.id === id) || null;
   const nombreDe = (id) => { const u = usuario(id); return u ? u.nombre || u.usuario : 'Usuario eliminado'; };
   const activos = () => o.usuarios().filter((u) => u.activo !== false);
+  const esBrokerId = (id) => { const u = usuario(id); return !!u && nucleo.esBroker(u.rol); };
+  const EQUIPO_ID = nucleo.EQUIPO.id;
+  const BOT_ID = nucleo.BOT.id;
 
   /* ---------- Presencia ---------- */
   const clientes = new Map();  // userId → Set de conexiones (una por pestaña)
@@ -168,14 +177,94 @@ function crearChat(o) {
       guardarPrefs();
     }
     p.estado = nuevo;
-    difundir({ t: 'presencia', ...presenciaPublica(userId) });
+    difundirPresencia(userId);
+  }
+  /** Presencia agregada del equipo Comercial: lo único que un broker ve de la empresa. */
+  function presenciaEquipoPublica() {
+    const equipo = activos().filter((u) => nucleo.esEquipoComercial(u.rol));
+    const vistos = equipo.map((u) => presenciaDe(u.id).vistoEn).filter(Boolean).sort();
+    return { userId: EQUIPO_ID, estado: nucleo.presenciaEquipo(equipo.map((u) => presenciaDe(u.id).estado)), manual: 'auto', vistoEn: vistos[vistos.length - 1] || null, actividad: null };
+  }
+  /**
+   * Cada cambio de presencia va a quien corresponde:
+   *   · un broker recibe solo la suya y la del «Equipo Comercial» (agregada);
+   *   · la presencia de un broker la ven él mismo y el equipo Comercial;
+   *   · el resto de los empleados se ven entre sí como siempre.
+   */
+  let equipoAnterior = null;
+  function difundirPresencia(userId) {
+    const u = usuario(userId);
+    const propio = JSON.stringify({ t: 'presencia', ...presenciaPublica(userId) });
+    let equipo = null;
+    if (u && nucleo.esEquipoComercial(u.rol)) {
+      const e = presenciaEquipoPublica();
+      if (e.estado !== equipoAnterior) { equipoAnterior = e.estado; equipo = JSON.stringify({ t: 'presencia', ...e }); }
+    }
+    const deBroker = !!u && nucleo.esBroker(u.rol);
+    clientes.forEach((set, destino) => {
+      const d = usuario(destino);
+      let texto = null;
+      if (d && nucleo.esBroker(d.rol)) texto = destino === userId ? propio : equipo;
+      else if (!deBroker || (d && nucleo.esEquipoComercial(d.rol))) texto = propio;
+      if (texto) set.forEach((ws) => { if (ws.readyState === 1) ws.send(texto); });
+    });
   }
 
   /* ---------- Envío por WebSocket ---------- */
   const enviar = (ws, datos) => { if (ws.readyState === 1) ws.send(JSON.stringify(datos)); };
-  const difundir = (datos) => { const s = JSON.stringify(datos); clientes.forEach((set) => set.forEach((ws) => { if (ws.readyState === 1) ws.send(s); })); };
   const aUsuario = (userId, datos, excepto) => (clientes.get(userId) || new Set()).forEach((ws) => { if (ws !== excepto) enviar(ws, datos); });
-  const aMiembros = (conv, fn) => conv.miembros.forEach((m) => { const d = fn(m.userId); if (d) aUsuario(m.userId, d); });
+  const aMiembros = (conv, fn) => conv.miembros.forEach((m) => { if (!accesible(conv, m.userId)) return; const d = fn(m.userId); if (d) aUsuario(m.userId, d); });
+
+  /* ---------- Aislamiento de brokers ---------- */
+  /**
+   * ¿Puede esta persona ver la conversación? Además de ser integrante:
+   *   · un broker solo accede a su propio canal (aunque figure en un grupo o chat viejo);
+   *   · los chats individuales con un broker quedan cerrados para todos.
+   */
+  function accesible(conv, userId) {
+    if (!conv || !nucleo.esMiembro(conv, userId)) return false;
+    if (esBrokerId(userId)) return conv.tipo === 'broker' && conv.id === nucleo.idCanalBroker(userId);
+    if (conv.tipo === 'directo') return !conv.miembros.some((x) => esBrokerId(x.userId));
+    return true;
+  }
+  /** Canal privado del broker: se crea solo y sus integrantes se recalculan (broker + equipo Comercial activo). */
+  function canalBroker(brokerId) {
+    const b = usuario(brokerId);
+    if (!b || !nucleo.esBroker(b.rol)) return null;
+    const id = nucleo.idCanalBroker(b.id);
+    const miembros = nucleo.miembrosCanalBroker(b.id, o.usuarios());
+    let c = convs.get(id);
+    if (!c) {
+      c = { id, tipo: 'broker', brokerId: b.id, miembros, seq: 0, creadoEn: new Date().toISOString() };
+      convs.set(id, c);
+      guardarConvs();
+      aMiembros(c, (uidM) => (uidM === b.id ? null : { t: 'conversacion', conv: resumen(c, uidM) })); // el equipo ve el chat nuevo al instante
+      return c;
+    }
+    if (JSON.stringify(c.miembros) !== JSON.stringify(miembros)) { c.antes = c.miembros; c.miembros = miembros; guardarConvs(); }
+    return c;
+  }
+  /** Al cambiar los usuarios: un canal por cada broker y el equipo al día en todos (con aviso a quien entra o sale). */
+  function refrescarCanales() {
+    o.usuarios().filter((u) => nucleo.esBroker(u.rol)).forEach((b) => {
+      const c = canalBroker(b.id);
+      if (!c || !c.antes) return;
+      const ahora = new Set(c.miembros.map((m) => m.userId));
+      c.antes.filter((m) => !ahora.has(m.userId)).forEach((m) => aUsuario(m.userId, { t: 'conversacion-eliminada', id: c.id, motivo: 'Ya no formás parte del equipo Comercial.' }));
+      delete c.antes;
+      aMiembros(c, (id) => ({ t: 'conversacion', conv: resumen(c, id) }));
+    });
+    guardarConvs();
+  }
+  /** Lo último que leyó el equipo en el canal (para el «visto» que ve el broker). */
+  const leidoEquipo = (conv) => conv.miembros.filter((m) => m.userId !== conv.brokerId).reduce((max, m) => Math.max(max, leidoPor(m.userId, conv.id)), 0);
+  /** Cómo ve un mensaje cada persona: el broker nunca ve el nombre del empleado que le respondió. */
+  function vistaMensaje(m, userId) {
+    const v = publico(m);
+    if (!esBrokerId(userId)) return v;
+    const autor = nucleo.autorParaBroker(v.autor, userId);
+    return autor === v.autor ? v : Object.assign({}, v, { autor });
+  }
 
   /* ---------- Conversaciones ---------- */
   const leidoPor = (userId, convId) => ((lecturas[userId] || {})[convId]) || 0;
@@ -189,15 +278,28 @@ function crearChat(o) {
   function resumen(conv, userId) {
     const leido = leidoPor(userId, conv.id);
     const u = usuario(userId);
-    return {
+    const r = {
       id: conv.id, tipo: conv.tipo, nombre: conv.nombre || '', descripcion: conv.descripcion || '', color: conv.color || null, icono: conv.icono || null,
       miembros: conv.miembros, seq: conv.seq || 0, ultimo: conv.ultimo || null, creadoEn: conv.creadoEn, actualizadoEn: conv.actualizadoEn || conv.creadoEn,
       leido, noLeidos: nucleo.noLeidos(conv, leido),
       lecturas: Object.fromEntries(conv.miembros.map((m) => [m.userId, leidoPor(m.userId, conv.id)])),
       puedoEscribir: !!u && nucleo.puedeEscribir(conv, u)
     };
+    if (conv.tipo !== 'broker') return r;
+    r.brokerId = conv.brokerId;
+    if (userId !== conv.brokerId) return Object.assign(r, { nombre: nombreDe(conv.brokerId), descripcion: 'Canal privado con el broker' });
+    // El broker ve un chat de dos: él y «Equipo Comercial»
+    return Object.assign(r, {
+      nombre: nucleo.EQUIPO.nombre, descripcion: 'Tu canal privado con el equipo Comercial',
+      miembros: [{ userId, rol: 'broker' }, { userId: EQUIPO_ID, rol: 'equipo' }],
+      lecturas: { [userId]: leido, [EQUIPO_ID]: leidoEquipo(conv) },
+      ultimo: conv.ultimo ? Object.assign({}, conv.ultimo, { autor: nucleo.autorParaBroker(conv.ultimo.autor, userId) }) : null
+    });
   }
-  const conversacionesDe = (userId) => Array.from(convs.values()).filter((c) => nucleo.esMiembro(c, userId));
+  function conversacionesDe(userId) {
+    if (esBrokerId(userId)) { const c = canalBroker(userId); return c ? [c] : []; }
+    return Array.from(convs.values()).filter((c) => accesible(c, userId));
+  }
   function directo(a, b) {
     const id = nucleo.idDirecto(a, b);
     let c = convs.get(id);
@@ -209,15 +311,26 @@ function crearChat(o) {
     }
     return { conv: c, nueva };
   }
-  function listaUsuarios() {
-    return o.usuarios().map((u) => Object.assign({
-      id: u.id, nombre: u.nombre || u.usuario, usuario: u.usuario, rol: u.rol, rolNombre: o.rolNombre(u.rol), area: u.area || '', activo: u.activo !== false
-    }, presenciaPublica(u.id)));
+  const fila = (u) => Object.assign({
+    id: u.id, nombre: u.nombre || u.usuario, usuario: u.usuario, rol: u.rol, rolNombre: o.rolNombre(u.rol), area: u.area || '', activo: u.activo !== false, broker: nucleo.esBroker(u.rol)
+  }, presenciaPublica(u.id));
+  const bot = () => Object.assign({}, nucleo.BOT, { bot: true, userId: BOT_ID, estado: 'activo', manual: 'auto', vistoEn: null, actividad: null });
+  /**
+   * Directorio que recibe cada persona:
+   *   · broker: él, «Equipo Comercial» y el bot de avisos (nada más);
+   *   · equipo Comercial: todos los empleados y los brokers (cada uno con su canal);
+   *   · resto de los empleados: solo empleados.
+   */
+  function listaUsuarios(viewer) {
+    if (viewer && nucleo.esBroker(viewer.rol)) return [fila(viewer), Object.assign({}, nucleo.EQUIPO, { equipo: true }, presenciaEquipoPublica()), bot()];
+    const veBrokers = !!viewer && nucleo.esEquipoComercial(viewer.rol);
+    return o.usuarios().filter((u) => veBrokers || !nucleo.esBroker(u.rol)).map(fila).concat(veBrokers ? [bot()] : []);
   }
   function hola(user) {
     return {
       t: 'hola', yo: user.id, admin: nucleo.puedeGestionarGrupos(user.rol),
-      usuarios: listaUsuarios(),
+      broker: nucleo.esBroker(user.rol), equipoComercial: nucleo.esEquipoComercial(user.rol),
+      usuarios: listaUsuarios(user),
       conversaciones: conversacionesDe(user.id).map((c) => resumen(c, user.id)),
       config: { ausenteMin: AUSENTE_MS / 60000, inactivoMin: INACTIVO_MS / 60000, archivoMB: nucleo.LIMITES.archivoMB, audioSeg: nucleo.LIMITES.audioSeg, texto: nucleo.LIMITES.texto, porPagina: nucleo.LIMITES.porPagina }
     };
@@ -244,19 +357,23 @@ function crearChat(o) {
         case 'mensaje': actividad(); return recibirMensaje(ws, user, m);
         case 'leido': {
           const conv = convs.get(String(m.conv || ''));
-          if (!conv || !nucleo.esMiembro(conv, user.id)) return;
+          if (!accesible(conv, user.id)) return;
           actividad();
-          if (marcarLeido(user.id, conv, m.seq)) aMiembros(conv, () => ({ t: 'leido', conv: conv.id, userId: user.id, seq: leidoPor(user.id, conv.id) }));
+          if (marcarLeido(user.id, conv, m.seq)) {
+            aMiembros(conv, (dest) => (conv.tipo === 'broker' && dest === conv.brokerId && user.id !== dest
+              ? { t: 'leido', conv: conv.id, userId: EQUIPO_ID, seq: leidoEquipo(conv) }
+              : { t: 'leido', conv: conv.id, userId: user.id, seq: leidoPor(user.id, conv.id) }));
+          }
           return;
         }
         case 'escribiendo': {
           const conv = convs.get(String(m.conv || ''));
-          if (!conv || !nucleo.puedeEscribir(conv, user)) return;
+          if (!accesible(conv, user.id) || !nucleo.puedeEscribir(conv, user)) return;
           const clave = `${user.id}:${conv.id}`;
           if (Date.now() - (escribiendoUlt.get(clave) || 0) < 2000) return;
           escribiendoUlt.set(clave, Date.now());
           actividad();
-          conv.miembros.forEach((x) => { if (x.userId !== user.id) aUsuario(x.userId, { t: 'escribiendo', conv: conv.id, userId: user.id }); });
+          aMiembros(conv, (dest) => (dest === user.id ? null : { t: 'escribiendo', conv: conv.id, userId: esBrokerId(dest) ? nucleo.autorParaBroker(user.id, dest) : user.id }));
           return;
         }
         case 'borrar': return borrarMensaje(user, m);
@@ -276,9 +393,14 @@ function crearChat(o) {
       const otro = usuario(String(m.para));
       if (!otro || otro.activo === false) throw err(400, 'Esa persona ya no tiene usuario en el sistema.');
       if (otro.id === user.id) throw err(400, 'No podés escribirte a vos mismo.');
+      // Aislamiento: un broker solo habla en su canal con el equipo Comercial; nadie le escribe por privado
+      if (!nucleo.puedenChatear(user, otro)) throw err(403, 'Ese chat no está disponible.');
       ({ conv, nueva } = directo(user.id, otro.id));
-    } else conv = convs.get(String(m.conv || ''));
-    if (!conv || !nucleo.esMiembro(conv, user.id)) throw err(404, 'La conversación no existe o ya no sos integrante.');
+    } else {
+      conv = convs.get(String(m.conv || ''));
+      if (conv && conv.tipo === 'broker') conv = canalBroker(conv.brokerId) || conv;
+    }
+    if (!accesible(conv, user.id)) throw err(404, 'La conversación no existe o ya no sos integrante.');
     if (!nucleo.puedeEscribir(conv, user)) throw err(403, 'En este grupo solo podés leer.');
     if (conv.tipo === 'directo' && conv.miembros.some((x) => { const u = usuario(x.userId); return !u || u.activo === false; })) throw err(400, 'Esa persona ya no tiene usuario en el sistema.');
     const texto = nucleo.limpiarTexto(m.texto);
@@ -294,14 +416,36 @@ function crearChat(o) {
     const msg = agregarMensaje(conv, { autor: user.id, tipo: adjunto ? adjunto.clase : 'texto', texto, adjunto });
     marcarLeido(user.id, conv, msg.seq);
     conv.miembros.forEach((x) => {
-      (clientes.get(x.userId) || new Set()).forEach((destino) => enviar(destino, { t: 'mensaje', mensaje: msg, conv: resumen(conv, x.userId), nueva, tmp: destino === ws ? m.tmp : undefined }));
+      if (!accesible(conv, x.userId)) return;
+      (clientes.get(x.userId) || new Set()).forEach((destino) => enviar(destino, { t: 'mensaje', mensaje: vistaMensaje(msg, x.userId), conv: resumen(conv, x.userId), nueva, tmp: destino === ws ? m.tmp : undefined }));
     });
+  }
+
+  /* ---------- Bot de Fichas ---------- */
+  /**
+   * Cada cambio de estado de una Ficha se avisa en el canal privado de su broker,
+   * en tiempo real, con la plantilla fija (Afiliado, CUIT, Nuevo Estado y, si
+   * corresponde, Motivo / Detalle). Para el equipo es un registro: no le suma
+   * «sin leer» a quien estaba al día; al broker le llega como mensaje nuevo
+   * (contador rojo y sonido).
+   * @param {string} brokerId
+   * @param {{texto:string, ficha:object}} aviso  de SALUD.ventas.avisoBroker
+   */
+  function avisoFicha(brokerId, aviso) {
+    if (!brokerId || !aviso || !aviso.texto) return null;
+    const conv = canalBroker(String(brokerId));
+    if (!conv) return null;
+    const antes = conv.seq || 0;
+    const msg = agregarMensaje(conv, { autor: BOT_ID, tipo: 'bot', texto: nucleo.limpiarTexto(aviso.texto), ficha: aviso.ficha || null });
+    conv.miembros.forEach((x) => { if (x.userId !== conv.brokerId && leidoPor(x.userId, conv.id) >= antes) marcarLeido(x.userId, conv, msg.seq); });
+    aMiembros(conv, (dest) => ({ t: 'mensaje', mensaje: vistaMensaje(msg, dest), conv: resumen(conv, dest) }));
+    return msg;
   }
 
   const BORRAR_MIN = 60;
   function borrarMensaje(user, m) {
     const conv = convs.get(String(m.conv || ''));
-    if (!conv || !nucleo.esMiembro(conv, user.id)) throw err(404, 'La conversación no existe.');
+    if (!accesible(conv, user.id)) throw err(404, 'La conversación no existe.');
     const msg = leerHistorial(conv.id).find((x) => x.id === m.id);
     if (!msg || msg.eliminado) return;
     if (msg.autor !== user.id) throw err(403, 'Solo podés eliminar tus propios mensajes.');
@@ -393,7 +537,15 @@ function crearChat(o) {
   function desconectarToken(token) { wss.clients.forEach((ws) => { if (ws.token === token) ws.close(4001, 'Sesión cerrada'); }); }
   function desconectarUsuario(userId) { wss.clients.forEach((ws) => { if (ws.usuarioId === userId) ws.close(4001, 'Sesión cerrada'); }); }
   /** Avisar cuando cambia la lista de usuarios (alta, nombre, área, baja). */
-  function usuariosCambiaron() { difundir({ t: 'usuarios', usuarios: listaUsuarios() }); }
+  function usuariosCambiaron() {
+    refrescarCanales();
+    clientes.forEach((set, id) => {
+      const u = usuario(id);
+      if (!u) return;
+      const s = JSON.stringify({ t: 'usuarios', usuarios: listaUsuarios(u) });
+      set.forEach((ws) => { if (ws.readyState === 1) ws.send(s); });
+    });
+  }
 
   /* ---------- Grupos (solo el Administrador Principal) ---------- */
   /** Los avisos del sistema («X creó el grupo», «X agregó a…») no cuentan como «sin leer» para quien estaba al día. */
@@ -404,7 +556,7 @@ function crearChat(o) {
     return m;
   }
   function aplicarGrupo(user, datos, existente) {
-    const validos = new Set(activos().map((u) => u.id));
+    const validos = new Set(activos().filter((u) => !nucleo.esBroker(u.rol)).map((u) => u.id)); // los brokers nunca integran grupos
     const g = nucleo.validarGrupo(datos, {
       usuariosValidos: validos,
       nombresUsados: Array.from(convs.values()).filter((c) => c.tipo === 'grupo' && (!existente || c.id !== existente.id)).map((c) => c.nombre)
@@ -469,7 +621,7 @@ function crearChat(o) {
   function servirAdjunto(req, res, url, user, id) {
     const a = adjuntos.get(id);
     const conv = a && a.conv ? convs.get(a.conv) : null;
-    if (!a || a.eliminado || !conv || !nucleo.esMiembro(conv, user.id)) return fail(res, 404, 'Archivo no encontrado.');
+    if (!a || a.eliminado || !accesible(conv, user.id)) return fail(res, 404, 'Archivo no encontrado.');
     const file = path.join(FILES, safeId(a.id));
     let st;
     try { st = fs.statSync(file); } catch (e) { return fail(res, 404, 'Archivo no encontrado.'); }
@@ -503,14 +655,14 @@ function crearChat(o) {
     const mHist = ruta.match(/^conversaciones\/([a-zA-Z0-9_-]+)\/mensajes$/);
     if (mHist && req.method === 'GET') {
       const conv = convs.get(mHist[1]);
-      if (!conv || !nucleo.esMiembro(conv, user.id)) return fail(res, 404, 'Conversación no encontrada.');
+      if (!accesible(conv, user.id)) return fail(res, 404, 'Conversación no encontrada.');
       const lista = leerHistorial(conv.id);
       const antes = Number(url.searchParams.get('antes')) || Infinity;
       const limite = Math.min(200, Math.max(1, Number(url.searchParams.get('limite')) || nucleo.LIMITES.porPagina));
       let fin = lista.length;
       while (fin > 0 && lista[fin - 1].seq >= antes) fin -= 1;
       const ini = Math.max(0, fin - limite);
-      return json(res, 200, { mensajes: lista.slice(ini, fin).map(publico), completo: ini === 0, conv: resumen(conv, user.id) });
+      return json(res, 200, { mensajes: lista.slice(ini, fin).map((x) => vistaMensaje(x, user.id)), completo: ini === 0, conv: resumen(conv, user.id) });
     }
 
     if (ruta === 'archivos' && req.method === 'POST') return json(res, 201, { adjunto: await subirAdjunto(req, url, user) });
@@ -546,7 +698,8 @@ function crearChat(o) {
     wss.clients.forEach((ws) => ws.terminate());
   }
 
-  return { upgrade, api, desconectarToken, desconectarUsuario, usuariosCambiaron, cerrar, _estado: { presencia, clientes, convs } };
+  refrescarCanales();
+  return { upgrade, api, desconectarToken, desconectarUsuario, usuariosCambiaron, avisoFicha, cerrar, _estado: { presencia, clientes, convs } };
 }
 
 module.exports = { crearChat };
