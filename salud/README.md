@@ -135,28 +135,52 @@ Tablero que se adapta al rol: ingresos, egresos, resultado, **siniestralidad**, 
   - **Panel.** Registro de llamadas, probador del flujo y configuración lista para cada plataforma: [docs/asistente-telefonico.md](docs/asistente-telefonico.md).
 - **Consultorios.** Consultorios y profesionales: alquiler mensual, por módulos o porcentaje; horarios; contratos y vencimientos; ingresos y deuda de cada profesional.
 
-### Ventas y Auditoría de Fichas
-La **Ficha** es la solicitud de alta que carga el broker. El módulo funciona como el CRM del alta.
-- **Tres modalidades** con cotizador por franja de edad:
-  - **Plan Único:** PMO vía RENAS, solo aportes.
-  - **Génesis Híbrido:** RENAS + prepago; el aporte per cápita más la diferencia de bolsillo.
-  - **Génesis Directo:** 100 % de bolsillo.
-- **Portal del broker:**
-  - Ficha con titular (CUIT validado), grupo familiar, datos laborales y DDJJ de salud por persona.
-  - Documentos: DNI, partidas, CODEM, sábana, CDIL, certificación negativa, y el consentimiento en audio o video de hasta 600 MB.
-  - **Stepper** del embudo. Una vez enviada, **no se edita**; solo se completa si Auditoría la observa.
-- **Auditoría por fases:**
-  - **Fase 1:** documental y médica, por **turno** mañana o tarde. Con patologías, pasa al **Médico Auditor**.
-  - **Fase 2:** llamada o videollamada con guion y grabación. Solo Único e Híbrido; el Directo la saltea.
-  - **Fase 3:** firmas encadenadas por hash. Afiliado desde el celular (contrato y DDJJ, código, trazo y evidencia; en el Único no hay contrato), después la auditora y por último el Médico Auditor, que es el bloqueo final.
-  - **Fase 4:** traspaso con formulario y QR verificable. Solo Único e Híbrido.
-  - **Fase 5:** aprobación.
-- **Lista Negra permanente:** una Ficha «No aprobada» bloquea para siempre el CUIT del titular y el DNI de todo el grupo. Cualquier Ficha futura con esos datos se frena al cargarla.
-- **IA:**
-  - **Pre-dictamen:** Claude lee el CODEM, la sábana, la DDJJ y el DNI, y los cruza con lo declarado (por ejemplo, «La sábana no coincide con los aportes declarados»), con un semáforo.
-  - **Consulta normativa (RAG):** responde sobre leyes de la SSS y manuales con citas a la fuente.
-- **Aprobación:** dispara el alta en el **padrón**, la **credencial** digital y la **comisión** del broker. También envía un **webhook** firmado a otros sistemas.
-- Detalle técnico (base de datos, middleware, firmas y webhooks): [docs/ventas-fichas.md](docs/ventas-fichas.md).
+### Módulo Comercial: Portal de Brokers y Auditoría de Fichas
+Cada ingreso de un titular es una **Ficha**. El módulo atiende a las tres unidades de negocio del holding, cada una con su contrato:
+
+| Unidad | Planes | Contrato |
+|---|---|---|
+| **Care Salud** | Plan Único (PMO, solo aportes, RENAS) | sin contrato |
+| | Génesis Híbrido (aportes + diferencia de bolsillo por edad) | Contrato Génesis Híbrido |
+| | Génesis Directo (prepago puro, RENEM) | Contrato Génesis Directo |
+| **Celsius** y **MIC** | PMO | Contrato PMO de cada una |
+
+**Portal del broker.** Cada broker entra con su usuario y ve **solo sus Fichas**.
+- **Titular:** CUIL/CUIT, DNI, edad y nacimiento validados entre sí, y CUIT del empleador.
+- **DNI:** visor con **giro 3D** entre frente y dorso. La IA lo lee y avisa cada diferencia con lo tipeado.
+- **Clave Fiscal ARCA:** checkbox «Autogestión realizada por el afiliado». Sin tildar, pide la Clave Fiscal y la guarda cifrada con AES-256.
+- **Grupo familiar:** el titular siempre suma 1. Por cada integrante se arma una **DDJJ de salud Sí/No**.
+- **Documentación:** CODEM, sábanas, partidas, CDIL, certificación negativa y audios o videos.
+- **Tablero de Estados:** buscador y filtros, actualizado en tiempo real. Una Ficha enviada ya no se edita.
+
+**Estados.**
+- **1 · Ingresada / Administración de Auditoría.**
+- **2 · Enrutamiento según el plan:**
+  - Único: telefónica.
+  - Híbrido y PMO: telefónica, contrato y DDJJ.
+  - Directo: contrato y DDJJ.
+- **3 · Auditoría Médica:** primero sella la auditora con su hash y después aprueba el Médico Auditor con el suyo. El **override** permite que el Administrador Principal apruebe en su lugar, con un hash a su nombre.
+- **4 · Administración:** QR de ARCA (el Directo lo saltea) y cierre.
+
+**Observada y Rechazada.**
+- El motivo sale de un **desplegable obligatorio**, que edita solo el Administrador Principal. El comentario es opcional.
+- Rechazar manda el CUIT y todos los DNIs a la **lista negra**.
+
+**Afiliado.** Recibe el contrato y la DDJJ precompletada por email y WhatsApp. Firma en el celular con código, trazo y aclaración. La firma queda sellada con un hash de su IP, su dispositivo y la hora.
+
+**QR de ARCA.** Se envía solo. El aviso de que ya puede cambiar la Clave Fiscal va **solo** si no hubo autogestión.
+
+**Legajo.** Grabaciones, contratos, DDJJ y QR no se pueden borrar ni sobrescribir. Cada cambio de estado queda en el **audit log** con fecha, hora y usuario. Las Fichas demoradas generan una **alerta de SLA**.
+
+**Aprobación.** Da el alta en el **padrón**, emite las **credenciales** y pasa la **comisión** del broker a liquidación. También envía un webhook firmado.
+
+**IA, solo interna:**
+- **pre-dictamen** que lee el CODEM, las sábanas y la DDJJ;
+- **chat normativo (RAG)** sobre las normas de la Superintendencia, con citas.
+
+Detalle técnico:
+- esquema SQL completo, aislamiento, máquina de estados, QR y Clave Fiscal, bot de avisos y componentes: [docs/modulo-comercial.md](docs/modulo-comercial.md);
+- firmas, webhooks e IA: [docs/ventas-fichas.md](docs/ventas-fichas.md).
 
 ### Chat interno (en todas las pantallas)
 - **Burbuja flotante** abajo a la derecha. Se arrastra a cualquier parte de la pantalla (con el mouse, el dedo o las flechas del teclado) y recuerda dónde la dejó cada persona. Un clic abre el panel. Muestra los mensajes sin leer, y el título de la pestaña también.
@@ -166,6 +190,7 @@ La **Ficha** es la solicitud de alta que carga el broker. El módulo funciona co
   - 🔴 **Inactivo**, tras 60 minutos sin actividad, o **Desconectado**.
 - **Mensajes de texto, archivos** (PDF, planillas, documentos), **imágenes** (JPG, PNG) y **notas de voz** grabadas con el micrófono. Además: «escribiendo…», doble tilde de leído (en grupos, «leído por 3 de 5»), eliminar un mensaje propio para todos, arrastrar o pegar archivos y sonido de aviso.
 - **Grupos de trabajo** (por ejemplo Credenciales, Autorizaciones, Recepción, Auditoría): los **crea, edita y elimina solo el Administrador Principal** (Dirección). En cada grupo, cada integrante puede leer y escribir o tener **solo lectura**. El resto de los usuarios ve sus grupos y participa.
+- **Brokers aislados:** cada broker ve un único chat, con «Equipo Comercial», y no ve empleados, grupos ni otros brokers. Comercial tiene un chat separado por broker. Cada cambio de estado de una Ficha llega solo a ese chat: Afiliado, CUIT, Nuevo Estado con su color y, si fue Observada o Rechazada, Motivo / Detalle.
 - **100 % interno.** Funciona por WebSocket en el mismo servidor. Mensajes, archivos y notas de voz quedan en la carpeta de datos de la empresa.
 - Detalle técnico (estructura de datos, burbuja arrastrable, presencia por WebSocket, protocolo y seguridad): [docs/chat-interno.md](docs/chat-interno.md).
 

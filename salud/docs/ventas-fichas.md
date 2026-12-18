@@ -11,6 +11,8 @@ Este documento cubre los cuatro entregables:
 
 Además, la [sección 5](#5-ia-pre-dictamen-con-vision-y-consulta-normativa-rag) explica la IA (pre-dictamen con Vision y RAG normativo).
 
+> **Módulo Comercial.** El esquema completo y actualizado está en [modulo-comercial.md](modulo-comercial.md). Cubre las unidades Care Salud, Celsius y MIC, los estados 1 a 4, el catálogo de motivos, el override del Administrador Principal, la Clave Fiscal cifrada, el chat privado de cada broker con el bot de avisos y la seguridad por fila. Este documento sigue siendo la referencia del detalle de firmas, webhooks e IA.
+
 | Pieza | Archivo |
 |---|---|
 | Reglas: modalidades, cotizador, documentos, Lista Negra, embudo, pre-dictamen, documento canónico y cadena de firmas, comisión | `js/core/ventas.js` (compartido: servidor, panel y demostración) |
@@ -53,10 +55,10 @@ normativa_documentos 1───n normativa_fragmentos (texto + embedding)
 ### 1.2 Tablas
 
 ```sql
-CREATE TYPE modalidad    AS ENUM ('unico', 'hibrido', 'directo');
+CREATE TYPE modalidad    AS ENUM ('unico', 'hibrido', 'directo', 'pmo');   -- pmo: Celsius y MIC
 CREATE TYPE estado_ficha AS ENUM ('borrador', 'enviada', 'en_auditoria', 'auditoria_medica', 'observada',
   'auditoria_telefonica', 'firma_afiliado', 'firma_auditora', 'firma_medico', 'traspaso',
-  'por_aprobar', 'aprobada', 'no_aprobada', 'desistida');
+  'por_aprobar', 'aprobada', 'rechazada', 'desistida');
 
 CREATE TABLE fichas (
   id                        text PRIMARY KEY,                  -- fic_…
@@ -223,44 +225,20 @@ Al aprobar, el afiliado se crea con `modalidad`, `ficha_id`, `origen = 'ficha'`,
 
 ### 1.3 Estados del embudo
 
-| Estado | Fase | Semáforo | Lo que ve el broker |
-|---|---|---|---|
-| `borrador` | Carga | gris | En carga (puede editar) |
-| `enviada` | 1 · Auditoría documental y médica | amarillo | Recibida por Auditoría |
-| `en_auditoria` | 1 | amarillo | En auditoría documental |
-| `auditoria_medica` | 1 | amarillo | En auditoría médica |
-| `observada` | 1 | amarillo | Observada: subí lo que falta (único estado en que vuelve a subir documentos) |
-| `auditoria_telefonica` | 2 · Auditoría telefónica | amarillo | Auditoría telefónica |
-| `firma_afiliado` / `firma_auditora` / `firma_medico` | 3 · Firmas | amarillo | Esperando la firma del afiliado / En firma de Auditoría / Validación médica |
-| `traspaso` | 4 · Traspaso | amarillo | Traspaso en trámite |
-| `por_aprobar` | 5 · Aprobación | amarillo | Por aprobar |
-| `aprobada` | 5 | **verde** | Aprobada |
-| `no_aprobada` | cerrada | **rojo** | No aprobada (sin el motivo) |
-| `desistida` | cerrada | gris | Desistida |
+Los estados, su color y el recorrido de cada plan están en [modulo-comercial.md §2.2](modulo-comercial.md#22-máquina-de-estados-condicional). En resumen:
+- **Estado 1**: Ingresada / Administración de Auditoría.
+- **Estado 2**: auditoría telefónica y/o contrato con DDJJ, según el plan.
+- **Estado 3**: Auditoría Médica, con el sello de la auditora y el del Médico Auditor o el override.
+- **Estado 4**: Administración, con el QR de ARCA y el cierre.
+- **Observada** (amarillo) y **Rechazada** (rojo, con lista negra). El estado `no_aprobada` de los datos viejos se lee como `rechazada`.
 
-El recorrido de cada modalidad:
-
-```
-                    ┌────────── observar ─────────┐            ┌──── médico ────┐
-borrador ─enviar─▶ enviada ─tomar─▶ en_auditoria ◀─────────────┴ auditoria_medica (dictamen)
-                                    │  └──▶ observada ──enviar (broker)──▶ vuelve al estado anterior
-                                    └─ fase1: aprobar ─▶ siguiente(f)
-
-Plan Único      … ─▶ auditoria_telefonica ─▶                  firma_auditora ─▶ firma_medico ─▶ traspaso ─▶ por_aprobar ─▶ aprobada
-Génesis Híbrido … ─▶ auditoria_telefonica ─▶ firma_afiliado ─▶ firma_auditora ─▶ firma_medico ─▶ traspaso ─▶ por_aprobar ─▶ aprobada
-Génesis Directo … ─────────────────────────▶ firma_afiliado ─▶ firma_auditora ─▶ firma_medico ─────────────▶ por_aprobar ─▶ aprobada
-
-Desde cualquier estado abierto: no-aprobar ─▶ no_aprobada (Lista Negra) · desistir ─▶ desistida
-```
-
-| | Único | Génesis Híbrido | Génesis Directo |
-|---|---|---|---|
-| Financiación | Aportes (RENAS), sin bolsillo | Aporte per cápita + diferencia de bolsillo | 100 % de bolsillo |
-| Documentos | DNI, DDJJ, consentimiento, CODEM, sábana, CDIL (+ DNI de familiares y partidas) | Igual que Único | DNI, DDJJ, consentimiento (+ familiares) |
-| Llamada o videollamada | Sí | Sí | No |
-| Firma del afiliado (contrato + DDJJ) | **No** (sin contrato) | Sí | Sí |
-| Firma de la auditora y del Médico Auditor | Sí | Sí | Sí |
-| Traspaso con QR | Sí | Sí | No |
+| | Único (Care) | Génesis Híbrido (Care) | Génesis Directo (Care) | PMO (Celsius y MIC) |
+|---|---|---|---|---|
+| Financiación | Aportes (RENAS), sin bolsillo | Aportes + diferencia de bolsillo por edad | 100 % de bolsillo (RENEM) | Aportes (RENAS) |
+| Auditoría telefónica | Sí | Sí | No | Sí |
+| Contrato + DDJJ que firma el afiliado | **No** | Sí | Sí | Sí (Contrato PMO) |
+| Sello de la auditora y del Médico Auditor (u override) | Sí | Sí | Sí | Sí |
+| QR de ARCA en el Estado 4 | Sí | Sí | **No** | Sí |
 
 ---
 

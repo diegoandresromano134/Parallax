@@ -16,6 +16,7 @@ Este documento describe el widget de chat que aparece en todas las pantallas del
 - **Usa `ws`, no Socket.io.** Los navegadores ya traen `WebSocket`, así que no hay que cargar ninguna biblioteca en el navegador. Del lado del servidor, `ws` es una sola dependencia chica. Las salas, las confirmaciones y la reconexión que daría Socket.io están resueltas en unas pocas líneas: cada mensaje lleva un identificador temporal (`tmp`) que el servidor devuelve, y el navegador se reconecta con espera creciente. Pasar a Socket.io solo convendría con varios servidores detrás de un balanceador (ver [Escalar](#escalar)).
 - **Comparte la sesión del sistema.** Entra quien tiene la cookie `HttpOnly` de su sesión. Además se exige que el pedido venga del mismo origen, lo que evita el secuestro de WebSocket entre sitios. Al cerrar sesión, al desactivar a la persona o al cambiarle la contraseña, su conexión se corta en el acto (código 4001).
 - **Vanilla JS, igual que el resto del sistema.** El sistema no usa framework, así que el widget tampoco. Más abajo está la misma burbuja escrita en React con Tailwind, por si el frontend se migra a Next.js.
+- **Brokers aislados.** El chat también lo usan los brokers externos, con aislamiento total: cada uno tiene un único canal privado con el equipo Comercial, al que llegan los avisos automáticos de sus Fichas. Ver [Brokers: canal privado y bot de avisos](#brokers-canal-privado-y-bot-de-avisos).
 
 ---
 
@@ -366,9 +367,41 @@ Con un solo servidor alcanza para cientos de personas conectadas. Para varios se
 
 ---
 
+## Brokers: canal privado y bot de avisos
+
+Los brokers son usuarios externos, así que el chat los aísla por completo. Las reglas están en `js/core/chat.js` y el servidor las aplica en cada acción.
+
+**Qué ve el broker.** Al abrir la burbuja, ve un único chat: «Equipo Comercial», con la presencia agregada del equipo. No ve:
+- el directorio de empleados;
+- los grupos de trabajo;
+- a los otros brokers.
+
+Los mensajes del equipo le llegan firmados como «Equipo Comercial», nunca con el nombre de quien respondió (`autorParaBroker`). Nadie le puede escribir por privado y él tampoco puede escribirle a nadie (`puedenChatear`).
+
+**El canal.**
+- Su id es `brk_<brokerId>` (`idCanalBroker`) y lo crea el servidor solo.
+- Lo integran el broker y el equipo Comercial activo: los usuarios `comercial` y `admin`.
+- Cuando cambian los usuarios, los integrantes se recalculan (`refrescarCanales`).
+- Un broker nunca integra un grupo: `aplicarGrupo` lo filtra.
+
+**Qué ve el equipo Comercial.** Una pestaña «Brokers», con un chat separado por cada broker.
+
+**Bot de avisos.**
+- Cada cambio de estado de una Ficha llama a `chat.avisoFicha(brokerId, aviso)` desde `server/fichas.js`. Ese es el único camino para cambiar un estado (`mover`).
+- El aviso usa la plantilla fija:
+  - Afiliado;
+  - CUIT;
+  - Nuevo Estado, con su color;
+  - Motivo / Detalle, solo en Observada o Rechazada.
+- Viaja por el WebSocket como un mensaje de tipo `bot` con el payload de la Ficha. El widget lo muestra como una tarjeta de color con el botón «Ver Ficha».
+- Al broker le suma al contador rojo y suena.
+- Para el equipo es un registro: no le suma «sin leer» a quien estaba al día.
+
+El esquema SQL de las salas, con el trigger que impide que un broker integre otra sala, está en [modulo-comercial.md §1.10](modulo-comercial.md#110-salas-de-chat).
+
 ## Seguridad
 
-- **Acceso.** Hace falta la sesión iniciada y el mismo origen. Los permisos se verifican en el servidor en cada acción. El administrador no puede leer chats de los que no es integrante.
+- **Acceso.** Hace falta la sesión iniciada y el mismo origen. Los permisos se verifican en el servidor en cada acción. El administrador no puede leer chats de los que no es integrante. Un broker que pide un canal ajeno recibe 404.
 - **Archivos.**
   - Se acepta el **tipo real**, leído de la firma del contenido: un HTML disfrazado de `.png` se rechaza.
   - Tipos admitidos: PDF, Excel, CSV, Word, OpenDocument, texto, JPG, PNG, WEBP, GIF y audio (WEBM, OGG, M4A, MP3, WAV).
