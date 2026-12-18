@@ -12,6 +12,11 @@
    · Con el servidor: WebSocket propio (/api/chat/ws). En la demostración:
      todo queda en este navegador y las pestañas abiertas se hablan entre sí.
    · Los grupos los crea, edita y elimina solo el Administrador Principal.
+   · Brokers (aislamiento total): el broker abre la burbuja y ve un único
+     chat, con «Equipo Comercial»; no ve empleados, grupos ni otros brokers.
+     Comercial y el Administrador Principal tienen la pestaña «Brokers», con
+     un chat separado por broker. Ahí llegan también los avisos automáticos
+     de cada cambio de estado de una Ficha (con color y acceso a la Ficha).
    ========================================================================== */
 (function (root) {
   'use strict';
@@ -69,7 +74,7 @@
 
   /* ---------- Estado ---------- */
   const E = {
-    t: null, yo: null, admin: false, conexion: 'conectando',
+    t: null, yo: null, admin: false, broker: false, equipo: false, canal: null, conexion: 'conectando',
     config: { ausenteMin: N.TIEMPOS.ausenteMin, inactivoMin: N.TIEMPOS.inactivoMin, archivoMB: N.LIMITES.archivoMB, audioSeg: N.LIMITES.audioSeg, texto: N.LIMITES.texto, porPagina: N.LIMITES.porPagina },
     usuarios: new Map(), convs: new Map(), hist: new Map(), adjuntos: new Map(),
     abierto: false, convId: null, para: null, pestana: 'personas', busqueda: '', info: false,
@@ -86,7 +91,11 @@
   const totalNoLeidos = (filtro) => Array.from(E.convs.values()).filter((c) => !filtro || filtro(c)).reduce((s, c) => s + (c.noLeidos || 0), 0);
   /** «Área · Rol», sin repetir cuando el área y el rol se llaman igual. */
   const subtituloPersona = (u) => Array.from(new Set([u.area, u.rolNombre].filter(Boolean).map((x) => String(x).trim()))).join(' · ');
-  const tituloConv = (c) => (c.tipo === 'grupo' ? c.nombre : nombre(N.otroDe(c, E.yo)));
+  const tituloConv = (c) => (c.tipo === 'grupo' || c.tipo === 'broker' ? c.nombre : nombre(N.otroDe(c, E.yo)));
+  /** Con quién se habla en un chat de a dos: la otra persona, el broker (para el equipo) o «Equipo Comercial» (para el broker). */
+  const otroEn = (c) => (!c ? null : c.tipo === 'broker' ? (E.broker ? N.EQUIPO.id : c.brokerId) : c.tipo === 'directo' ? N.otroDe(c, E.yo) : null);
+  /** ¿Es una persona del directorio interno? (no brokers, no el bot ni el equipo). */
+  const esPersona = (u) => !u.broker && !u.bot && !u.equipo;
 
   /* ====================================================================
      Transporte con el servidor (WebSocket + REST)
@@ -144,7 +153,7 @@
      Las pestañas abiertas se comunican por BroadcastChannel.
      ==================================================================== */
   function transporteDemo() {
-    const KEY = 'gestion-salud.chat.v1';
+    const KEY = 'gestion-salud.chat.v2';
     const yo = datos.usuario;
     const AREA = { admin: 'Dirección', contable: 'Administración contable', rrhh: 'Recursos humanos', comercial: 'Comercial', prestaciones: 'Prestaciones médicas', medico: 'Dirección médica', legales: 'Legales', telemedico: 'Guardia virtual', broker: 'Ventas · brokers', auditor: 'Auditoría comercial', consulta: 'Mesa de ayuda' };
     const ROLES = (SALUD.modelo && SALUD.modelo.ROLES) || {};
@@ -152,12 +161,19 @@
       { id: 'demo-emp-lucia', nombre: 'Lucía Fernández', rol: 'prestaciones', area: 'Credenciales', estado: 'activo', min: 1 },
       { id: 'demo-emp-martin', nombre: 'Martín Gómez', rol: 'prestaciones', area: 'Autorizaciones', estado: 'activo', min: 2 },
       { id: 'demo-emp-carla', nombre: 'Carla Méndez', rol: 'prestaciones', area: 'Autorizaciones', estado: 'activo', min: 4 },
-      { id: 'demo-emp-sofia', nombre: 'Sofía Herrera', rol: 'comercial', area: 'Recepción', estado: 'ocupado', min: 3 },
+      { id: 'demo-emp-sofia', nombre: 'Sofía Herrera', rol: 'consulta', area: 'Recepción', estado: 'ocupado', min: 3 },
+      { id: 'demo-emp-ines', nombre: 'Inés Castro', rol: 'comercial', area: 'Comercial · Brokers', estado: 'activo', min: 2 },
       { id: 'demo-emp-pablo', nombre: 'Dr. Pablo Ruiz', rol: 'prestaciones', area: 'Auditoría médica', estado: 'ausente', min: 16 },
       { id: 'demo-emp-jorge', nombre: 'Jorge Ibáñez', rol: 'prestaciones', area: 'Auditoría médica', estado: 'activo', min: 6 },
-      { id: 'demo-emp-nicolas', nombre: 'Nicolás Paz', rol: 'comercial', area: 'Recepción', estado: 'inactivo', min: 85 },
-      { id: 'demo-emp-valeria', nombre: 'Valeria Sosa', rol: 'prestaciones', area: 'Credenciales', estado: 'desconectado', min: 190 }
+      { id: 'demo-emp-nicolas', nombre: 'Nicolás Paz', rol: 'consulta', area: 'Recepción', estado: 'inactivo', min: 85 },
+      { id: 'demo-emp-valeria', nombre: 'Valeria Sosa', rol: 'prestaciones', area: 'Credenciales', estado: 'desconectado', min: 190 },
+      // Brokers ficticios (los mismos de las Fichas de la demostración)
+      { id: 'brk-lucas', nombre: 'Lucas Benítez', rol: 'broker', area: 'Broker', estado: 'activo', min: 3 },
+      { id: 'brk-valeria', nombre: 'Valeria Ortiz', rol: 'broker', area: 'Broker', estado: 'desconectado', min: 300 }
     ];
+    // Aislamiento de brokers: el broker solo ve su canal con el equipo Comercial
+    const esBrokerYo = N.esBroker(yo.rol);
+    const esEquipoYo = N.esEquipoComercial(yo.rol);
     const esFict = (id) => FICT.some((f) => f.id === id);
     const rolesDemo = Object.keys(datos.DEMO_USUARIOS || {});
     const idRol = (r) => `demo-${r}`;
@@ -213,7 +229,7 @@
       return out;
     }
     function sembrar() {
-      const db = { version: 1, convs: {}, mensajes: {}, lecturas: {}, prefs: {}, adjuntos: {} };
+      const db = { version: 2, convs: {}, mensajes: {}, lecturas: {}, prefs: {}, adjuntos: {} };
       const ej = archivosEjemplo();
       const adj = (clave, autor) => {
         const a = ej[clave];
@@ -222,7 +238,7 @@
         db.adjuntos[id] = Object.assign({ id, subidoPor: autor, subidoEn: iso(200), duracion: null }, a);
         return { id, nombre: a.nombre, mime: a.mime, clase: a.clase, tamano: a.tamano, duracion: null };
       };
-      const todosRoles = rolesDemo.map((r) => ({ userId: idRol(r), rol: r === 'consulta' ? 'lector' : 'miembro' }));
+      const todosRoles = rolesDemo.filter((r) => !N.esBroker(r)).map((r) => ({ userId: idRol(r), rol: r === 'consulta' ? 'lector' : 'miembro' })); // los brokers nunca integran grupos
       const grupo = (g, fict, guion) => {
         const conv = Object.assign({ id: `grp_demo_${g.icono}`, tipo: 'grupo', seq: 0, creadoEn: iso(60 * 24 * 20), creadoPor: idRol('admin') }, g, { miembros: todosRoles.concat(fict.map((f) => ({ userId: f, rol: 'miembro' }))) });
         db.convs[conv.id] = conv;
@@ -233,7 +249,7 @@
           agregar(db, conv, { autor, tipo: a ? a.clase : 'texto', texto, adjunto: a }, iso(min));
         });
         // Cada rol leyó todo menos los últimos mensajes: así se ven los «sin leer»
-        rolesDemo.forEach((r) => { (db.lecturas[idRol(r)] = db.lecturas[idRol(r)] || {})[conv.id] = Math.max(1, conv.seq - (guion.length > 2 ? 2 : 1)); });
+        rolesDemo.filter((r) => !N.esBroker(r)).forEach((r) => { (db.lecturas[idRol(r)] = db.lecturas[idRol(r)] || {})[conv.id] = Math.max(1, conv.seq - (guion.length > 2 ? 2 : 1)); });
         fict.forEach((f) => { (db.lecturas[f] = db.lecturas[f] || {})[conv.id] = conv.seq; });
       };
       const S = N.GRUPOS_SUGERIDOS;
@@ -253,6 +269,24 @@
         ['demo-emp-sofia', 'Hay demora en la mesa de entradas, ¿alguien puede cubrir de 13 a 14?', 70],
         ['demo-emp-nicolas', 'Voy yo.', 64]
       ]);
+      // Un canal privado por broker con el equipo Comercial, con los avisos de sus Fichas
+      const lista = todos();
+      const fichas = ((datos.db || {}).fichas || []).filter((f) => f.broker && f.estado !== 'borrador' && SALUD.ventas);
+      const charla = {
+        'demo-broker': [['demo-emp-ines', 'Hola, soy Inés, del equipo Comercial. Por este chat te avisamos cada cambio de tus Fichas y te respondemos las dudas.', 60 * 24 * 4], ['demo-broker', '¡Gracias, Inés! Cualquier cosa les escribo por acá.', 60 * 24 * 4 - 12]],
+        'brk-lucas': [['brk-lucas', '¿La Ficha de los Acosta necesita la partida de matrimonio o alcanza con el certificado de convivencia?', 50], ['demo-emp-ines', 'Alcanza con el certificado de convivencia. Subilo como «Partidas».', 44]],
+        'brk-valeria': [['brk-valeria', 'Mañana cargo dos Fichas de Celsius.', 60 * 26]]
+      };
+      lista.filter((u) => u.broker).forEach((b) => {
+        const conv = { id: N.idCanalBroker(b.id), tipo: 'broker', brokerId: b.id, nombre: b.nombre, miembros: N.miembrosCanalBroker(b.id, lista), seq: 0, creadoEn: iso(60 * 24 * 30) };
+        db.convs[conv.id] = conv;
+        const eventos = (charla[b.id] || []).map(([autor, texto, min]) => ({ fecha: iso(min), datos: { autor, tipo: 'texto', texto } }))
+          .concat(fichas.filter((f) => f.broker.id === b.id).map((f) => { const a = SALUD.ventas.avisoBroker(f, { ahora: f.estadoDesde || f.creadoEn }); return { fecha: a.ficha.en, datos: { autor: N.BOT.id, tipo: 'bot', texto: a.texto, ficha: a.ficha } }; }))
+          .sort((x, y) => String(x.fecha).localeCompare(String(y.fecha)));
+        eventos.forEach((e) => agregar(db, conv, e.datos, e.fecha));
+        // El equipo está al día; el broker tiene los últimos avisos sin leer
+        conv.miembros.forEach((m) => { (db.lecturas[m.userId] = db.lecturas[m.userId] || {})[conv.id] = m.userId === b.id ? Math.max(0, conv.seq - 2) : conv.seq; });
+      });
       grupo(S[3], ['demo-emp-pablo', 'demo-emp-jorge'], [
         ['demo-emp-jorge', 'Subí el informe de la auditoría de terreno del Sanatorio del Sol.', 240],
         ['demo-emp-pablo', 'Lo reviso a la tarde. Hay dos internaciones para auditar en forma compartida.', 35]
@@ -261,10 +295,10 @@
     }
     function db() {
       let d = leer();
-      if (!d || d.version !== 1) { d = sembrar(); guardar(d); }
+      if (!d || d.version !== 2) { d = sembrar(); guardar(d); }
       // Bienvenida personal para cada rol (un mensaje sin leer de Lucía)
       d.prefs[yo.id] = d.prefs[yo.id] || {};
-      if (!d.prefs[yo.id].bienvenida) {
+      if (!d.prefs[yo.id].bienvenida && !esBrokerYo) {
         d.prefs[yo.id].bienvenida = true;
         const id = N.idDirecto(yo.id, 'demo-emp-lucia');
         if (!d.convs[id]) {
@@ -277,21 +311,56 @@
       }
       return d;
     }
-    function usuarios() {
+    /** Todos los usuarios de la demostración (sin filtrar). */
+    function todos() {
       const lista = rolesDemo.map((r) => {
         const id = idRol(r);
         const p = id === yo.id ? { estado: propio.estado, manual: propio.manual, actividad: new Date(propio.ultimaActividad).toISOString(), vistoEn: null } : (pestanas.get(id) || { estado: 'desconectado', manual: 'auto', actividad: null, vistoEn: null });
-        return { id, userId: id, nombre: datos.DEMO_USUARIOS[r].nombre, usuario: datos.DEMO_USUARIOS[r].usuario, rol: r, rolNombre: (ROLES[r] || {}).nombre || r, area: AREA[r] || '', activo: true, estado: p.estado, manual: p.manual, actividad: p.actividad, vistoEn: p.vistoEn };
+        return { id, userId: id, nombre: datos.DEMO_USUARIOS[r].nombre, usuario: datos.DEMO_USUARIOS[r].usuario, rol: r, rolNombre: (ROLES[r] || {}).nombre || r, area: AREA[r] || '', activo: true, broker: N.esBroker(r), estado: p.estado, manual: p.manual, actividad: p.actividad, vistoEn: p.vistoEn };
       });
-      return lista.concat(FICT.map((f) => Object.assign({ id: f.id, userId: f.id, nombre: f.nombre, usuario: f.id, rol: f.rol, rolNombre: (ROLES[f.rol] || {}).nombre || f.rol, area: f.area, activo: true }, presF.get(f.id))));
+      return lista.concat(FICT.map((f) => Object.assign({ id: f.id, userId: f.id, nombre: f.nombre, usuario: f.id, rol: f.rol, rolNombre: (ROLES[f.rol] || {}).nombre || f.rol, area: f.area, activo: true, broker: N.esBroker(f.rol) }, presF.get(f.id))));
     }
+    const rolDe = (id) => (todos().find((u) => u.id === id) || {}).rol;
+    const esBrokerId = (id) => N.esBroker(rolDe(id));
+    const esEquipoId = (id) => N.esEquipoComercial(rolDe(id));
+    /** «Equipo Comercial» tal como lo ve el broker: un solo contacto con la presencia agregada. */
+    function equipoPublico(lista) {
+      const eq = (lista || todos()).filter((u) => N.esEquipoComercial(u.rol));
+      return Object.assign({}, N.EQUIPO, { equipo: true, userId: N.EQUIPO.id, estado: N.presenciaEquipo(eq.map((u) => u.estado)), manual: 'auto', actividad: null, vistoEn: null });
+    }
+    const botPublico = () => Object.assign({}, N.BOT, { bot: true, userId: N.BOT.id, estado: 'activo', manual: 'auto', actividad: null, vistoEn: null });
+    /** Directorio que ve esta persona (las mismas reglas que el servidor). */
+    function usuarios() {
+      const lista = todos();
+      if (esBrokerYo) return [lista.find((u) => u.id === yo.id), equipoPublico(lista), botPublico()].filter(Boolean);
+      return lista.filter((u) => esEquipoYo || !u.broker).concat(esEquipoYo ? [botPublico()] : []);
+    }
+    /** ¿Ve esta persona la conversación? El broker, solo su canal; nadie, chats individuales con brokers. */
+    const visible = (c) => !!c && N.esMiembro(c, yo.id) && (esBrokerYo ? c.tipo === 'broker' && c.brokerId === yo.id : !(c.tipo === 'directo' && c.miembros.some((m) => esBrokerId(m.userId))));
+    const leidoEquipo = (d, c) => c.miembros.filter((m) => m.userId !== c.brokerId).reduce((mx, m) => Math.max(mx, lecturaDe(d, m.userId, c.id)), 0);
+    const vistaMsj = (m) => (esBrokerYo && m && m.autor !== yo.id && m.autor !== N.BOT.id ? Object.assign({}, m, { autor: N.EQUIPO.id }) : m);
+    /** Presencia que le llega a esta persona: el broker solo la suya y la del equipo (agregada). */
+    function presenciaPara(ev) {
+      if (!esBrokerYo) return !esEquipoYo && esBrokerId(ev.userId) ? null : ev;
+      if (ev.userId === yo.id) return ev;
+      return esEquipoId(ev.userId) ? Object.assign({ t: 'presencia' }, equipoPublico()) : null;
+    }
+    const darPresencia = (ev) => { const x = presenciaPara(ev); if (x && h) h.evento(x); };
     const lecturaDe = (d, userId, convId) => ((d.lecturas[userId] || {})[convId]) || 0;
     function resumen(d, conv) {
       const leido = lecturaDe(d, yo.id, conv.id);
-      return Object.assign({}, conv, {
+      const r = Object.assign({}, conv, {
         leido, noLeidos: N.noLeidos(conv, leido),
         lecturas: Object.fromEntries(conv.miembros.map((m) => [m.userId, lecturaDe(d, m.userId, conv.id)])),
         puedoEscribir: N.puedeEscribir(conv, { id: yo.id, rol: yo.rol })
+      });
+      if (conv.tipo !== 'broker') return r;
+      if (yo.id !== conv.brokerId) return Object.assign(r, { descripcion: 'Canal privado con el broker' });
+      return Object.assign(r, {
+        nombre: N.EQUIPO.nombre, descripcion: 'Tu canal privado con el equipo Comercial',
+        miembros: [{ userId: yo.id, rol: 'broker' }, { userId: N.EQUIPO.id, rol: 'equipo' }],
+        lecturas: { [yo.id]: leido, [N.EQUIPO.id]: leidoEquipo(d, conv) },
+        ultimo: conv.ultimo ? Object.assign({}, conv.ultimo, { autor: N.autorParaBroker(conv.ultimo.autor, yo.id) }) : null
       });
     }
     /** Entrega un evento a esta pestaña (si corresponde) y a las demás. */
@@ -307,6 +376,12 @@
       if (ev.t === 'borrado' && out.conv) out.resumen = out.conv;
       if (ev.t === 'borrado' || ev.t === 'leido' || ev.t === 'escribiendo') out.conv = ev.convId;
       if (ev.t === 'mensaje' && ev.tmpDe !== yo.id) delete out.tmp;
+      if (ev.convId && d.convs[ev.convId] && !visible(d.convs[ev.convId])) return;
+      if (esBrokerYo && ev.t === 'mensaje') out.mensaje = vistaMsj(ev.mensaje);
+      if (esBrokerYo && (ev.t === 'escribiendo' || ev.t === 'leido') && ev.userId !== yo.id) {
+        out.userId = N.EQUIPO.id;
+        if (ev.t === 'leido') out.seq = leidoEquipo(d, d.convs[ev.convId]);
+      }
       setTimeout(() => h && h.evento(out), 30);
     }
     function presenciaPropia(forzar) {
@@ -320,12 +395,17 @@
     function anunciar() { canal && canal.postMessage({ tipo: 'presencia', ev: { t: 'presencia', userId: yo.id, estado: propio.estado, manual: propio.manual, actividad: new Date(propio.ultimaActividad).toISOString(), vistoEn: null } }); }
 
     // Respuestas automáticas de los compañeros ficticios (para que la demostración se sienta viva)
+    const RESP_EQUIPO = ['Recibido: lo vemos con Auditoría y te avisamos por acá.', 'Ya la tenemos. Apenas cambie de estado te llega el aviso.', 'Dale, lo consultamos y te respondemos en un rato.', 'Perfecto, gracias. Cualquier novedad te escribimos.'];
+    const RESP_BROKER = ['¡Gracias! Ya le aviso al afiliado.', 'Perfecto, lo completo hoy.', 'Dale, quedo atento.', 'Buenísimo, gracias por avisar.'];
     const RESPUESTAS = ['¡Dale! Lo reviso y te aviso.', 'Perfecto, gracias por avisar.', 'Ya lo veo, dame unos minutos.', 'Listo, quedó resuelto.', 'Te lo paso apenas lo tenga.', 'Ok, lo cargo en el sistema.', '¿Me pasás el número de afiliado?', 'Buenísimo, gracias.'];
     function quizasResponder(convId) {
       const d = leer(); const conv = d && d.convs[convId];
       if (!conv) return;
-      const disponibles = conv.miembros.map((m) => m.userId).filter((id) => esFict(id) && ['activo', 'ausente'].includes(presF.get(id).estado));
-      const quien = conv.tipo === 'directo' ? disponibles[0] : (Math.random() < 0.5 ? disponibles[Math.floor(Math.random() * disponibles.length)] : null);
+      const canalB = conv.tipo === 'broker';
+      // En el canal de un broker responde el equipo (si escribe el broker) o el broker (si escribe el equipo)
+      const disponibles = conv.miembros.map((m) => m.userId).filter((id) => esFict(id) && ['activo', 'ausente'].includes(presF.get(id).estado) && (!canalB || (esBrokerYo ? id !== conv.brokerId : id === conv.brokerId)));
+      const quien = conv.tipo === 'directo' || canalB ? disponibles[0] : (Math.random() < 0.5 ? disponibles[Math.floor(Math.random() * disponibles.length)] : null);
+      const frases = canalB ? (esBrokerYo ? RESP_EQUIPO : RESP_BROKER) : RESPUESTAS;
       const lectores = conv.miembros.map((m) => m.userId).filter((id) => esFict(id) && presF.get(id).estado !== 'desconectado' && presF.get(id).estado !== 'inactivo');
       timers.push(setTimeout(() => {
         const d2 = leer(); const c2 = d2 && d2.convs[convId];
@@ -338,7 +418,7 @@
       timers.push(setTimeout(() => {
         const d3 = leer(); const c3 = d3 && d3.convs[convId];
         if (!c3) return;
-        const m = agregar(d3, c3, { autor: quien, tipo: 'texto', texto: RESPUESTAS[Math.floor(Math.random() * RESPUESTAS.length)] });
+        const m = agregar(d3, c3, { autor: quien, tipo: 'texto', texto: frases[Math.floor(Math.random() * frases.length)] });
         (d3.lecturas[quien] = d3.lecturas[quien] || {})[convId] = c3.seq;
         guardar(d3);
         emitir({ t: 'mensaje', convId, mensaje: m }, c3.miembros.map((x) => x.userId));
@@ -354,7 +434,7 @@
       if (nuevo === 'activo') p.actividad = new Date().toISOString();
       if (nuevo === 'desconectado') p.vistoEn = new Date().toISOString();
       Object.assign(p, { estado: nuevo, manual: nuevo === 'ocupado' ? 'ocupado' : 'auto' });
-      h && h.evento(Object.assign({ t: 'presencia', userId: f.id }, p));
+      darPresencia(Object.assign({ t: 'presencia', userId: f.id }, p));
     }
 
     function alCanal(e) {
@@ -363,12 +443,12 @@
       if (m.tipo === 'presencia' && m.ev.userId !== yo.id) {
         const p = Object.assign({}, m.ev, { hasta: Date.now() + 45000 });
         pestanas.set(m.ev.userId, p);
-        h && h.evento(m.ev);
+        darPresencia(m.ev);
       }
       if (m.tipo === 'hola-pestana' && m.userId !== yo.id) anunciar();
       if (m.tipo === 'adios' && m.userId !== yo.id) {
         pestanas.delete(m.userId);
-        h && h.evento({ t: 'presencia', userId: m.userId, estado: 'desconectado', manual: 'auto', vistoEn: new Date().toISOString() });
+        darPresencia({ t: 'presencia', userId: m.userId, estado: 'desconectado', manual: 'auto', vistoEn: new Date().toISOString() });
       }
     }
     const despedirse = () => canal && canal.postMessage({ tipo: 'adios', userId: yo.id });
@@ -376,11 +456,13 @@
     function validarDestino(d, m) {
       let conv;
       if (m.para) {
+        const otro = todos().find((u) => u.id === m.para);
+        if (!N.puedenChatear({ id: yo.id, rol: yo.rol }, otro)) throw new Error('Ese chat no está disponible.');
         const id = N.idDirecto(yo.id, m.para);
         conv = d.convs[id];
         if (!conv) { conv = { id, tipo: 'directo', miembros: [{ userId: yo.id, rol: 'miembro' }, { userId: m.para, rol: 'miembro' }], seq: 0, creadoEn: new Date().toISOString() }; d.convs[id] = conv; }
       } else conv = d.convs[m.conv];
-      if (!conv || !N.esMiembro(conv, yo.id)) throw new Error('La conversación no existe o ya no sos integrante.');
+      if (!visible(conv)) throw new Error('La conversación no existe o ya no sos integrante.');
       if (!N.puedeEscribir(conv, { id: yo.id, rol: yo.rol })) throw new Error('En este grupo solo podés leer.');
       return conv;
     }
@@ -395,12 +477,12 @@
         presenciaPropia(true);
         setTimeout(() => {
           h.estado('conectado');
-          h.evento({ t: 'hola', yo: yo.id, admin: N.puedeGestionarGrupos(yo.rol), usuarios: usuarios(), conversaciones: Object.values(d.convs).filter((c) => N.esMiembro(c, yo.id)).map((c) => resumen(d, c)), config: E.config, demo: true });
+          h.evento({ t: 'hola', yo: yo.id, admin: N.puedeGestionarGrupos(yo.rol), broker: esBrokerYo, equipoComercial: esEquipoYo, usuarios: usuarios(), conversaciones: Object.values(d.convs).filter(visible).map((c) => resumen(d, c)), config: E.config, demo: true });
           anunciar();
         }, 60);
         timers.push(setInterval(() => presenciaPropia(), 15000));
         timers.push(setInterval(anunciar, 15000));
-        timers.push(setInterval(() => { pestanas.forEach((p, id) => { if (p.hasta < Date.now()) { pestanas.delete(id); h.evento({ t: 'presencia', userId: id, estado: 'desconectado', manual: 'auto', vistoEn: new Date().toISOString() }); } }); }, 10000));
+        timers.push(setInterval(() => { pestanas.forEach((p, id) => { if (p.hasta < Date.now()) { pestanas.delete(id); darPresencia({ t: 'presencia', userId: id, estado: 'desconectado', manual: 'auto', vistoEn: new Date().toISOString() }); } }); }, 10000));
         timers.push(setInterval(rotarPresencia, 75000));
       },
       enviar(m) {
@@ -436,7 +518,7 @@
           }
           if (m.t === 'leido') {
             const d = db(); const conv = d.convs[m.conv];
-            if (!conv || !N.esMiembro(conv, yo.id)) return true;
+            if (!visible(conv)) return true;
             const s = Math.min(Number(m.seq) || 0, conv.seq);
             if (s <= lecturaDe(d, yo.id, conv.id)) return true;
             (d.lecturas[yo.id] = d.lecturas[yo.id] || {})[conv.id] = s;
@@ -467,12 +549,24 @@
         return true;
       },
       reconectar() {},
+      /** Bot de Fichas (demostración): el aviso queda en el canal del broker y llega a todas las pestañas. */
+      avisoFicha(brokerId, aviso) {
+        if (!brokerId || !aviso || !aviso.texto) return null;
+        const d = db(); const conv = d.convs[N.idCanalBroker(brokerId)];
+        if (!conv) return null;
+        const antes = conv.seq || 0;
+        const m = agregar(d, conv, { autor: N.BOT.id, tipo: 'bot', texto: N.limpiarTexto(aviso.texto), ficha: aviso.ficha || null });
+        conv.miembros.forEach((x) => { if (x.userId !== conv.brokerId && lecturaDe(d, x.userId, conv.id) >= antes) (d.lecturas[x.userId] = d.lecturas[x.userId] || {})[conv.id] = m.seq; });
+        guardar(d);
+        emitir({ t: 'mensaje', convId: conv.id, mensaje: m }, conv.miembros.map((x) => x.userId));
+        return m;
+      },
       async historial(convId, antes) {
         const d = db(); const conv = d.convs[convId];
-        if (!conv || !N.esMiembro(conv, yo.id)) throw new Error('Conversación no encontrada.');
+        if (!visible(conv)) throw new Error('Conversación no encontrada.');
         const lista = (d.mensajes[convId] || []).filter((m) => !antes || m.seq < antes);
         const ini = Math.max(0, lista.length - E.config.porPagina);
-        return { mensajes: lista.slice(ini), completo: ini === 0, conv: resumen(d, conv) };
+        return { mensajes: lista.slice(ini).map(vistaMsj), completo: ini === 0, conv: resumen(d, conv) };
       },
       async subir(file, { duracion } = {}) {
         const cabeza = new Uint8Array(await file.slice(0, 8192).arrayBuffer());
@@ -519,9 +613,9 @@
         async guardar(id, g) {
           if (!N.puedeGestionarGrupos(yo.rol)) throw new Error('Solo el Administrador Principal puede crear o editar grupos.');
           const d = db();
-          const validos = new Set(usuarios().map((u) => u.id));
+          const validos = new Set(todos().filter((u) => !u.broker).map((u) => u.id));
           const v = N.validarGrupo(g, { usuariosValidos: validos, nombresUsados: Object.values(d.convs).filter((c) => c.tipo === 'grupo' && c.id !== id).map((c) => c.nombre) });
-          const nom = (x) => (usuarios().find((u) => u.id === x) || {}).nombre || x;
+          const nom = (x) => (todos().find((u) => u.id === x) || {}).nombre || x;
           let conv = id ? d.convs[id] : null;
           const antes = conv ? conv.miembros.map((m) => m.userId) : [];
           // Los avisos del sistema no cuentan como «sin leer» para quien estaba al día
@@ -575,10 +669,14 @@
   function alEvento(m) {
     switch (m.t) {
       case 'hola': {
-        E.yo = m.yo; E.admin = !!m.admin;
+        E.yo = m.yo; E.admin = !!m.admin; E.broker = !!m.broker; E.equipo = !!m.equipoComercial;
         Object.assign(E.config, m.config || {});
         E.usuarios = new Map(m.usuarios.map((u) => [u.id, u]));
         E.convs = new Map(m.conversaciones.map((c) => [c.id, c]));
+        // El broker tiene un solo chat: se abre directo, sin lista ni pestañas
+        E.canal = E.broker ? (m.conversaciones.find((c) => c.tipo === 'broker') || {}).id || null : null;
+        if (E.broker && E.canal && !E.convId) { E.convId = E.canal; if (E.abierto) cargarHistorial(E.canal); }
+        R.burbuja.title = E.broker ? 'Chat con el equipo Comercial · arrastrala para moverla' : 'Chat interno · arrastrala para moverla';
         // Al reconectar: se vuelve a pedir el historial de la conversación abierta
         const abierta = E.convId;
         E.hist.forEach((v, k) => { if (k !== abierta) E.hist.delete(k); });
@@ -617,7 +715,12 @@
         if (msg.autor !== E.yo) {
           const viendo = E.abierto && E.convId === c.id && !doc.hidden;
           if (viendo && cercaDelFinal()) marcarLeido(c.id);
-          else if (msg.tipo !== 'sistema') sonar();
+          else if (msg.tipo !== 'sistema' && (msg.tipo !== 'bot' || c.noLeidos)) sonar(); // el aviso del bot suena para el broker; para el equipo es un registro
+        }
+        // Aviso de una Ficha: el tablero del broker se actualiza en tiempo real
+        if (msg.tipo === 'bot' && msg.ficha) {
+          if (datos.modo === 'servidor' && datos.recargar) datos.recargar();
+          try { root.dispatchEvent(new root.CustomEvent('salud:aviso-ficha', { detail: msg.ficha })); } catch (e) { /* navegador viejo */ }
         }
         programarPintar(c.id === E.convId);
         break;
@@ -772,6 +875,7 @@
     E.menu = false;
     if (abrir) {
       ubicarPanel();
+      if (E.broker && E.canal && E.convId !== E.canal) { abrirConv(E.canal); return; }
       pintarTodo();
       if (E.convId) { marcarLeido(E.convId); setTimeout(() => R.texto && !R.texto.disabled && R.texto.focus(), 30); } else setTimeout(() => R.buscar.focus(), 30);
       if (E.conexion === 'desconectado' && E.t) E.t.reconectar();
@@ -796,7 +900,8 @@
           <label class="chat-buscar">${icon('search', 'i-sm')}<input type="search" placeholder="Buscar persona, área o grupo" aria-label="Buscar en el chat" autocomplete="off"></label>
           <div class="chat-pestanas" role="tablist">
             <button type="button" role="tab" data-pestana="personas">${icon('user', 'i-sm')} Personas <span class="chat-badge" hidden></span></button>
-            <button type="button" role="tab" data-pestana="grupos">${icon('users', 'i-sm')} Grupos de trabajo <span class="chat-badge" hidden></span></button>
+            <button type="button" role="tab" data-pestana="grupos">${icon('users', 'i-sm')} Grupos <span class="chat-badge" hidden></span></button>
+            <button type="button" role="tab" data-pestana="brokers" hidden>${icon('briefcase', 'i-sm')} Brokers <span class="chat-badge" hidden></span></button>
           </div>
           <div class="chat-lista" role="list"></div>
           <footer class="chat-leyenda" aria-label="Referencia de estados">
@@ -857,6 +962,13 @@
     if (!E.abierto) return;
     const aviso = E.conexion === 'desconectado' ? `${icon('wifi', 'i-sm')} Sin conexión con el servidor. Reconectando…` : E.conexion === 'sesion' ? 'La sesión terminó. Volvé a ingresar al sistema.' : E.conexion === 'conectando' ? 'Conectando…' : '';
     R.avisos.forEach((a) => { a.hidden = !aviso; a.innerHTML = aviso; });
+    if (E.broker && !E.convId) {
+      // Sin canal todavía (conectando): un aviso en lugar de la lista
+      R.vLista.hidden = false; R.vConv.hidden = true; pintarCabecera();
+      R.pestanas.hidden = true; R.buscar.parentNode.hidden = true;
+      R.lista.innerHTML = `<div class="chat-vacio">${icon('message')}<p>${E.conexion === 'conectado' ? 'Tu canal con el equipo Comercial no está disponible. Volvé a ingresar al sistema.' : 'Conectando con el equipo Comercial…'}</p></div>`;
+      return;
+    }
     if (E.convId) pintarConv(conMensajes); else pintarLista();
   }
 
@@ -865,6 +977,8 @@
     const est = u ? u.estado : 'desconectado';
     return `<span class="chat-avatar ${extra}" style="--c:${colorPersona(id)}" aria-hidden="true">${esc(iniciales(u ? u.nombre : '?'))}<i class="chat-punto is-${N.colorDe(est)}" title="${esc(N.etiquetaDe(est))}"></i></span>`;
   }
+  const avatarEquipo = (extra = '') => { const u = usuario(N.EQUIPO.id); const est = u ? u.estado : 'desconectado'; return `<span class="chat-avatar es-grupo es-equipo ${extra}" style="--c:${COLORES.turquesa}" aria-hidden="true">${icon('briefcase')}<i class="chat-punto is-${N.colorDe(est)}" title="${esc(N.etiquetaDe(est))}"></i></span>`; };
+  const avatarDe = (id, extra = '') => (id === N.EQUIPO.id ? avatarEquipo(extra) : avatar(id, extra));
   const avatarGrupo = (c, extra = '') => `<span class="chat-avatar es-grupo ${extra}" style="--c:${COLORES[c.color] || COLORES.turquesa}" aria-hidden="true">${icon(ICONOS[c.icono] || 'users')}</span>`;
   function textoPresencia(u) {
     if (!u) return '';
@@ -917,16 +1031,20 @@
     const q = E.busqueda.trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
     const coincide = (...t) => !q || t.join(' ').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').includes(q);
     const convs = Array.from(E.convs.values());
-    const nP = totalNoLeidos((c) => c.tipo === 'directo'); const nG = totalNoLeidos((c) => c.tipo === 'grupo');
+    R.pestanas.hidden = false; R.buscar.parentNode.hidden = false;
+    if (E.pestana === 'brokers' && !E.equipo) E.pestana = 'personas';
+    const nP = totalNoLeidos((c) => c.tipo === 'directo'); const nG = totalNoLeidos((c) => c.tipo === 'grupo'); const nB = totalNoLeidos((c) => c.tipo === 'broker');
+    R.pestanas.classList.toggle('con-brokers', E.equipo);
     R.pestanas.querySelectorAll('[data-pestana]').forEach((b) => {
+      if (b.dataset.pestana === 'brokers') b.hidden = !E.equipo;
       const on = b.dataset.pestana === E.pestana;
       b.classList.toggle('is-activa', on); b.setAttribute('aria-selected', String(on));
-      const n = b.dataset.pestana === 'personas' ? nP : nG;
+      const n = b.dataset.pestana === 'personas' ? nP : b.dataset.pestana === 'grupos' ? nG : nB;
       const badge = b.querySelector('.chat-badge'); badge.hidden = !n; badge.textContent = n > 99 ? '99+' : n;
     });
     let html = '';
     if (E.pestana === 'personas') {
-      const gente = Array.from(E.usuarios.values()).filter((u) => u.id !== E.yo && u.activo !== false && coincide(u.nombre, u.area, u.rolNombre, u.usuario))
+      const gente = Array.from(E.usuarios.values()).filter((u) => u.id !== E.yo && u.activo !== false && esPersona(u) && coincide(u.nombre, u.area, u.rolNombre, u.usuario))
         .map((u) => ({ u, c: E.convs.get(N.idDirecto(E.yo, u.id)) || null }))
         .sort((a, b) => ((b.c && b.c.noLeidos ? 1 : 0) - (a.c && a.c.noLeidos ? 1 : 0)) || (N.ordenDe(a.u.estado) - N.ordenDe(b.u.estado)) || a.u.nombre.localeCompare(b.u.nombre, 'es'));
       const enLinea = gente.filter((x) => x.u.estado === 'activo').length;
@@ -941,6 +1059,23 @@
           </span>
         </button>`;
       }).join('') : `<div class="chat-vacio">${icon('search')}<p>${q ? 'No hay personas con ese nombre.' : 'Todavía no hay otros usuarios en el sistema.'}</p></div>`;
+    } else if (E.pestana === 'brokers') {
+      // Un chat separado por cada broker (con los avisos automáticos de sus Fichas)
+      const lista = convs.filter((c) => c.tipo === 'broker' && coincide(c.nombre, (usuario(c.brokerId) || {}).usuario))
+        .sort((a, b) => ((b.noLeidos ? 1 : 0) - (a.noLeidos ? 1 : 0)) || String(b.actualizadoEn || '').localeCompare(String(a.actualizadoEn || '')));
+      html = lista.length ? `<p class="chat-sub-lista">Cada broker ve solo su chat con el equipo Comercial. Ahí le llegan los avisos de sus Fichas.</p>` + lista.map((c) => {
+        const u = usuario(c.brokerId);
+        const ult = c.ultimo;
+        const esc2 = quienesEscriben(c.id);
+        const sub = esc2.length ? '<em>escribiendo…</em>' : ult ? `${ult.autor === N.BOT.id ? `${icon('bell', 'i-xs')} ` : ult.autor === E.yo ? 'Vos: ' : ult.autor !== c.brokerId ? `${esc(nombreCorto(ult.autor))}: ` : ''}${esc(ult.texto)}` : 'Sin mensajes todavía';
+        return `<button type="button" class="chat-item${c.noLeidos ? ' is-sin-leer' : ''}" role="listitem" data-abrir="${esc(c.id)}" title="${esc(textoPresencia(u))}">
+          ${avatar(c.brokerId)}
+          <span class="chat-item-cuerpo">
+            <span class="chat-item-fila"><strong>${esc(c.nombre)}</strong>${ult ? `<time>${esc(fechaCorta(ult.fecha))}</time>` : `<small class="chat-estado-txt is-${N.colorDe(u ? u.estado : 'desconectado')}">${esc(N.etiquetaDe(u ? u.estado : 'desconectado'))}</small>`}</span>
+            <span class="chat-item-fila"><span class="chat-item-sub">${sub}</span>${c.noLeidos ? `<span class="chat-badge">${c.noLeidos > 99 ? '99+' : c.noLeidos}</span>` : ''}</span>
+          </span>
+        </button>`;
+      }).join('') : `<div class="chat-vacio">${icon('briefcase')}<p>${q ? 'No hay brokers con ese nombre.' : 'Todavía no hay brokers con usuario en el sistema.'}</p></div>`;
     } else {
       const grupos = convs.filter((c) => c.tipo === 'grupo' && coincide(c.nombre, c.descripcion)).sort((a, b) => String(b.actualizadoEn || '').localeCompare(String(a.actualizadoEn || '')));
       html = grupos.map((c) => {
@@ -973,23 +1108,30 @@
     if (!c) { volverALista(); return; }
     R.vLista.hidden = true; R.vConv.hidden = false;
     const grupo = c.tipo === 'grupo';
-    const otro = grupo ? null : N.otroDe(c, E.yo);
+    const canal = c.tipo === 'broker';
+    const otro = grupo ? null : otroEn(c);
     const u = otro ? usuario(otro) : null;
     const esc2 = quienesEscriben(c.id);
     const online = grupo ? c.miembros.filter((m) => m.userId !== E.yo && (usuario(m.userId) || {}).estado === 'activo').length : 0;
-    const sub = esc2.length ? `<em>${esc(textoEscriben(esc2, grupo))}</em>` : grupo ? esc(`${c.miembros.length} integrantes · ${online} ${online === 1 ? 'activo' : 'activos'} ahora`) : esc(textoPresencia(u));
+    const sub = esc2.length ? `<em>${esc(textoEscriben(esc2, grupo || (canal && !E.broker)))}</em>` : grupo ? esc(`${c.miembros.length} integrantes · ${online} ${online === 1 ? 'activo' : 'activos'} ahora`)
+      : canal && E.broker ? esc(`${textoPresencia(u)} · canal privado`) : canal ? esc(`Broker · ${textoPresencia(u)}`) : esc(textoPresencia(u));
     R.cabConv.innerHTML = `
-      <button type="button" class="chat-ib" data-c="volver" title="Volver (Esc)" aria-label="Volver a la lista">${icon('chevron-left')}</button>
-      <button type="button" class="chat-conv-titulo" data-c="info" aria-expanded="${E.info}" title="${grupo ? 'Ver integrantes' : 'Ver datos de contacto'}">
-        ${grupo ? avatarGrupo(c, 'is-sm') : avatar(otro, 'is-sm')}
+      ${E.broker ? '' : `<button type="button" class="chat-ib" data-c="volver" title="Volver (Esc)" aria-label="Volver a la lista">${icon('chevron-left')}</button>`}
+      <button type="button" class="chat-conv-titulo" data-c="info" aria-expanded="${E.info}" title="${grupo ? 'Ver integrantes' : canal ? 'Sobre este canal' : 'Ver datos de contacto'}">
+        ${grupo ? avatarGrupo(c, 'is-sm') : avatarDe(otro, 'is-sm')}
         <span><strong>${esc(tituloConv(c))}</strong><small>${sub}</small></span>
       </button>
       <div class="chat-cab-acc">
         ${grupo && E.admin ? `<button type="button" class="chat-ib" data-c="editar-grupo" title="Editar grupo" aria-label="Editar grupo">${icon('edit')}</button>` : ''}
+        ${E.broker ? `<button type="button" class="chat-ib" data-c="sonido" title="${E.sonido ? 'Silenciar avisos' : 'Activar sonido de avisos'}" aria-label="${E.sonido ? 'Silenciar avisos' : 'Activar sonido'}">${icon(E.sonido ? 'volume' : 'volume-off')}</button>` : ''}
         <button type="button" class="chat-ib" data-c="cerrar" title="Cerrar" aria-label="Cerrar chat">${icon('x')}</button>
       </div>`;
     R.info.hidden = !E.info;
-    if (E.info) {
+    if (E.info && canal) {
+      R.info.innerHTML = E.broker
+        ? `<p class="chat-info-desc">${icon('lock', 'i-sm')} Canal privado entre vos y el equipo Comercial. Nadie más lo ve: ni otros brokers ni el resto de la empresa.</p><p class="chat-info-desc">${icon('bell', 'i-sm')} Acá te llegan los avisos automáticos de cada cambio de estado de tus Fichas.</p>`
+        : `<dl class="chat-info-dl"><dt>Broker</dt><dd>${esc(c.nombre)}</dd><dt>Usuario</dt><dd class="mono">${esc((u || {}).usuario || '')}</dd><dt>Estado</dt><dd><i class="chat-punto is-${N.colorDe(u ? u.estado : 'desconectado')}"></i> ${esc(textoPresencia(u))}</dd><dt>Quiénes lo ven</dt><dd>El broker y el equipo Comercial. El broker ve las respuestas como «Equipo Comercial».</dd></dl>`;
+    } else if (E.info) {
       R.info.innerHTML = grupo
         ? `${c.descripcion ? `<p class="chat-info-desc">${esc(c.descripcion)}</p>` : ''}<ul>${c.miembros.slice().sort((a, b) => N.ordenDe((usuario(a.userId) || {}).estado) - N.ordenDe((usuario(b.userId) || {}).estado)).map((m) => {
           const x = usuario(m.userId);
@@ -1011,7 +1153,7 @@
   function tildes(m, c) {
     if (m._estado === 'enviando') return `<span class="chat-tilde" title="Enviando">${icon('clock')}</span>`;
     if (m._estado === 'error') return `<span class="chat-tilde is-error" title="No se envió">${icon('alert')}</span>`;
-    const otros = c.miembros.filter((x) => x.userId !== E.yo);
+    const otros = c.tipo === 'broker' && !E.broker ? [{ userId: c.brokerId }] : c.miembros.filter((x) => x.userId !== E.yo);
     const vistos = otros.filter((x) => ((c.lecturas || {})[x.userId] || 0) >= m.seq).length;
     const todos = otros.length > 0 && vistos === otros.length;
     const titulo = todos ? (c.tipo === 'grupo' ? 'Leído por todos' : 'Leído') : c.tipo === 'grupo' && vistos ? `Leído por ${vistos} de ${otros.length}` : 'Enviado';
@@ -1032,11 +1174,28 @@
       ${a.mime === 'application/pdf' ? `<button type="button" class="chat-ib" data-c="abrir-adj" data-adj="${esc(a.id)}" title="Ver" aria-label="Ver ${esc(a.nombre)}">${icon('eye')}</button>` : ''}
       <button type="button" class="chat-ib" data-c="bajar" data-adj="${esc(a.id)}" title="Descargar" aria-label="Descargar ${esc(a.nombre)}">${icon('download')}</button></div>`;
   }
+  /** Aviso automático de una Ficha (plantilla fija): Afiliado, CUIT, Nuevo Estado con color y, si corresponde, Motivo / Detalle. */
+  function htmlBot(m) {
+    const f = m.ficha || {};
+    const e = f.estado || {};
+    const fila = (k, v) => `<div class="chat-bot-fila"><dt>${esc(k)}</dt><dd>${v}</dd></div>`;
+    const motivo = f.motivo ? `${esc(f.motivo)}${f.comentario ? `<span class="chat-bot-det">${esc(f.comentario)}</span>` : `<span class="chat-bot-det is-std">${esc(f.detalle || '')}</span>`}` : '';
+    const cuerpo = f.estado
+      ? `<dl>${fila('Afiliado', esc(f.afiliado || ''))}${fila('CUIT', `<span class="mono">${esc(f.cuit || '')}</span>`)}${fila('Nuevo Estado', `<span class="chat-bot-estado is-${esc(e.color || 'azul')}"><i></i>${esc(e.etiqueta || '')}</span>`)}${motivo ? fila('Motivo / Detalle', motivo) : ''}</dl>`
+      : `<p class="chat-msj-texto">${enlazar(m.texto || '')}</p>`;
+    return `<div class="chat-bot is-${esc(e.color || 'azul')}" data-id="${esc(m.id)}">
+      <header>${icon('bell', 'i-sm')}<strong>Aviso automático</strong>${f.numero ? `<span class="mono">Ficha ${esc(f.numero)}</span>` : ''}<time datetime="${esc(m.fecha)}">${hora(m.fecha)}</time></header>
+      ${cuerpo}
+      ${f.fichaId ? `<button type="button" class="chat-bot-ver" data-c="ver-ficha" data-ficha="${esc(f.fichaId)}">${icon('eye', 'i-sm')} Ver Ficha</button>` : ''}
+    </div>`;
+  }
   function htmlMensaje(m, prev, c) {
     if (m.tipo === 'sistema') return `<div class="chat-sistema">${esc(m.eliminado ? 'Mensaje eliminado' : m.texto)}</div>`;
+    if (m.tipo === 'bot') return htmlBot(m);
     const mio = m.autor === E.yo;
-    const seguido = prev && prev.tipo !== 'sistema' && prev.autor === m.autor && Date.parse(m.fecha) - Date.parse(prev.fecha) < 5 * 60000;
-    const autor = c.tipo === 'grupo' && !mio && !seguido ? `<span class="chat-msj-autor" style="color:${colorPersona(m.autor)}">${esc(nombre(m.autor))}</span>` : '';
+    const seguido = prev && prev.tipo !== 'sistema' && prev.tipo !== 'bot' && prev.autor === m.autor && Date.parse(m.fecha) - Date.parse(prev.fecha) < 5 * 60000;
+    const conNombre = c.tipo === 'grupo' || (c.tipo === 'broker' && !E.broker && m.autor !== c.brokerId); // el equipo ve quién de sus compañeros respondió
+    const autor = conNombre && !mio && !seguido ? `<span class="chat-msj-autor" style="color:${colorPersona(m.autor)}">${esc(nombre(m.autor))}</span>` : '';
     const cuerpo = m.eliminado
       ? `<p class="chat-msj-texto is-eliminado">${icon('x', 'i-sm')} ${mio ? 'Eliminaste este mensaje' : 'Mensaje eliminado'}</p>`
       : `${adjuntoHtml(m.adjunto)}${m.texto ? `<p class="chat-msj-texto">${enlazar(m.texto)}</p>` : ''}`;
@@ -1054,7 +1213,8 @@
     const abajo = cercaDelFinal() || el.dataset.conv !== c.id;
     const alto = el.scrollHeight; const desde = el.scrollTop;
     if (!h || (h.cargando && !h.lista.length)) { el.innerHTML = `<div class="chat-cargando"><span class="chat-spinner"></span> Cargando mensajes…</div>`; el.dataset.conv = c.id; return; }
-    let html = h.completo ? (h.lista.length ? '' : `<div class="chat-vacio chat-vacio-conv">${icon('message')}<p>${c.tipo === 'grupo' ? 'Todavía no hay mensajes en el grupo.' : `Empezá la conversación con ${esc(nombreCorto(N.otroDe(c, E.yo)))}.`}</p></div>`)
+    const vacio = c.tipo === 'grupo' ? 'Todavía no hay mensajes en el grupo.' : c.tipo === 'broker' ? (E.broker ? 'Escribile al equipo Comercial: te responden por acá. También vas a ver los avisos de tus Fichas.' : `Todavía no hay mensajes con ${esc(c.nombre)}.`) : `Empezá la conversación con ${esc(nombreCorto(N.otroDe(c, E.yo)))}.`;
+    let html = h.completo ? (h.lista.length ? '' : `<div class="chat-vacio chat-vacio-conv">${icon('message')}<p>${vacio}</p></div>`)
       : `<button type="button" class="chat-mas" data-c="mas">${h.cargando ? '<span class="chat-spinner"></span> Cargando…' : 'Ver mensajes anteriores'}</button>`;
     let prev = null; let dia = '';
     const marca = E.marcaNuevos && E.marcaNuevos.conv === c.id ? E.marcaNuevos : null;
@@ -1126,6 +1286,7 @@
     setTimeout(() => { if (!R.compositor.hidden) R.texto.focus(); }, 30);
   }
   function volverALista() {
+    if (E.broker) { if (E.convId !== E.canal) { E.convId = E.canal; pintarTodo(); } else alternarPanel(false); return; }
     if (E.convId && R.texto.value.trim()) E.borradores.set(E.convId, R.texto.value); else if (E.convId) E.borradores.delete(E.convId);
     if (grab) detenerGrabacion(false);
     E.convId = null; E.para = null; E.info = false;
@@ -1472,7 +1633,7 @@
         E.menu = false; pintarCabecera();
         ui.toast(c === 'estado-ocupado' ? 'Estás en «No molestar»: te ven en amarillo y no suenan los avisos.' : 'Volviste a «Disponible».');
       } else if (c === 'reubicar') { try { root.localStorage.removeItem(claveBurbuja()); } catch (err) { /* nada */ } E.menu = false; ubicarBurbuja(); pintarCabecera(); }
-      else if (c === 'sonido') { E.sonido = !E.sonido; ls.set(`gestion-salud.chat.sonido.${E.yo}`, E.sonido); pintarCabecera(); }
+      else if (c === 'sonido') { E.sonido = !E.sonido; ls.set(`gestion-salud.chat.sonido.${E.yo}`, E.sonido); if (E.convId) pintarConv(false); else pintarCabecera(); }
       else if (c === 'grupos') administrarGrupos();
       else if (c === 'nuevo-grupo') formGrupo(null);
       else if (c === 'editar-grupo') { const cv = convActual(); if (cv) formGrupo(cv); }
@@ -1488,6 +1649,7 @@
       else if (c === 'bajar') bajar(b.dataset.adj, false);
       else if (c === 'abrir-adj') bajar(b.dataset.adj, !SALUD.descargas);
       else if (c === 'reintentar') reintentar(b.dataset.tmp);
+      else if (c === 'ver-ficha') { root.location.hash = `#fichas-${b.dataset.ficha}`; if (esMovil()) alternarPanel(false); }
       else if (c === 'borrar') {
         if (!b.classList.contains('is-confirmar')) { b.classList.add('is-confirmar'); b.title = 'Hacé clic otra vez para eliminarlo para todos'; setTimeout(() => b.classList.remove('is-confirmar'), 3500); return; }
         E.t.enviar({ t: 'borrar', conv: E.convId, id: b.dataset.id });
@@ -1574,10 +1736,17 @@
     if (E.t) E.t.cerrar();
     if (grab) detenerGrabacion(false);
     if (audio.el) { audio.el.pause(); audio.el = null; audio.id = null; }
-    Object.assign(E, { t: null, yo: null, admin: false, convId: null, para: null, info: false, menu: false, primerHola: true });
+    Object.assign(E, { t: null, yo: null, admin: false, broker: false, equipo: false, canal: null, convId: null, para: null, info: false, menu: false, primerHola: true, pestana: 'personas' });
     E.usuarios = new Map(); E.convs = new Map(); E.hist = new Map(); E.escribiendo = new Map(); E.pendientes = new Map(); E.borradores = new Map();
     iniciar();
   }
 
   SALUD.chatWidget = { iniciar, reiniciar, abrir: () => alternarPanel(true), _estado: E };
+  /**
+   * Bot de avisos de Fichas. Con el servidor lo dispara el backend (WebSocket);
+   * en la demostración lo llama el servicio de Fichas en cada cambio de estado.
+   */
+  SALUD.chat = Object.assign(SALUD.chat || {}, {
+    avisoFicha(brokerId, aviso) { return E.t && E.t.avisoFicha ? E.t.avisoFicha(brokerId, aviso) : null; }
+  });
 })(window);

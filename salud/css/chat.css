@@ -219,6 +219,8 @@ body.con-chat .toast-stack { bottom: 96px; }
   cursor: pointer;
   white-space: nowrap;
 }
+.chat-pestanas.con-brokers { grid-template-columns: repeat(3, 1fr); }
+.chat-pestanas.con-brokers button { font-size: 12px; gap: 4px; }
 .chat-pestanas button.is-activa { background: var(--surface-3); color: var(--text); box-shadow: inset 0 0 0 1px var(--border-2); }
 .chat-badge {
   display: inline-block;
@@ -293,6 +295,8 @@ body.con-chat .toast-stack { bottom: 96px; }
 .chat-avatar.is-xs { width: 28px; height: 28px; font-size: 10.5px; }
 .chat-avatar.is-xs .chat-punto { width: 9px; height: 9px; box-shadow: 0 0 0 2px var(--chat-fondo); }
 .chat-avatar.es-grupo.is-sm .i { width: 18px; height: 18px; }
+.chat-avatar.es-equipo { border-radius: 50%; }
+.chat-avatar.es-bot { border-radius: 12px; }
 
 /* ---------- Conversación ---------- */
 .chat-cab-conv { padding: 8px 8px 8px 4px; gap: 4px; }
@@ -348,6 +352,44 @@ body.con-chat .toast-stack { bottom: 96px; }
 .chat-dia span { padding: 3px 10px; border-radius: 8px; background: var(--surface-3); color: var(--text-2); font-size: 11.5px; font-weight: 500; }
 .chat-nuevos span { padding: 3px 12px; border-radius: 8px; background: var(--cyan-a20); color: var(--cyan); font-size: 11.5px; font-weight: 600; }
 .chat-sistema { align-self: center; max-width: 88%; margin: 6px 0; padding: 4px 10px; border-radius: 8px; background: rgba(255, 255, 255, 0.04); color: var(--muted); font-size: 11.5px; text-align: center; }
+
+/* ---------- Avisos automáticos de Fichas (bot) ---------- */
+.chat-bot {
+  --tono: #5aa8ff;
+  align-self: stretch;
+  margin: 8px 2px;
+  padding: 10px 12px 10px 14px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--tono) 7%, var(--chat-fondo-2));
+  border: 1px solid color-mix(in srgb, var(--tono) 26%, transparent);
+  border-left: 3px solid var(--tono);
+  font-size: 12.5px;
+}
+.chat-bot.is-verde { --tono: var(--chat-verde); }
+.chat-bot.is-amarillo { --tono: var(--chat-amarillo); }
+.chat-bot.is-rojo { --tono: var(--chat-rojo); }
+.chat-bot.is-gris { --tono: #9aa6a8; }
+.chat-bot header { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; color: var(--text-2); font-size: 11.5px; }
+.chat-bot header .i { color: var(--tono); }
+.chat-bot header strong { color: var(--text); font-weight: 600; }
+.chat-bot header .mono { color: var(--muted); }
+.chat-bot header time { margin-left: auto; color: var(--muted); }
+.chat-bot dl { margin: 0; display: grid; gap: 4px; }
+.chat-bot-fila { display: grid; grid-template-columns: 104px 1fr; gap: 8px; align-items: baseline; }
+.chat-bot-fila dt { color: var(--muted); font-size: 11.5px; }
+.chat-bot-fila dd { margin: 0; color: var(--text); min-width: 0; overflow-wrap: anywhere; }
+.chat-bot-det { display: block; margin-top: 2px; color: var(--text-2); font-size: 12px; }
+.chat-bot-det.is-std { color: var(--muted); font-style: italic; }
+.chat-bot-estado { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--tono) 16%, transparent); color: var(--tono); font-weight: 600; font-size: 12px; }
+.chat-bot-estado i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.chat-bot-estado.is-azul { --tono: #5aa8ff; }
+.chat-bot-estado.is-verde { --tono: var(--chat-verde); }
+.chat-bot-estado.is-amarillo { --tono: var(--chat-amarillo); }
+.chat-bot-estado.is-rojo { --tono: var(--chat-rojo); }
+.chat-bot-estado.is-gris { --tono: #9aa6a8; }
+.chat-bot-ver { display: inline-flex; align-items: center; gap: 5px; margin-top: 8px; padding: 4px 10px; border-radius: 8px; border: 1px solid var(--border-2); background: var(--surface-2); color: var(--text); font: 500 12px var(--font-ui); cursor: pointer; }
+.chat-bot-ver:hover { background: var(--surface-3); }
+@media (max-width: 420px) { .chat-bot-fila { grid-template-columns: 1fr; gap: 0; } }
 
 .chat-msj { position: relative; display: flex; flex-direction: column; align-items: flex-start; max-width: 84%; margin-top: 6px; }
 .chat-msj.es-seguido { margin-top: 0; }
