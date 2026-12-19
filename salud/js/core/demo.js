@@ -16,7 +16,7 @@
   'use strict';
 
   /** Versión de los datos de ejemplo: si cambia, la demostración regenera los guardados en el navegador. */
-  const VERSION = 7; // 2: legajos, vacaciones, legales y prestacional · 3: credenciales digitales · 4: firmas de la Dirección médica · 5: expedientes y buzón de Legales · 6: asistente telefónico, autorizaciones y telemedicina · 7: Ventas y Auditoría de Fichas
+  const VERSION = 8; // 2: legajos, vacaciones, legales y prestacional · 3: credenciales digitales · 4: firmas de la Dirección médica · 5: expedientes y buzón de Legales · 6: asistente telefónico, autorizaciones y telemedicina · 7: Ventas y Auditoría de Fichas · 8: Clave Fiscal al final, domicilio completo y trazabilidad por nombre
 
   const { fechas, r2 } = calc;
 
@@ -1004,6 +1004,8 @@
     const AUD = { manana: { id: 'demo-auditor', nombre: 'Auditoría (demo)', rol: 'auditor' }, tarde: { id: 'demo-aud-tarde', nombre: 'Lic. Romina Sosa', rol: 'auditor' } };
     const MEDICO = { id: 'demo-medico', nombre: 'Dra. Directora médica (demo)', rol: 'medico' };
     const ADMIN = { id: 'demo-admin', nombre: 'Diego Andrés Romano', rol: 'admin' };
+    // Administración (Estado 4: Clave Fiscal, QR de ARCA y cierre): una administrativa con nombre y apellido
+    const ADM = { id: 'demo-adm', nombre: 'Natalia Ferreyra', rol: 'auditor' };
     const firmantes = {
       auditora: { tipo: 'auditora', nombre: 'Auditoría (demo)', usuario: 'auditoria', userId: 'demo-auditor', matricula: '' },
       medico: { tipo: 'medico', nombre: MEDICO.nombre, usuario: 'medico', userId: MEDICO.id, matricula: 'MN 104.552', cargo: 'Médico Auditor' },
@@ -1013,7 +1015,7 @@
     let n = 0;
     const ext = (tipo) => (tipo === 'consentimiento' ? 'mp4' : tipo === 'grabacion_auditoria' ? 'mp3' : /^dni/.test(tipo) || tipo === 'qr_arca' ? 'jpg' : 'pdf');
     const MIME = { mp4: 'video/mp4', mp3: 'audio/mpeg', jpg: 'image/jpeg', pdf: 'application/pdf' };
-    const doc = (f, tipo, o = {}) => { const e = ext(tipo); const d = Object.assign({ id: id('fdo'), tipo, nombre: `${ventas.TIPOS_DOC[tipo].nombre}.${e}`, mime: MIME[e], tamano: tipo === 'consentimiento' ? 48 * 1048576 : e === 'jpg' ? 410 * 1024 : 640 * 1024, sha256: hx(`${f.numero}:${tipo}:${n}:${(f.documentos || []).length}`), subidoPor: f.broker.nombre, subidoEn: f.creadoEn, demo: true, interno: !!ventas.TIPOS_DOC[tipo].interno, permanente: ventas.esPermanente({ tipo }) }, o); f.documentos.push(d); return d; };
+    const doc = (f, tipo, o = {}) => { const e = ext(tipo); const d = Object.assign({ id: id('fdo'), tipo, nombre: `${ventas.TIPOS_DOC[tipo].nombre}.${e}`, mime: MIME[e], tamano: tipo === 'consentimiento' ? 48 * 1048576 : e === 'jpg' ? 410 * 1024 : 640 * 1024, sha256: hx(`${f.numero}:${tipo}:${n}:${(f.documentos || []).length}`), subidoPor: f.broker.nombre, subidoPorId: ventas.TIPOS_DOC[tipo].interno ? null : f.broker.id, subidoEn: f.creadoEn, demo: true, interno: !!ventas.TIPOS_DOC[tipo].interno, permanente: ventas.esPermanente({ tipo }) }, o); f.documentos.push(d); return d; };
     const lectura = (f, tipo, o) => { const d = f.documentos.find((x) => x.tipo === tipo && ventas.vigente(x)); if (d) Object.assign(d, { lectura: o, estadoLectura: 'leido', leidoEn: f.creadoEn }); };
     const ddmmaaaa = (s) => (s ? `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)}` : '');
     /** DDJJ Sí/No de todo el grupo: todo «No» salvo lo indicado en `si` ({ clave: { pregunta: detalle } }). */
@@ -1022,23 +1024,25 @@
       n += 1;
       const m = o.modalidad;
       const unidad = o.unidad || 'care';
-      const T = Object.assign({ sexo: 'F', nacionalidad: 'Argentina', celular: `11 ${5000 + n * 37}-${String(1000 + n * 113).slice(-4)}`, domicilio: `Av. Corrientes ${1200 + n * 45}`, localidad: 'CABA' }, o.titular);
+      const T = Object.assign({ sexo: 'F', nacionalidad: 'Argentina', celular: `11 ${5000 + n * 37}-${String(1000 + n * 113).slice(-4)}`, domicilio: `Av. Corrientes ${1200 + n * 45}`, localidad: 'CABA', provincia: 'Ciudad Autónoma de Buenos Aires', codigoPostal: `C${1040 + n}AAB`, pais: V.PAIS_DEFECTO }, o.titular);
       const f = {
         id: id('fic'), numero: `FI-${String(n).padStart(6, '0')}`, estado: 'borrador', unidad, modalidad: m, planId: PLANES[`${unidad}:${m}`].id, broker: { id: o.broker.id, nombre: o.broker.nombre, usuario: o.broker.usuario },
         titular: Object.assign(T, { cuit: cuit(T.sexo === 'M' ? '20' : '27', T.dni), edad: fechas.edad(T.nacimiento, hoy), email: `${T.nombre.toLowerCase()}.${T.apellido.toLowerCase().replace(/[^a-z]/g, '')}@example.com` }),
         familiares: (o.familiares || []).map((x, i) => Object.assign({ id: `fam${i + 1}`, edad: fechas.edad(x.nacimiento, hoy) }, x)),
         laboral: V.MODALIDADES[m].aportes ? Object.assign({ cuitEmpleador: cuit('30', 71000000 + n * 1234), razonSocialEmpleador: o.empleador || 'Servicios Integrales SA', aportePerCapita: 42000, obraSocialActual: 'OSECAC' }, o.laboral || {}) : { cuitEmpleador: '', razonSocialEmpleador: '', aportePerCapita: 0, obraSocialActual: '' },
-        arca: V.usaArca({ modalidad: m }) ? (o.autogestion ? { autogestion: true, avisarCambioClave: false, tieneClave: false } : { autogestion: false, avisarCambioClave: true, tieneClave: true, clave: { alg: 'AES-256-GCM', kid: 'demo', iv: hx(`iv${n}`).slice(0, 24), tag: hx(`tag${n}`).slice(0, 32), datos: hx(`clave${n}`).slice(0, 40), demo: true }, guardadaEn: iso(o.horas + 30), guardadaPor: o.broker.nombre }) : null,
+        arca: V.usaArca({ modalidad: m }) ? { estado: 'no_solicitada', autogestion: false, avisarCambioClave: true, tieneClave: false, clave: null } : null,
         ddjj: { completada: true, personas: { titular: respuestas((o.si || {}).titular) }, observaciones: '' },
         medioPago: 'Débito automático', documentos: [], historial: [], historialInterno: [], transiciones: [], creadoEn: iso(o.horas + 30), estadoDesde: iso(o.horas + 30)
       };
       f.familiares.forEach((x) => { f.ddjj.personas[x.id] = respuestas((o.si || {})[x.id]); });
       f.historial.push({ en: f.creadoEn, por: f.broker.nombre, accion: 'Ficha creada', detalle: '' });
       ventas.requeridos(f).forEach((t) => { if (!(o.sinDocs || []).includes(t)) doc(f, t); });
+      // Videollamada de respaldo que sube el broker (solo video)
+      if (o.video) doc(f, 'consentimiento');
       // Lo que «leyó» la IA: coincide con lo declarado, salvo las inconsistencias de cada caso
       const t = f.titular;
       lectura(f, 'dni_frente', Object.assign({ dni: Number(t.dni).toLocaleString('es-AR'), apellido: t.apellido.toUpperCase(), nombre: t.nombre.toUpperCase(), sexo: t.sexo, nacionalidad: 'ARGENTINA', nacimiento: ddmmaaaa(t.nacimiento), vencimiento: ddmmaaaa(fechas.sumarDias(hoy, 2200 - n * 40)), ejemplar: 'B' }, o.dniLeido || {}));
-      lectura(f, 'dni_dorso', { cuil: cuit(t.sexo === 'M' ? '20' : '27', t.dni), domicilio: `${t.domicilio.toUpperCase()} - ${t.localidad.toUpperCase()}`, lugar_nacimiento: 'BUENOS AIRES' });
+      lectura(f, 'dni_dorso', { cuil: cuit(t.sexo === 'M' ? '20' : '27', t.dni), domicilio: `${t.domicilio.toUpperCase()} - ${t.localidad.toUpperCase()} - ${t.provincia.toUpperCase()}`, lugar_nacimiento: 'BUENOS AIRES' });
       if (V.MODALIDADES[m].aportes) {
         const cap = 1 + f.familiares.length;
         const ap = (o.aporteReal || f.laboral.aportePerCapita) * cap;
@@ -1057,15 +1061,25 @@
     /** Estado 1 aprobado: control de documentación y aportes. Pasa al enrutamiento según el plan. */
     const ingreso = (f, h) => {
       if (f.estado === 'enviada') tomar(f, h + 2);
-      f.auditoria = { checklist: { documentos: true, identidad: true, aportes: V.MODALIDADES[f.modalidad].aportes, ddjj: true, predictamen: true }, auditora: AUD[f.turno], resultado: 'aprobada', aprobadaEn: iso(h) };
+      f.auditoria = { checklist: V.checklistIngreso(f).reduce((a, [k]) => Object.assign(a, { [k]: true }), {}), auditora: { id: AUD[f.turno].id, nombre: AUD[f.turno].nombre }, resultado: 'aprobada', aprobadaEn: iso(h) };
+      f.auditoria.hashDocumento = V.hashFicha(db, f);
       paso(f, V.siguiente(f), AUD[f.turno], h, 'Documentación y aportes controlados');
       f.historial.push({ en: iso(h), por: AUD[f.turno].nombre, accion: 'Estado 1 aprobado', detalle: 'Documentación y aportes' });
     };
-    const telefonica = (f, h) => {
-      const g = doc(f, 'grabacion_auditoria', { subidoPor: AUD[f.turno].nombre, subidoEn: iso(h), tamano: 9 * 1048576 });
-      f.telefonica = { medio: 'videollamada', fecha: iso(h), duracionSeg: 540, checklist: { identidad: true, plan: true, precio: true, ddjj: true, traspaso: true, grabacion: true }, resultado: 'conforme', notas: 'Confirmó todo el guion.', grabacionId: g.id, grabacionSha256: g.sha256, auditora: AUD[f.turno], en: iso(h) };
-      paso(f, V.siguiente(f), AUD[f.turno], h, 'Auditoría telefónica conforme');
-      f.historial.push({ en: iso(h), por: AUD[f.turno].nombre, accion: 'Auditoría telefónica', detalle: 'Conforme' });
+    const telefonica = (f, h, { videoBroker = false } = {}) => {
+      const aud = { id: AUD[f.turno].id, nombre: AUD[f.turno].nombre };
+      const base = { fecha: iso(h), duracionSeg: 540, checklist: V.GUION_TELEFONICA.reduce((a, [k]) => Object.assign(a, { [k]: true }), {}), resultado: 'conforme', auditora: aud, en: iso(h) };
+      const v = videoBroker ? f.documentos.find((d) => d.tipo === 'consentimiento' && ventas.vigente(d)) : null;
+      if (v) {
+        f.telefonica = Object.assign(base, { origen: 'broker', medio: 'videollamada', videoId: v.id, videoSha256: v.sha256, aportadaPor: { id: f.broker.id, nombre: f.broker.nombre }, notas: 'Revisé la videollamada del broker: cumple todo el guion.' });
+        paso(f, V.siguiente(f), aud, h, 'Videollamada del broker auditada: conforme');
+        f.historial.push({ en: iso(h), por: aud.nombre, accion: 'Auditoría telefónica', detalle: `Videollamada aportada por el broker (${f.broker.nombre}) · conforme` });
+        return;
+      }
+      const g = doc(f, 'grabacion_auditoria', { subidoPor: aud.nombre, subidoPorId: aud.id, subidoEn: iso(h), tamano: 9 * 1048576 });
+      f.telefonica = Object.assign(base, { origen: 'interna', medio: 'telefono', notas: 'Confirmó todo el guion.', grabacionId: g.id, grabacionSha256: g.sha256 });
+      paso(f, V.siguiente(f), aud, h, 'Auditoría telefónica conforme');
+      f.historial.push({ en: iso(h), por: aud.nombre, accion: 'Auditoría telefónica', detalle: 'Llamada de la auditora · conforme' });
     };
     /** DDJJ que firma el afiliado: la pre-auditoría del broker con sus cambios y el campo final obligatorio. */
     const ddjjAfiliado = (f, h, cambios = {}) => {
@@ -1093,18 +1107,31 @@
       f.historial.push({ en: iso(h), por: quien.nombre, accion, detalle: etapa === 'override' ? extra.motivo.texto : '' });
     };
     const firmarHasta = (f, h, hasta = 'medico') => { V.etapasFirma(f).forEach((et, i) => { if (f.estado === V.ESTADO_FIRMA[et] && !(hasta === 'auditora' && et === 'medico')) firmar(f, et, h - i * 3); }); };
-    /** Estado 4: Administración carga el QR de ARCA; se envía al afiliado (con el aviso de la Clave Fiscal si la gestionó la empresa). */
+    /** Estado 4: después del Médico Auditor (o del override), Administración le pide la Clave Fiscal al broker. */
+    const pedirClave = (f, h, comentario = '') => {
+      V.solicitarClave(f, ADM, { comentario, ahora: iso(h) });
+      f.historial.push({ en: iso(h), por: ADM.nombre, accion: 'Clave Fiscal solicitada', detalle: f.arca.comentario || 'Completala en la Ficha: la Clave Fiscal de ARCA o la autogestión del afiliado.' });
+    };
+    /** El broker la carga (cifrada con AES-256; acá, un valor de ejemplo) o informa la autogestión del afiliado. */
+    const cargarClave = (f, h, { autogestion = false } = {}) => {
+      const cifrada = autogestion ? null : { alg: 'AES-256-GCM', kid: 'demo', iv: hx(`iv${f.numero}`).slice(0, 24), tag: hx(`tag${f.numero}`).slice(0, 32), datos: hx(`clave${f.numero}`).slice(0, 40), demo: true };
+      V.cargarClave(f, Object.assign({ rol: 'broker' }, f.broker), { autogestion, cifrada, ahora: iso(h) });
+      f.historial.push({ en: iso(h), por: f.broker.nombre, accion: autogestion ? 'Autogestión informada' : 'Clave Fiscal cargada', detalle: autogestion ? 'Autogestión realizada por el afiliado: sin Clave Fiscal' : 'Guardada cifrada (AES-256)' });
+    };
+    /** Administración carga el QR de ARCA y se envía al afiliado (con el aviso de la Clave Fiscal si la usó la empresa, que se destruye). */
     const qrArca = (f, h) => {
-      const d = doc(f, 'qr_arca', { subidoPor: 'Administración (demo)', subidoEn: iso(h) });
+      const d = doc(f, 'qr_arca', { subidoPor: ADM.nombre, subidoPorId: ADM.id, subidoEn: iso(h) });
       const msj = V.mensajeQrArca(f, { link: `https://tu-dominio.com.ar/qr/${f.numero}` });
-      f.arca.qr = { docId: d.id, subidoEn: iso(h), enviadoEn: iso(h), canales: ['whatsapp', 'email'], conAvisoClave: msj.conAvisoClave, mensaje: msj.texto };
-      if (f.arca.clave) { f.arca.clave = null; f.arca.tieneClave = false; f.arca.purgadaEn = iso(h); }
-      paso(f, 'por_aprobar', { id: 'demo-admin', nombre: 'Administración (demo)', rol: 'admin' }, h, `QR de ARCA enviado${msj.conAvisoClave ? ' con el aviso de la Clave Fiscal' : ''}`);
-      f.historial.push({ en: iso(h), por: 'Administración (demo)', accion: 'QR de ARCA enviado al afiliado', detalle: msj.conAvisoClave ? 'Con el aviso para cambiar la Clave Fiscal' : 'Autogestión: sin aviso de Clave Fiscal' });
+      const habiaClave = !!f.arca.clave;
+      Object.assign(f.arca, { estado: 'finalizada', qr: { docId: d.id, sha256: d.sha256, subidoEn: iso(h), enviadoEn: iso(h), enviadoPor: { id: ADM.id, nombre: ADM.nombre }, canales: ['whatsapp', 'email'], conAvisoClave: msj.conAvisoClave, mensaje: msj.texto } });
+      if (habiaClave) Object.assign(f.arca, { clave: null, tieneClave: false, purgadaEn: iso(h) });
+      paso(f, 'por_aprobar', ADM, h, `QR de ARCA enviado${msj.conAvisoClave ? ' con el aviso de la Clave Fiscal' : ''}`);
+      f.historial.push({ en: iso(h), por: ADM.nombre, accion: 'QR de ARCA enviado al afiliado', detalle: msj.conAvisoClave ? 'Con el aviso para cambiar la Clave Fiscal' : 'Autogestión: sin aviso de Clave Fiscal' });
     };
     const aprobar = (f, h) => {
-      paso(f, 'aprobada', { id: 'demo-admin', nombre: 'Administración (demo)', rol: 'admin' }, h, 'Cierre definitivo');
-      Object.assign(f, { aprobadaEn: iso(h), aprobadaPor: { id: 'demo-admin', nombre: 'Administración (demo)' } });
+      const hashCierre = V.verificarCadena(db, f).hashActual;
+      paso(f, 'aprobada', ADM, h, 'Cierre definitivo');
+      Object.assign(f, { aprobadaEn: iso(h), aprobadaPor: { id: ADM.id, nombre: ADM.nombre }, hashCierre });
       const a = V.afiliadoDesde(db, f, { nuevoId: id, hoy: fechas.sumarDias(hoy, -Math.floor(h / 24)) });
       db.afiliados.push(a);
       f.afiliadoId = a.id;
@@ -1116,7 +1143,7 @@
       const ev = { id: id('evt'), tipo: 'ficha.aprobada', payload: { fichaId: f.id, numero: f.numero, unidad: f.unidad, modalidad: f.modalidad }, creadoEn: iso(h), entregas: [{ destino: 'interno:padron', estado: 'ok', intentos: 1, resultado: { afiliadoId: a.id, numero: a.numero } }, { destino: 'interno:credenciales', estado: 'ok', intentos: 1, resultado: { emitidas: r.emitidas } }, { destino: 'interno:comisiones', estado: 'ok', intentos: 1, resultado: { comisionId: c.id, monto: c.monto } }, { destino: 'https://erp.ejemplo.com/webhooks/care', estado: 'ok', intentos: 1, resultado: { http: 200 } }] };
       db.eventos.push(ev);
       f.triggers = { eventoId: ev.id, entregas: ev.entregas.map((x) => ({ destino: x.destino, estado: x.estado, resultado: x.resultado })) };
-      f.historial.push({ en: iso(h), por: 'Administración (demo)', accion: 'Cierre definitivo', detalle: 'Alta en el padrón, credenciales y comisión' });
+      f.historial.push({ en: iso(h), por: ADM.nombre, accion: 'Cierre definitivo', detalle: 'Alta en el padrón, credenciales y comisión' });
     };
     const P = (nombre, apellido, dni, edad, sexo = 'F') => ({ nombre, apellido, dni: String(dni), nacimiento: nac(edad), sexo });
     const hijo = (nombre, apellido, dni, edad) => ({ nombre, apellido, dni: String(dni), nacimiento: nac(edad), vinculo: 'Hijo/a' });
@@ -1129,32 +1156,36 @@
     // 2. Observada con comentario: falta un documento de la cónyuge
     add((() => { const x = nueva({ modalidad: 'directo', broker: B.demo, horas: 60, titular: P('Martín', 'Acosta', 32456789, 39, 'M'), familiares: [conyuge('Lucía', 'Pérez', 33567890, 37)] }); enviar(x, 58); tomar(x, 50); V.observar(db, x, AUD.manana, { motivoId: 'obs-doc', comentario: 'El DNI de la cónyuge está cortado: subí el dorso completo.', ahora: iso(40) }); x.historial.push({ en: iso(40), por: AUD.manana.nombre, accion: 'Observada', detalle: x.observacion.motivo }); return x; })());
     // 3. Ingresada: la sábana no coincide con los aportes declarados
-    add((() => { const x = nueva({ modalidad: 'hibrido', broker: B.lucas, horas: 6, titular: P('Florencia', 'Gómez', 35987654, 34), familiares: [hijo('Tiago', 'Gómez', 54321987, 6)], aporteReal: 26000, autogestion: true }); enviar(x, 5); return x; })());
+    add((() => { const x = nueva({ modalidad: 'hibrido', broker: B.lucas, horas: 6, titular: P('Florencia', 'Gómez', 35987654, 34), familiares: [hijo('Tiago', 'Gómez', 54321987, 6)], aporteReal: 26000 }); enviar(x, 5); return x; })());
     // 4. Ingresada · Plan Único sin observaciones (turno tarde)
     add((() => { const x = nueva({ modalidad: 'unico', broker: B.vale, horas: 3, titular: P('Diego', 'Fernández', 30111444, 44, 'M') }); enviar(x, 2, 'tarde'); return x; })());
     // 5. En Administración de Auditoría hace más de 24 h (demorada) · Directo con hipertensión declarada
     add((() => { const x = nueva({ modalidad: 'directo', broker: B.lucas, horas: 30, titular: P('Gabriela', 'López', 27888999, 52), si: { titular: { cardio: 'Hipertensión arterial controlada', medicacion: 'Enalapril 10 mg por día' } } }); enviar(x, 30); tomar(x, 28); return x; })());
     // 6. Celsius · el DNI leído no coincide con la fecha de nacimiento tipeada (el broker ve la alerta)
     add((() => { const x = nueva({ unidad: 'celsius', modalidad: 'pmo', broker: B.demo, horas: 8, titular: P('Julieta', 'Paz', 37456321, 29), dniLeido: { nacimiento: '14/03/1995' } }); enviar(x, 7); tomar(x, 5); return x; })());
-    // 7. Auditoría telefónica pendiente (Plan Único)
-    add((() => { const x = nueva({ modalidad: 'unico', broker: B.demo, horas: 50, titular: P('Valentina', 'Suárez', 39222111, 28) }); enviar(x, 48); ingreso(x, 30); return x; })());
+    // 7. Auditoría telefónica pendiente (Plan Único): el broker subió una videollamada de respaldo; la auditora elige cómo valida
+    add((() => { const x = nueva({ modalidad: 'unico', broker: B.demo, horas: 50, titular: P('Valentina', 'Suárez', 39222111, 28), video: true }); enviar(x, 48); ingreso(x, 30); return x; })());
     // 8. MIC · Contrato PMO y DDJJ esperando la firma del afiliado (ya vio el enlace)
     add((() => { const x = nueva({ unidad: 'mic', modalidad: 'pmo', broker: B.lucas, horas: 80, titular: P('Javier', 'Ramírez', 31555666, 41, 'M'), familiares: [conyuge('Paula', 'Ramírez', 32666777, 40), hijo('Sofía', 'Ramírez', 51234567, 11)] }); enviar(x, 78); ingreso(x, 60); telefonica(x, 40); x.firmaAfiliado = { estado: 'vista', enviadoEn: iso(30), vistaEn: iso(8), canales: ['whatsapp', 'email'], documentos: [], hashFicha: V.hashFicha(db, x), demo: true }; return x; })());
     // 9. Auditoría Médica: falta el sello de la auditora (Directo: firmó el afiliado)
     add((() => { const x = nueva({ modalidad: 'directo', broker: B.vale, horas: 70, titular: P('Agustina', 'Herrera', 40111222, 26) }); enviar(x, 68); ingreso(x, 50); firmar(x, 'afiliado', 10); return x; })());
     // 10. Auditoría Médica: espera al Médico Auditor · diabetes declarada y la DDJJ en papel dice algo más (no admite «caso simple»)
     add((() => { const x = nueva({ modalidad: 'hibrido', broker: B.demo, horas: 110, titular: P('Ricardo', 'Molina', 25444333, 58, 'M'), familiares: [conyuge('Silvia', 'Molina', 26555444, 56)], si: { titular: { metabolica: 'Diabetes tipo 2', medicacion: 'Metformina 850 mg' } }, ddjjPapel: ['Diabetes', 'Hipotiroidismo'] }); enviar(x, 108); ingreso(x, 90); telefonica(x, 70); ddjjAfiliado(x, 30, { fam1: { medicacion: 'Levotiroxina 50 mcg' } }); firmar(x, 'afiliado', 30); firmar(x, 'auditora', 12); return x; })());
-    // 11. MIC · Auditoría Médica sin preexistencias: candidata al override (fuera de horario)
-    add((() => { const x = nueva({ unidad: 'mic', modalidad: 'pmo', broker: B.vale, horas: 40, titular: P('Sebastián', 'Luna', 34567123, 35, 'M'), autogestion: true }); enviar(x, 39, 'tarde'); ingreso(x, 30); telefonica(x, 20); firmar(x, 'afiliado', 12); firmar(x, 'auditora', 6); return x; })());
-    // 12. Administración: QR de ARCA pendiente (Plan Único: sellaron auditora y médico)
+    // 11. MIC · Auditoría Médica sin preexistencias: candidata al override (fuera de horario). La validación fue la videollamada que subió el broker
+    add((() => { const x = nueva({ unidad: 'mic', modalidad: 'pmo', broker: B.vale, horas: 40, titular: P('Sebastián', 'Luna', 34567123, 35, 'M'), video: true }); enviar(x, 39, 'tarde'); ingreso(x, 30); telefonica(x, 20, { videoBroker: true }); firmar(x, 'afiliado', 12); firmar(x, 'auditora', 6); return x; })());
+    // 12. Estado 4 · Administración: falta pedir la Clave Fiscal (Plan Único: sellaron auditora y médico)
     add((() => { const x = nueva({ modalidad: 'unico', broker: B.lucas, horas: 160, titular: P('Mariana', 'Ibarra', 34777888, 36) }); enviar(x, 158); ingreso(x, 140); telefonica(x, 120); firmarHasta(x, 100); return x; })());
-    // 13. Cierre definitivo pendiente · Híbrido aprobado por override del Administrador Principal, QR enviado con el aviso de la Clave Fiscal
-    add((() => { const x = nueva({ modalidad: 'hibrido', broker: B.vale, horas: 220, titular: P('Laura', 'Vega', 33123987, 38), familiares: [hijo('Emma', 'Vega', 52345678, 9)] }); enviar(x, 218); ingreso(x, 200); telefonica(x, 180); firmar(x, 'afiliado', 160); firmar(x, 'auditora', 150); firmar(x, 'override', 140, { motivo: V.MOTIVOS_OVERRIDE[0], comentario: 'Sábado: el Médico Auditor no está de guardia.' }); qrArca(x, 20); return x; })());
-    // 14 a 16. Aprobadas: alta en el padrón, credenciales y comisión
+    // 13. Estado 4 · Clave Fiscal pedida al broker de la demostración: la completa en su ficha (o informa la autogestión)
+    add((() => { const x = nueva({ modalidad: 'unico', broker: B.demo, horas: 120, titular: P('Lorena', 'Castro', 33998877, 37) }); enviar(x, 118); ingreso(x, 100); telefonica(x, 90); firmarHasta(x, 60); pedirClave(x, 5, 'La necesitamos para generar el QR del traspaso.'); return x; })());
+    // 14. Estado 4 · Celsius: el broker ya cargó la Clave Fiscal (cifrada); falta el QR de ARCA
+    add((() => { const x = nueva({ unidad: 'celsius', modalidad: 'pmo', broker: B.vale, horas: 140, titular: P('Marcos', 'Giménez', 32111999, 40, 'M') }); enviar(x, 138); ingreso(x, 120); telefonica(x, 110); firmarHasta(x, 90); pedirClave(x, 40); cargarClave(x, 12); return x; })());
+    // 15. Cierre definitivo pendiente · Híbrido aprobado por override del Administrador Principal, QR enviado con el aviso de la Clave Fiscal
+    add((() => { const x = nueva({ modalidad: 'hibrido', broker: B.vale, horas: 220, titular: P('Laura', 'Vega', 33123987, 38), familiares: [hijo('Emma', 'Vega', 52345678, 9)] }); enviar(x, 218); ingreso(x, 200); telefonica(x, 180); firmar(x, 'afiliado', 160); firmar(x, 'auditora', 150); firmar(x, 'override', 140, { motivo: V.MOTIVOS_OVERRIDE[0], comentario: 'Sábado: el Médico Auditor no está de guardia.' }); pedirClave(x, 100); cargarClave(x, 60); qrArca(x, 20); return x; })());
+    // 16 a 18. Aprobadas: alta en el padrón, credenciales y comisión
     add((() => { const x = nueva({ modalidad: 'directo', broker: B.demo, horas: 300, titular: P('Tomás', 'Navarro', 36444555, 33, 'M') }); enviar(x, 298); ingreso(x, 280); firmarHasta(x, 250); aprobar(x, 240); return x; })());
-    add((() => { const x = nueva({ modalidad: 'hibrido', broker: B.lucas, horas: 400, titular: P('Carolina', 'Benítez', 31987321, 42), familiares: [conyuge('Pablo', 'Benítez', 30876543, 44)], autogestion: true }); enviar(x, 398); ingreso(x, 380); telefonica(x, 360); firmarHasta(x, 330); qrArca(x, 300); aprobar(x, 290); return x; })());
-    add((() => { const x = nueva({ unidad: 'celsius', modalidad: 'pmo', broker: B.demo, horas: 350, titular: P('Andrea', 'Sosa', 30222999, 46) }); enviar(x, 348); ingreso(x, 330); telefonica(x, 320); firmarHasta(x, 300); qrArca(x, 280); aprobar(x, 270); return x; })());
-    // 17. Rechazada: DNI adulterado → lista negra del CUIT del titular y de los DNI de todo el grupo
+    add((() => { const x = nueva({ modalidad: 'hibrido', broker: B.lucas, horas: 400, titular: P('Carolina', 'Benítez', 31987321, 42), familiares: [conyuge('Pablo', 'Benítez', 30876543, 44)] }); enviar(x, 398); ingreso(x, 380); telefonica(x, 360); firmarHasta(x, 330); pedirClave(x, 320); cargarClave(x, 312, { autogestion: true }); qrArca(x, 300); aprobar(x, 290); return x; })());
+    add((() => { const x = nueva({ unidad: 'celsius', modalidad: 'pmo', broker: B.demo, horas: 350, titular: P('Andrea', 'Sosa', 30222999, 46) }); enviar(x, 348); ingreso(x, 330); telefonica(x, 320); firmarHasta(x, 300); pedirClave(x, 292); cargarClave(x, 286); qrArca(x, 280); aprobar(x, 270); return x; })());
+    // 19. Rechazada: DNI adulterado → lista negra del CUIT del titular y de los DNI de todo el grupo
     add((() => {
       const x = nueva({ modalidad: 'hibrido', broker: B.vale, horas: 500, titular: P('Hernán', 'Quiroga', 28456123, 45, 'M'), familiares: [conyuge('Mónica', 'Quiroga', 29567234, 43)], dniLeido: { dni: '28.456.128' } });
       enviar(x, 498); tomar(x, 490);
@@ -1163,9 +1194,9 @@
       x.historial.push({ en: iso(470), por: AUD.manana.nombre, accion: 'Rechazada', detalle: 'Lista negra' });
       return x;
     })());
-    // 18. Observada sin comentario (el broker ve el motivo y el aviso estándar)
+    // 20. Observada sin comentario (el broker ve el motivo y el aviso estándar)
     add((() => { const x = nueva({ unidad: 'mic', modalidad: 'pmo', broker: B.demo, horas: 26, titular: P('Ezequiel', 'Romero', 35111888, 37, 'M'), aporteReal: 30000 }); enviar(x, 25); tomar(x, 22); V.observar(db, x, AUD.manana, { motivoId: 'obs-sabana', ahora: iso(18) }); return x; })());
-    // 19. Desistida
+    // 21. Desistida
     add((() => { const x = nueva({ modalidad: 'directo', broker: B.lucas, horas: 90, titular: P('Rocío', 'Méndez', 41333222, 24) }); enviar(x, 88); paso(x, 'desistida', AUD.manana, 70, 'Decidió quedarse en su obra social.'); x.cerradaEn = iso(70); x.historial.push({ en: iso(70), por: AUD.manana.nombre, accion: 'Desistida', detalle: 'Decidió quedarse en su obra social.' }); return x; })());
     db.fichas.forEach((x) => V.recalcular(db, x, hoy));
 

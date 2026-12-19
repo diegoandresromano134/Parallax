@@ -15,19 +15,24 @@ const nucleo = require('../js/core/chat.js');
 const ventas = require('../js/core/ventas.js');
 
 /* ---------- Reglas compartidas ---------- */
-test('presencia: verde, amarillo y rojo según conexión, «No molestar» e inactividad', () => {
+test('presencia: verde = Activo, amarillo = solo «No molestar», rojo = Inactivo o desconectado', () => {
   const ahora = Date.now();
-  const base = { conectado: true, manual: 'auto', ahora, ausenteMs: 10 * 60000, inactivoMs: 60 * 60000 };
-  assert.equal(nucleo.calcularPresencia(Object.assign({}, base, { ultimaActividad: ahora - 1000 })), 'activo');
-  assert.equal(nucleo.calcularPresencia(Object.assign({}, base, { ultimaActividad: ahora - 11 * 60000 })), 'ausente');
-  assert.equal(nucleo.calcularPresencia(Object.assign({}, base, { ultimaActividad: ahora - 61 * 60000 })), 'inactivo');
-  assert.equal(nucleo.calcularPresencia(Object.assign({}, base, { manual: 'ocupado', ultimaActividad: ahora })), 'ocupado');
-  assert.equal(nucleo.calcularPresencia(Object.assign({}, base, { conectado: false, manual: 'ocupado' })), 'desconectado');
+  const base = { conectado: true, manual: 'auto', ahora, inactivoMs: 10 * 60000 };
+  const estado = (extra) => nucleo.calcularPresencia(Object.assign({}, base, extra));
+  assert.equal(estado({ ultimaActividad: ahora - 1000 }), 'activo');
+  assert.equal(estado({ ultimaActividad: ahora - 9 * 60000 }), 'activo');
+  assert.equal(estado({ ultimaActividad: ahora - 11 * 60000 }), 'inactivo', 'la inactividad automática se ve roja, nunca amarilla');
+  assert.equal(estado({ ultimaActividad: ahora - 61 * 60000 }), 'inactivo');
+  assert.equal(estado({ manual: 'ocupado', ultimaActividad: ahora }), 'ocupado');
+  assert.equal(estado({ manual: 'ocupado', ultimaActividad: ahora - 61 * 60000 }), 'ocupado', '«No molestar» manda mientras esté conectado');
+  assert.equal(estado({ conectado: false, manual: 'ocupado' }), 'desconectado');
+  assert.equal(nucleo.calcularPresencia({ conectado: true, manual: 'auto', ahora, ultimaActividad: ahora - (nucleo.TIEMPOS.inactivoMin * 60000 + 1000) }), 'inactivo', 'umbral por defecto');
   assert.equal(nucleo.colorDe('activo'), 'verde');
   assert.equal(nucleo.colorDe('ocupado'), 'amarillo');
-  assert.equal(nucleo.colorDe('ausente'), 'amarillo');
   assert.equal(nucleo.colorDe('inactivo'), 'rojo');
   assert.equal(nucleo.colorDe('desconectado'), 'rojo');
+  assert.deepEqual(Object.keys(nucleo.PRESENCIA).filter((e) => nucleo.colorDe(e) === 'amarillo'), ['ocupado'], 'el amarillo es solo «No molestar»');
+  assert.deepEqual([nucleo.etiquetaDe('activo'), nucleo.etiquetaDe('ocupado'), nucleo.etiquetaDe('inactivo')], ['Activo', 'No molestar', 'Inactivo']);
 });
 
 test('permisos: grupos solo para el Administrador Principal; lectores no escriben', () => {
@@ -136,6 +141,8 @@ test('chat en tiempo real: presencia, mensajes, lecturas, grupos, permisos y adj
   const wa = await conectar(admin);
   const holaA = await wa.esperar((m) => m.t === 'hola');
   assert.equal(holaA.admin, true);
+  assert.equal(holaA.config.inactivoMin, nucleo.TIEMPOS.inactivoMin, 'sin actividad pasa directo a rojo (Inactivo)');
+  assert.ok(!('ausenteMin' in holaA.config), 'ya no hay un amarillo automático');
   const adminId = holaA.yo;
   assert.equal(holaA.usuarios.find((u) => u.id === luciaId).estado, 'desconectado');
 
@@ -274,6 +281,15 @@ test('chat en tiempo real: presencia, mensajes, lecturas, grupos, permisos y adj
   assert.match((await wb1.esperar((m) => m.t === 'error' && m.tmp === 'x1')).mensaje, /no está disponible/);
   wa.mandar({ t: 'mensaje', para: b1Id, texto: 'Hola', tmp: 'x2' });
   await wa.esperar((m) => m.t === 'error' && m.tmp === 'x2');
+  // Sin oráculo de usuarios: la respuesta es la misma exista o no la persona
+  wb1.mandar({ t: 'mensaje', para: 'usr_noexiste123', texto: 'Hola', tmp: 'x3' });
+  assert.equal((await wb1.esperar((m) => m.t === 'error' && m.tmp === 'x3')).mensaje, 'Ese chat no está disponible.');
+  wj.mandar({ t: 'mensaje', para: b1Id, texto: 'Hola', tmp: 'j1' });
+  const aBroker = await wj.esperar((m) => m.t === 'error' && m.tmp === 'j1');
+  wj.mandar({ t: 'mensaje', para: 'usr_noexiste123', texto: 'Hola', tmp: 'j2' });
+  const aNadie = await wj.esperar((m) => m.t === 'error' && m.tmp === 'j2');
+  assert.equal(aBroker.mensaje, 'Ese chat no está disponible.');
+  assert.equal(aNadie.mensaje, aBroker.mensaje, 'un id inexistente y uno de broker se responden igual');
   const gv = await pedir(admin, '/api/chat/grupos', { json: { nombre: 'Ventas', miembros: [{ userId: adminId }, { userId: b1Id }] } });
   assert.equal(gv.status, 201);
   assert.deepEqual(gv.data.grupo.miembros.map((m) => m.userId), [adminId], 'un broker nunca integra un grupo');
@@ -309,6 +325,36 @@ test('chat en tiempo real: presencia, mensajes, lecturas, grupos, permisos y adj
   assert.equal(chat.avisoFicha('no-existe', aviso), null);
   assert.equal(chat.avisoFicha(comId, aviso), null, 'el bot solo escribe en canales de brokers');
 
-  [wc, wb1, wj].forEach((w) => w.close());
+  // Un empleado que pasa a broker sale de los grupos internos y no recibe nada de ellos, ni el nombre
+  const emp2Id = await alta2('emp2', 'prestaciones', 'Emilia Prestaciones');
+  const ce2 = await ingresar('emp2', 'clave-emp2-123');
+  const we2 = await conectar(ce2);
+  await we2.esperar((m) => m.t === 'hola');
+  const reservado = await pedir(admin, '/api/chat/grupos', { json: { nombre: 'Comité Reservado', miembros: [{ userId: adminId }, { userId: emp2Id }] } });
+  assert.equal(reservado.status, 201);
+  const reservadoId = reservado.data.grupo.id;
+  await we2.esperar((m) => m.t === 'conversacion' && m.conv.id === reservadoId);
+  await wa.esperar((m) => m.t === 'conversacion' && m.conv.id === reservadoId);
+  we2.eventos.length = 0;
+  const pasaABroker = await pedir(admin, '/api/usuarios', { json: { id: emp2Id, usuario: 'emp2', rol: 'broker', nombre: 'Emilia Prestaciones', email: 'emp2@example.com' } });
+  assert.equal(pasaABroker.status, 200);
+  const sinElla = await wa.esperar((m) => m.t === 'conversacion' && m.conv.id === reservadoId);
+  assert.deepEqual(sinElla.conv.miembros.map((m) => m.userId), [adminId], 'quien pasó a broker ya no integra el grupo');
+  const histR = await pedir(admin, `/api/chat/conversaciones/${reservadoId}/mensajes`);
+  assert.equal(histR.data.mensajes[histR.data.mensajes.length - 1].texto, 'Emilia Prestaciones ya no integra el grupo.');
+  await new Promise((r) => setTimeout(r, 150));
+  const tras = we2.eventos.slice();
+  assert.ok(!JSON.stringify(tras).includes('Comité Reservado'), 'el nuevo broker no recibe el nombre del grupo');
+  assert.ok(tras.filter((m) => m.t === 'conversacion-eliminada').every((m) => m.id === reservadoId && !m.motivo));
+  assert.ok(tras.filter((m) => m.t === 'usuarios').every((m) => m.usuarios.every((u) => [emp2Id, nucleo.EQUIPO.id, nucleo.BOT.id].includes(u.id))), 've el directorio del broker');
+  assert.ok([401, 404].includes((await pedir(ce2, `/api/chat/conversaciones/${reservadoId}/mensajes`)).status), 'ni el historial del grupo');
+  // Defensa extra: si un broker figurara en un grupo, al eliminarlo tampoco recibe el nombre (el resto, sí)
+  chat._estado.convs.get(reservadoId).miembros.push({ userId: b1Id, rol: 'miembro' });
+  assert.equal((await pedir(admin, `/api/chat/grupos/${reservadoId}`, { method: 'DELETE' })).status, 200);
+  const salidaBroker = await wb1.esperar((m) => m.t === 'conversacion-eliminada' && m.id === reservadoId);
+  assert.equal(salidaBroker.motivo, undefined);
+  assert.match((await wa.esperar((m) => m.t === 'conversacion-eliminada' && m.id === reservadoId)).motivo, /Comité Reservado/);
+
+  [wc, wb1, wj, we2].forEach((w) => w.close());
   wa.close();
 });

@@ -6,11 +6,10 @@
    · Solo entra quien tiene la sesión iniciada (la misma cookie HttpOnly del
      sistema) y desde el mismo origen (evita el secuestro de WebSocket entre
      sitios).
-   · Presencia en tiempo real:
+   · Presencia en tiempo real (el amarillo es solo «No molestar»):
        🟢 activo        conectado y con actividad en los últimos 10 minutos
        🟡 ocupado       marcó «No molestar»
-       🟡 ausente       conectado, sin actividad hace más de 10 minutos
-       🔴 inactivo      conectado, sin actividad hace más de 60 minutos
+       🔴 inactivo      conectado, sin actividad hace más de 10 minutos
        🔴 desconectado  sin ninguna pestaña abierta (8 s de gracia al recargar)
      Cada cambio se difunde a todos al instante.
    · Brokers (aislamiento total): cada broker tiene un único canal privado
@@ -73,8 +72,8 @@ function crearChat(o) {
     prefs: path.join(DIR, 'preferencias.json')
   };
   const { json, fail, readBody, readJsonBody, SECURITY_HEADERS } = o.http;
-  const AUSENTE_MS = (Number(process.env.SALUD_CHAT_AUSENTE_MIN) || nucleo.TIEMPOS.ausenteMin) * 60000;
-  const INACTIVO_MS = Math.max(AUSENTE_MS + 1000, (Number(process.env.SALUD_CHAT_INACTIVO_MIN) || nucleo.TIEMPOS.inactivoMin) * 60000);
+  // Minutos sin actividad para pasar a 🔴 Inactivo. SALUD_CHAT_AUSENTE_MIN (el umbral del viejo «Ausente») se sigue aceptando.
+  const INACTIVO_MS = ([process.env.SALUD_CHAT_INACTIVO_MIN, process.env.SALUD_CHAT_AUSENTE_MIN].map(Number).find((n) => n > 0) || nucleo.TIEMPOS.inactivoMin) * 60000;
   const GRACIA_MS = o.graciaMs != null ? o.graciaMs : (process.env.SALUD_CHAT_GRACIA_SEG != null ? Number(process.env.SALUD_CHAT_GRACIA_SEG) : nucleo.TIEMPOS.graciaSeg) * 1000;
   const LATIDO_MS = o.latidoMs || 30000;
   const PRESENCIA_MS = o.presenciaMs || 15000;
@@ -160,7 +159,7 @@ function crearChat(o) {
   const conectado = (userId) => (clientes.get(userId) || new Set()).size > 0;
   function estadoActual(userId) {
     const p = presenciaDe(userId);
-    return nucleo.calcularPresencia({ conectado: conectado(userId) || !!p.gracia, manual: p.manual, ultimaActividad: p.ultimaActividad, ahora: Date.now(), ausenteMs: AUSENTE_MS, inactivoMs: INACTIVO_MS });
+    return nucleo.calcularPresencia({ conectado: conectado(userId) || !!p.gracia, manual: p.manual, ultimaActividad: p.ultimaActividad, ahora: Date.now(), inactivoMs: INACTIVO_MS });
   }
   function presenciaPublica(userId) {
     const p = presenciaDe(userId);
@@ -332,7 +331,7 @@ function crearChat(o) {
       broker: nucleo.esBroker(user.rol), equipoComercial: nucleo.esEquipoComercial(user.rol),
       usuarios: listaUsuarios(user),
       conversaciones: conversacionesDe(user.id).map((c) => resumen(c, user.id)),
-      config: { ausenteMin: AUSENTE_MS / 60000, inactivoMin: INACTIVO_MS / 60000, archivoMB: nucleo.LIMITES.archivoMB, audioSeg: nucleo.LIMITES.audioSeg, texto: nucleo.LIMITES.texto, porPagina: nucleo.LIMITES.porPagina }
+      config: { inactivoMin: INACTIVO_MS / 60000, archivoMB: nucleo.LIMITES.archivoMB, audioSeg: nucleo.LIMITES.audioSeg, texto: nucleo.LIMITES.texto, porPagina: nucleo.LIMITES.porPagina }
     };
   }
 
@@ -390,11 +389,12 @@ function crearChat(o) {
     let conv;
     let nueva = false;
     if (m.para) {
+      if (String(m.para) === user.id && !nucleo.esBroker(user.rol)) throw err(400, 'No podés escribirte a vos mismo.');
       const otro = usuario(String(m.para));
-      if (!otro || otro.activo === false) throw err(400, 'Esa persona ya no tiene usuario en el sistema.');
-      if (otro.id === user.id) throw err(400, 'No podés escribirte a vos mismo.');
-      // Aislamiento: un broker solo habla en su canal con el equipo Comercial; nadie le escribe por privado
+      // Aislamiento: un broker solo habla en su canal con el equipo Comercial; nadie le escribe por privado.
+      // La respuesta es la misma exista o no la persona: el chat no sirve para averiguar qué usuarios hay.
       if (!nucleo.puedenChatear(user, otro)) throw err(403, 'Ese chat no está disponible.');
+      if (otro.activo === false) throw err(400, 'Esa persona ya no tiene usuario en el sistema.');
       ({ conv, nueva } = directo(user.id, otro.id));
     } else {
       conv = convs.get(String(m.conv || ''));
@@ -520,7 +520,7 @@ function crearChat(o) {
       try { ws.ping(); } catch (e) { /* cerrada */ }
     });
   }, LATIDO_MS);
-  // Pasajes por inactividad (activo → ausente → inactivo)
+  // Pasaje por inactividad (activo → inactivo)
   const reloj = setInterval(() => presencia.forEach((p, id) => actualizarPresencia(id)), PRESENCIA_MS);
   // Adjuntos que se subieron pero nunca se enviaron
   const limpieza = setInterval(() => {
@@ -536,9 +536,10 @@ function crearChat(o) {
   /** Cierra las conexiones de una sesión (al salir) o de una persona (baja, desactivación, cambio de clave). */
   function desconectarToken(token) { wss.clients.forEach((ws) => { if (ws.token === token) ws.close(4001, 'Sesión cerrada'); }); }
   function desconectarUsuario(userId) { wss.clients.forEach((ws) => { if (ws.usuarioId === userId) ws.close(4001, 'Sesión cerrada'); }); }
-  /** Avisar cuando cambia la lista de usuarios (alta, nombre, área, baja). */
+  /** Avisar cuando cambia la lista de usuarios (alta, nombre, área, rol, baja). */
   function usuariosCambiaron() {
     refrescarCanales();
+    sacarBrokersDeGrupos();
     clientes.forEach((set, id) => {
       const u = usuario(id);
       if (!u) return;
@@ -554,6 +555,27 @@ function crearChat(o) {
     const m = agregarMensaje(conv, { autor: user.id, tipo: 'sistema', texto });
     conv.miembros.forEach((x) => { if (leidoPor(x.userId, conv.id) >= antes) marcarLeido(x.userId, conv, m.seq); });
     return m;
+  }
+  /** Avisa que alguien dejó de ver un grupo. A quien hoy es broker no se le dice ni el nombre del grupo ni el motivo (aislamiento). */
+  function avisarSalida(userId, conv, motivo) {
+    aUsuario(userId, esBrokerId(userId) || !motivo ? { t: 'conversacion-eliminada', id: conv.id } : { t: 'conversacion-eliminada', id: conv.id, motivo });
+  }
+  /**
+   * Quien pasó a ser broker sale de los grupos internos (un broker nunca integra un grupo).
+   * El resto del grupo lo ve con un aviso; al broker no le llega nada del grupo.
+   */
+  function sacarBrokersDeGrupos() {
+    convs.forEach((c) => {
+      if (c.tipo !== 'grupo') return;
+      const fuera = c.miembros.filter((m) => esBrokerId(m.userId));
+      if (!fuera.length) return;
+      c.miembros = c.miembros.filter((m) => !esBrokerId(m.userId));
+      fuera.forEach((m) => {
+        avisarSalida(m.userId, c);
+        avisoSistema(c, { id: m.userId }, `${nombreDe(m.userId)} ya no integra el grupo.`); // también guarda los integrantes nuevos
+      });
+      aMiembros(c, (id) => ({ t: 'conversacion', conv: resumen(c, id) }));
+    });
   }
   function aplicarGrupo(user, datos, existente) {
     const validos = new Set(activos().filter((u) => !nucleo.esBroker(u.rol)).map((u) => u.id)); // los brokers nunca integran grupos
@@ -581,7 +603,7 @@ function crearChat(o) {
     if (quitados.length) avisos.push(`${nombreDe(user.id)} quitó a ${quitados.map((m) => nombreDe(m.userId)).join(', ')}`);
     avisos.forEach((texto) => avisoSistema(existente, user, texto));
     guardarConvs();
-    quitados.forEach((m) => aUsuario(m.userId, { t: 'conversacion-eliminada', id: existente.id, motivo: 'Ya no sos integrante de este grupo.' }));
+    quitados.forEach((m) => avisarSalida(m.userId, existente, 'Ya no sos integrante de este grupo.'));
     aMiembros(existente, (id) => ({ t: 'conversacion', conv: resumen(existente, id) }));
     o.registrar(user, 'chat · modificación de grupo', { registro: `${existente.nombre}${agregados.length ? ` · +${agregados.length}` : ''}${quitados.length ? ` · −${quitados.length}` : ''}` });
     return existente;
@@ -595,7 +617,7 @@ function crearChat(o) {
     cache.delete(conv.id);
     Object.keys(lecturas).forEach((u) => { if (lecturas[u][conv.id] != null) delete lecturas[u][conv.id]; });
     guardarLecturas();
-    conv.miembros.forEach((m) => aUsuario(m.userId, { t: 'conversacion-eliminada', id: conv.id, motivo: `Dirección eliminó el grupo «${conv.nombre}».` }));
+    conv.miembros.forEach((m) => avisarSalida(m.userId, conv, `Dirección eliminó el grupo «${conv.nombre}».`));
     o.registrar(user, 'chat · baja de grupo', { registro: conv.nombre });
   }
 
@@ -699,6 +721,7 @@ function crearChat(o) {
   }
 
   refrescarCanales();
+  sacarBrokersDeGrupos(); // por si un rol cambió con el servidor apagado
   return { upgrade, api, desconectarToken, desconectarUsuario, usuariosCambiaron, avisoFicha, cerrar, _estado: { presencia, clientes, convs } };
 }
 

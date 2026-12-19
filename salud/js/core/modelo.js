@@ -259,32 +259,72 @@
   /** Ausencia sin los datos médicos (para quien no ve la salud del personal). */
   const AUSENCIA_BASICA = ['id', 'personalId', 'desde', 'hasta', 'dias', 'tipo', 'justificada', 'creadoEn', 'actualizadoEn'];
 
-  /** Copia de la base con solo lo que el rol puede ver. */
-  /** La Clave Fiscal de ARCA nunca viaja con los datos (está cifrada en el servidor y se revela solo por su ruta, con registro). */
-  function sinClaveArca(f) {
-    if (!f || !f.arca || !f.arca.clave) return f;
-    const a = Object.assign({}, f.arca);
-    delete a.clave;
-    return Object.assign({}, f, { arca: a });
+  /**
+   * Secretos de la Ficha que no viajan a ningún navegador, ni a los roles internos:
+   * la Clave Fiscal de ARCA (cifrada en el servidor; se revela solo por su ruta, con registro),
+   * el hash del enlace de firma y del código (OTP) del afiliado, y el del enlace del QR.
+   */
+  function sinSecretosFicha(f) {
+    if (!f) return f;
+    let x = f;
+    const fa = f.firmaAfiliado;
+    if (fa && (fa.tokenHash || fa.otp)) {
+      const y = Object.assign({}, fa);
+      delete y.tokenHash;
+      if (y.otp) y.otp = { canal: y.otp.canal, destino: y.otp.destino, vence: y.otp.vence, intentos: y.otp.intentos };
+      x = Object.assign({}, x, { firmaAfiliado: y });
+    }
+    const a = f.arca;
+    if (a && (a.clave || (a.qr && a.qr.tokenHash))) {
+      const y = Object.assign({}, a);
+      delete y.clave;
+      if (y.qr) { y.qr = Object.assign({}, y.qr); delete y.qr.tokenHash; }
+      x = Object.assign({}, x, { arca: y });
+    }
+    return x;
   }
+  const sinClaveArca = sinSecretosFicha;
   /** Tipos de documento que el broker no ve: grabación de la auditoría, QR de ARCA y la evidencia de las firmas. */
   const DOC_INTERNO_FICHA = (d) => ['grabacion_auditoria', 'qr_arca'].includes(d.tipo) || /^evidencia/.test(d.tipo);
+  /** Novedades del historial que el broker sí ve (sin nombres internos, notas ni el detalle del override). */
+  const HISTORIAL_BROKER = /^(Ficha creada|Datos corregidos|Enviada a Auditoría|Reenviada|Ingresada|Observada|Rechazada|Desistida|Contrato y DDJJ enviados|Firmó el afiliado|Clave Fiscal solicitada|Clave Fiscal cargada|Autogestión informada|Clave Fiscal destruida|QR de ARCA enviado|Cierre definitivo|Documento subido)/;
+  /** De estas novedades el broker ve también el detalle (el motivo, el comentario de Administración o el archivo). */
+  const DETALLE_BROKER = /^(Observada|Rechazada|Desistida|Clave Fiscal solicitada|Documento subido|Datos corregidos)/;
   /**
    * Lo que ve un broker de su Ficha: sin pre-dictamen de la IA, lecturas, notas, grabaciones,
-   * quién de Auditoría hizo cada paso, ni el detalle del override. Sí ve el cruce del DNI y el motivo.
+   * quién de Auditoría hizo cada paso, ni el detalle del override. Sí ve el cruce del DNI,
+   * el motivo de la observación y, cuando Administración la pide, la solicitud de la Clave Fiscal.
    */
-  function fichaParaBroker(f) {
-    const x = Object.assign({}, sinClaveArca(f));
-    delete x.preDictamen; delete x.lecturas; delete x.historialInterno; delete x.asignadaA; delete x.slaAlertadaEn; delete x.override; delete x.medico;
+  function fichaParaBroker(f, usuario) {
+    const x = Object.assign({}, sinSecretosFicha(f));
+    const propio = (id) => !!(usuario && id && id === usuario.id);
+    ['preDictamen', 'lecturas', 'historialInterno', 'asignadaA', 'slaAlertadaEn', 'override', 'medico', 'aprobadaPor', 'tomadaEn', 'turno', 'triggers', 'correccion', 'correcciones', 'hashCierre', 'interno'].forEach((k) => { delete x[k]; });
     if (x.auditoria) x.auditoria = { observacion: x.auditoria.observacion || '' };
-    if (x.telefonica) x.telefonica = { fecha: x.telefonica.fecha, medio: x.telefonica.medio };
+    if (x.telefonica) x.telefonica = { fecha: x.telefonica.fecha, medio: x.telefonica.medio, origen: x.telefonica.origen || 'interna' };
     const motivo = (m) => (m ? { motivoId: m.motivoId, motivo: m.motivo, comentario: m.comentario || '', en: m.en } : m);
     if (x.observacion) x.observacion = motivo(x.observacion);
     if (x.observacionAnterior) x.observacionAnterior = motivo(x.observacionAnterior);
     if (x.rechazo) x.rechazo = motivo(x.rechazo);
     if (x.transiciones) x.transiciones = x.transiciones.map((t) => ({ de: t.de, a: t.a, en: t.en }));
-    if (x.arca) x.arca = { autogestion: !!x.arca.autogestion, tieneClave: !!x.arca.tieneClave };
-    x.documentos = (x.documentos || []).filter((d) => !DOC_INTERNO_FICHA(d)).map((d) => { const y = Object.assign({}, d); delete y.lectura; delete y.marcas; return y; });
+    if (x.historial) {
+      x.historial = x.historial.filter((h) => !h.interno && HISTORIAL_BROKER.test(String(h.accion || ''))).map((h) => ({ en: h.en, accion: h.accion, por: propio(h.porId) ? h.por : (/^sistema$/i.test(String(h.por || '')) ? 'Sistema' : (h.por && f.broker && h.por === f.broker.nombre && !h.porId ? h.por : 'Equipo Comercial')), detalle: DETALLE_BROKER.test(h.accion) ? h.detalle || '' : '' }));
+    }
+    if (x.firmaAfiliado) x.firmaAfiliado = { estado: x.firmaAfiliado.estado, enviadoEn: x.firmaAfiliado.enviadoEn, firmadaEn: x.firmaAfiliado.firmadaEn, vence: x.firmaAfiliado.vence };
+    if (x.arca) {
+      const a = x.arca;
+      const estado = (f.estado === 'clave_fiscal' && a.estado === 'solicitada') ? 'solicitada' : a.estado || (a.qr && a.qr.enviadoEn ? 'finalizada' : (a.autogestion || a.tieneClave ? 'cargada' : 'no_solicitada'));
+      x.arca = { estado, autogestion: !!a.autogestion, tieneClave: !!a.tieneClave, solicitadaEn: a.solicitadaEn || '', comentario: a.comentario || '', cargadaEn: a.cargadaEn || '', qrEnviadoEn: a.qr && a.qr.enviadoEn ? a.qr.enviadoEn : '' };
+    }
+    if (x.traspaso) x.traspaso = { estado: x.traspaso.estado || '' };
+    x.documentos = (x.documentos || []).filter((d) => !DOC_INTERNO_FICHA(d)).map((d) => {
+      const y = Object.assign({}, d);
+      delete y.lectura; delete y.marcas; delete y.errorLectura; delete y.auditadoPor; delete y.lecturaDemo; delete y.leidoConIA;
+      if (!/^dni_(frente|dorso)$/.test(y.tipo)) delete y.estadoLectura;
+      const suyo = propio(y.subidoPorId) || (!y.subidoPorId && f.broker && y.subidoPor === f.broker.nombre);
+      if (y.subidoPor && !suyo) y.subidoPor = 'Equipo Comercial';
+      delete y.subidoPorId;
+      return y;
+    });
     return x;
   }
   /**
@@ -306,9 +346,9 @@
       else if (c === 'registrosSalud') out[c] = [];
       // Ventas: el broker ve solo sus Fichas (sin lo interno); nunca la lista negra, la base normativa ni los eventos
       // (aislamiento por broker: cada uno recibe solo lo suyo, sin métricas ni datos de otros)
-      else if (c === 'fichas' && (rolDe(rol) || {}).broker) out[c] = list.filter((f) => usuario && f.broker && f.broker.id === usuario.id).map(fichaParaBroker);
+      else if (c === 'fichas' && (rolDe(rol) || {}).broker) out[c] = list.filter((f) => usuario && f.broker && f.broker.id === usuario.id).map((f) => fichaParaBroker(f, usuario));
       else if (['listaNegra', 'normativa', 'eventos', 'firmasFicha', 'motivosFicha'].includes(c) && (rolDe(rol) || {}).broker) out[c] = c === 'firmasFicha' ? list.filter((x) => usuario && (db.fichas || []).some((f) => f.id === x.fichaId && f.broker && f.broker.id === usuario.id)).map((x) => ({ id: x.id, fichaId: x.fichaId, etapa: x.etapa === 'override' ? 'medico' : x.etapa, firmadoEn: x.firmadoEn, orden: x.orden })) : [];
-      else if (c === 'fichas') out[c] = list.map(sinClaveArca);
+      else if (c === 'fichas') out[c] = list.map(sinSecretosFicha);
       // Notas clínicas de telemedicina: solo para los profesionales de telemedicina
       else if (c === 'consultasTele' && !(rolDe(rol) || {}).modulos.includes('telemedicina')) out[c] = [];
       else if (c === 'consultasTele' && rol !== 'telemedico') out[c] = list.map((x) => Object.assign({}, x, { nota: x.nota ? { reservado: true } : null }));
@@ -507,6 +547,7 @@
     tieneFirma,
     fichaParaBroker,
     sinClaveArca,
+    sinSecretosFicha,
     SOLO_SERVIDOR,
     editaLegajos,
     veSalud,

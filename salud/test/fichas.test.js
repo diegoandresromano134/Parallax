@@ -1,10 +1,13 @@
 /* Pruebas del Módulo Comercial (Fichas): cotización por unidad y plan, enrutamiento
-   condicional de los estados 1 a 4, motivos estandarizados, override gerencial,
-   SLA, aviso condicional de la Clave Fiscal, lista negra, pre-dictamen, cadena de
-   firmas y, en el servidor, el circuito completo con aislamiento entre brokers,
-   Clave Fiscal cifrada (AES-256-GCM), legajo inmutable, QR de ARCA, bot de avisos
-   en el chat privado del broker, cierre con sus disparadores (padrón, credenciales,
-   comisiones y webhook firmado) y la Rechazada con su bloqueo permanente.
+   condicional de los estados 1 a 4, documentación obligatoria y opcional, motivos
+   estandarizados, override gerencial, SLA, edad calculada de la fecha de nacimiento,
+   domicilio completo, Clave Fiscal en el Estado 4 (la pide Administración, la carga
+   el broker), lista negra, pre-dictamen, cadena de firmas, corrección de una Ficha
+   observada, trazabilidad del legajo con nombres y, en el servidor, el circuito
+   completo: DNI subido antes de guardar la Ficha, aislamiento entre brokers, solo
+   video para el broker, Clave Fiscal cifrada (AES-256-GCM), legajo inmutable, QR de
+   ARCA, bot de avisos en el chat privado del broker, cierre con sus disparadores
+   (padrón, credenciales, comisiones y webhook firmado) y la Rechazada con su bloqueo.
    Ejecutar desde salud:  npm test */
 'use strict';
 
@@ -66,8 +69,20 @@ test('enrutamiento condicional: Directo sin llamada ni traspaso; Único sin firm
   assert.deepEqual(paso('unico'), ['auditoria_telefonica', 'firma_auditora', 'firma_medico', 'traspaso', 'por_aprobar', 'aprobada']);
   assert.deepEqual(paso('pmo'), paso('hibrido'), 'Celsius y MIC (PMO): llamada, Contrato PMO y DDJJ, y QR de ARCA');
   assert.deepEqual(V.fasesDe(fichaBase({ modalidad: 'directo' })).map((x) => x.id), ['carga', 'ingreso', 'enrutamiento', 'medica', 'cierre']);
-  assert.deepEqual(V.requeridos(fichaBase({ modalidad: 'directo', familiares: [] })), ['dni_frente', 'dni_dorso', 'consentimiento']);
-  assert.ok(['codem', 'sabana', 'cdil', 'cert_negativa', 'partida'].every((x) => V.requeridos(fichaBase()).includes(x)));
+  // Documentación: obligatoria para enviar a auditoría vs. opcional / diferida
+  assert.deepEqual(V.documentacion(fichaBase({ modalidad: 'directo', familiares: [] })), { obligatoria: ['dni_frente', 'dni_dorso'], opcional: ['consentimiento', 'ddjj', 'otro'] });
+  assert.deepEqual(V.documentacion(fichaBase()), { obligatoria: ['dni_frente', 'dni_dorso', 'partida', 'codem', 'sabana', 'cdil', 'cert_negativa'], opcional: ['dni_familiar', 'consentimiento', 'ddjj', 'otro'] }, 'con familiares: partidas obligatorias, DNI de los familiares opcional');
+  assert.equal(V.TIPOS_DOC.consentimiento.nombre, 'Videollamada de respaldo (solo video)');
+  // El broker sube lo suyo en carga u observada; después del envío, solo lo diferido (DNI de los familiares)
+  assert.equal(V.brokerPuedeSubir(fichaBase(), 'consentimiento'), true);
+  assert.equal(V.brokerPuedeSubir(fichaBase(), 'grabacion_auditoria'), false, 'la grabación de la auditoría telefónica es interna');
+  assert.equal(V.brokerPuedeSubir(fichaBase({ estado: 'traspaso' }), 'dni_familiar'), true);
+  assert.equal(V.brokerPuedeSubir(fichaBase({ estado: 'traspaso' }), 'partida'), false);
+  assert.equal(V.brokerPuedeSubir(fichaBase({ estado: 'rechazada' }), 'dni_familiar'), false);
+  assert.equal(V.brokerPuedeSubir(fichaBase({ familiares: [] }), 'dni_familiar'), false, 'sin familiares no corresponde');
+  // Control del Estado 1: con aportes, los aportes; con familiares, los vínculos
+  assert.deepEqual(V.checklistIngreso(fichaBase()).map((x) => x[0]), ['documentos', 'identidad', 'aportes', 'vinculos', 'ddjj', 'predictamen']);
+  assert.deepEqual(V.checklistIngreso(fichaBase({ modalidad: 'directo', familiares: [] })).map((x) => x[0]), ['documentos', 'identidad', 'ddjj', 'predictamen']);
   // Contratos por unidad y plan: el Plan Único no lleva contrato comercial
   const db = modelo.baseVacia();
   assert.equal(V.plantillaContrato(fichaBase({ modalidad: 'unico' }), db), null);
@@ -120,7 +135,172 @@ test('SLA, Clave Fiscal y DNI: demoras, aviso condicional y cruce con lo tipeado
   assert.equal(c.estado, 'discrepancias');
   assert.equal(c.items.find((x) => x.campo === 'nacimiento').estado, 'difiere');
   assert.equal(c.items.find((x) => x.campo === 'dni').estado, 'ok');
-  assert.ok(V.validarEnvio(db, fichaBase({ titular: Object.assign(fichaBase().titular, { edad: 50 }) }), hoy).some((x) => /no coincide con su fecha de nacimiento/.test(x)));
+  // La edad no se tipea: sale de la fecha de nacimiento (titular y cada familiar)
+  assert.equal(V.edadGuardada(nac(35), hoy), 35);
+  assert.equal(V.edadGuardada(fechas.sumarDias(hoy, 3), hoy), '', 'una fecha futura no da edad');
+  assert.equal(V.edadGuardada('31/12/1990', hoy), '', 'solo fechas AAAA-MM-DD');
+  assert.equal(V.edadGuardada('2023-02-30', hoy), '', 'ni fechas imposibles');
+  const sinNac = V.validarEnvio(db, fichaBase({ familiares: [{ id: 'fam1', nombre: 'Juan', apellido: 'Fernández', dni: '50123456', edad: 8, vinculo: 'Hijo/a' }] }), hoy);
+  assert.ok(sinNac.includes('Indicá la fecha de nacimiento del familiar 1 (Juan).'), 'la edad tipeada no reemplaza la fecha');
+  assert.ok(V.validarEnvio(db, fichaBase({ titular: Object.assign({}, fichaBase().titular, { nacimiento: fechas.sumarDias(hoy, 3) }) }), hoy).includes('La fecha de nacimiento del titular es posterior a hoy.'));
+  // Domicilio completo: provincia de la lista y código postal (4 números o el CPA); País «Argentina» por defecto
+  const dom = { nacionalidad: 'Argentina', domicilio: 'Av. Rivadavia 1234', localidad: 'CABA', provincia: 'Ciudad Autónoma de Buenos Aires', codigoPostal: 'C1406GLN' };
+  const domicilio = (t) => V.validarEnvio(db, fichaBase({ titular: Object.assign({}, fichaBase().titular, dom, t) }), hoy).filter((x) => /domicilio|provincia|código postal/i.test(x));
+  assert.deepEqual(domicilio({}), []);
+  assert.deepEqual(domicilio({ codigoPostal: '1406' }), []);
+  assert.deepEqual(domicilio({ provincia: 'Capital' }), ['Elegí la provincia del domicilio del titular.']);
+  assert.equal(domicilio({ codigoPostal: '14' }).length, 1);
+  assert.equal(domicilio({ localidad: '' }).length, 1);
+  assert.deepEqual(domicilio({ pais: 'Uruguay', provincia: 'Montevideo', codigoPostal: '11200' }), [], 'fuera de la Argentina, provincia y código postal libres');
+  assert.equal(V.domicilioTexto(Object.assign({ pais: 'Argentina' }, dom)), 'Av. Rivadavia 1234, CABA (C1406GLN), Ciudad Autónoma de Buenos Aires, Argentina');
+});
+
+test('Clave Fiscal en el Estado 4: la pide Administración, la carga el broker y se destruye si se vuelve a pedir', () => {
+  const adm = { id: 'u1', nombre: 'Ana Gómez', rol: 'auditor' };
+  const bro = { id: 'b1', nombre: 'Broker Uno', rol: 'broker' };
+  const f = fichaBase({ estado: 'firma_medico', broker: { id: 'b1', nombre: 'Broker Uno' } });
+  assert.equal(V.estadoArca(f), 'no_solicitada');
+  assert.equal(V.estadoArca(fichaBase({ modalidad: 'directo' })), null, 'el Directo no usa ARCA');
+  assert.throws(() => V.solicitarClave(f, adm), /Estado 4/, 'antes de la aprobación médica no se pide');
+  assert.throws(() => V.solicitarClave(fichaBase({ modalidad: 'directo', estado: 'traspaso' }), adm), /no lleva traspaso/);
+  f.estado = 'traspaso';
+  assert.throws(() => V.cargarClave(f, bro, { autogestion: true }), /todavía no pidió/, 'el broker no la carga si no se la pidieron');
+  const r = V.solicitarClave(f, adm, { comentario: '  Para el traspaso  ' });
+  assert.equal(f.estado, 'clave_fiscal');
+  assert.equal(V.estadoArca(f), 'solicitada');
+  assert.equal(f.arca.comentario, 'Para el traspaso');
+  assert.equal(f.arca.solicitadaPor.nombre, 'Ana Gómez');
+  assert.equal(r.habiaClave, false);
+  assert.equal(r.aviso.brokerId, 'b1', 'el aviso le llega al broker de la Ficha');
+  assert.match(r.aviso.texto, /Nuevo Estado: 🔵 Clave Fiscal solicitada: completala$/);
+  assert.throws(() => V.cargarClave(f, bro, {}), /Cargá la Clave Fiscal/);
+  V.cargarClave(f, bro, { cifrada: { alg: 'AES-256-GCM', datos: 'x' } });
+  assert.equal(f.estado, 'traspaso', 'vuelve a Administración para el QR');
+  assert.equal(V.estadoArca(f), 'cargada');
+  assert.equal(f.arca.tieneClave, true);
+  assert.equal(f.arca.cargadaPor.nombre, 'Broker Uno');
+  assert.equal(V.mensajeQrArca(f).conAvisoClave, true);
+  // Si la clave no sirvió, se vuelve a pedir: la anterior se destruye
+  assert.equal(V.solicitarClave(f, adm).habiaClave, true);
+  assert.equal(f.arca.clave, null);
+  assert.ok(f.arca.purgadaEn);
+  assert.equal(f.arca.solicitudes.length, 2);
+  V.cargarClave(f, bro, { autogestion: true });
+  assert.equal(f.arca.autogestion, true);
+  assert.equal(f.arca.clave, null);
+  assert.equal(V.mensajeQrArca(f).conAvisoClave, false, 'autogestión: sin aviso de cambio de clave');
+  assert.deepEqual(f.transiciones.map((x) => x.a), ['clave_fiscal', 'traspaso', 'clave_fiscal', 'traspaso']);
+  Object.assign(f.arca, { estado: 'finalizada', qr: { enviadoEn: new Date().toISOString() } });
+  assert.throws(() => V.solicitarClave(f, adm), /ya se envió/);
+  // Fichas del circuito anterior (traían la clave desde la carga): cuentan como «cargada»
+  assert.equal(V.estadoArca(fichaBase({ estado: 'traspaso', arca: { autogestion: false, tieneClave: true } })), 'cargada');
+  assert.equal(V.SLA_HORAS.clave_fiscal, 48);
+  assert.equal(V.sla(Object.assign(fichaBase({ estado: 'clave_fiscal' }), { estadoDesde: new Date().toISOString() })).responsable, 'Broker');
+});
+
+test('trazabilidad del legajo con nombres; el broker no ve nombres internos ni secretos', () => {
+  const db = modelo.baseVacia();
+  const sha = (c) => c.repeat(64);
+  const f = fichaBase({
+    estado: 'firma_medico', broker: { id: 'b1', nombre: 'Broker Uno' }, creadoEn: '2026-12-01T10:00:00.000Z',
+    auditoria: { resultado: 'aprobada', auditora: { id: 'a1', nombre: 'Ana Gómez' }, aprobadaEn: '2026-12-02T10:00:00.000Z', hashDocumento: sha('a') },
+    telefonica: { origen: 'broker', medio: 'videollamada', videoId: 'v1', videoSha256: sha('b'), aportadaPor: { id: 'b1', nombre: 'Broker Uno' }, auditora: { id: 'a2', nombre: 'Carla Ruiz' }, resultado: 'conforme', en: '2026-12-03T10:00:00.000Z' },
+    documentos: [{ id: 'v1', tipo: 'consentimiento', nombre: 'videollamada.mp4', subidoPor: 'Broker Uno', subidoPorId: 'b1', subidoEn: '2026-12-01T11:00:00.000Z', sha256: sha('b') }, { id: 'v2', tipo: 'consentimiento', nombre: 'otra.mp4', subidoPor: 'Broker Uno', subidoPorId: 'b1', subidoEn: '2026-12-01T12:00:00.000Z', sha256: sha('c') }]
+  });
+  db.fichas.push(f);
+  const fila = (t, id) => t.find((x) => x.id === id);
+  let t = V.trazabilidad(db, f);
+  assert.equal(fila(t, 'documental').texto, 'Documentación aprobada por: Ana Gómez');
+  assert.equal(fila(t, 'documental').hash, sha('a'));
+  assert.equal(fila(t, 'telefonica').texto, 'Videollamada aportada por el broker (Broker Uno)');
+  assert.match(fila(t, 'telefonica').detalle, /^Auditada por: Carla Ruiz/);
+  assert.equal(fila(t, 'telefonica').hash, sha('b'));
+  assert.equal(fila(t, 'video-v1'), undefined, 'la videollamada que fue la validación no se repite');
+  assert.equal(fila(t, 'video-v2').texto, 'Videollamada aportada por el broker (Broker Uno)');
+  assert.equal(fila(t, 'medico').pendiente, true);
+  // Override gerencial del Administrador Principal
+  db.firmasFicha.push({ fichaId: 'f1', etapa: 'override', orden: 3, firmante: { nombre: 'Diego Andrés Romano' }, firmadoEn: '2026-12-04T10:00:00.000Z', hashEslabon: sha('d'), evidencia: { motivo: { texto: 'Fuera del horario del Médico Auditor' } } });
+  f.telefonica = { origen: 'interna', medio: 'telefono', auditora: { nombre: 'Carla Ruiz' }, resultado: 'conforme', grabacionSha256: sha('e'), en: '2026-12-03T10:00:00.000Z' };
+  t = V.trazabilidad(db, f);
+  assert.equal(fila(t, 'telefonica').texto, 'Auditoría telefónica realizada por: Carla Ruiz');
+  assert.equal(fila(t, 'medico').texto, 'Aprobado por Diego Andrés Romano — Gerencia');
+  assert.equal(fila(t, 'medico').hash, sha('d'));
+  db.firmasFicha[0].etapa = 'medico';
+  db.firmasFicha[0].firmante = { nombre: 'Dra. Paula Méndez', matricula: 'MN 12.345' };
+  assert.equal(fila(V.trazabilidad(db, f), 'medico').texto, 'Aprobado por el Médico Auditor: Dra. Paula Méndez (MN 12.345)');
+
+  // Lo que ve el broker: lo suyo con su nombre, lo interno como «Equipo Comercial», sin secretos ni el override
+  f.historial = [
+    { en: 'x', por: 'Broker Uno', porId: 'b1', accion: 'Ficha creada' },
+    { en: 'x', por: 'Ana Gómez', porId: 'a1', accion: 'Observada', detalle: 'Falta la partida' },
+    { en: 'x', por: 'Diego Andrés Romano', porId: 'd1', accion: 'Override gerencial', detalle: 'Fuera de horario' },
+    { en: 'x', por: 'Ana Gómez', porId: 'a1', accion: 'Clave Fiscal solicitada', detalle: 'Para el traspaso' },
+    { en: 'x', por: 'Sistema', accion: 'Contrato y DDJJ enviados al afiliado', detalle: 'email' }
+  ];
+  f.firmaAfiliado = { estado: 'enviada', tokenHash: 'secreto', otp: { alg: 'hmac', hash: 'h', sal: 's', canal: 'sms', destino: '***', vence: 'x', intentos: 0 }, vence: 'x' };
+  f.arca = { estado: 'cargada', clave: { alg: 'AES-256-GCM', datos: 'x' }, tieneClave: true, autogestion: false };
+  const vb = modelo.fichaParaBroker(f, { id: 'b1', nombre: 'Broker Uno', rol: 'broker' });
+  assert.deepEqual(vb.historial.map((h) => `${h.accion} · ${h.por}`), ['Ficha creada · Broker Uno', 'Observada · Equipo Comercial', 'Clave Fiscal solicitada · Equipo Comercial', 'Contrato y DDJJ enviados al afiliado · Sistema']);
+  assert.equal(vb.historial[2].detalle, 'Para el traspaso');
+  assert.equal(vb.historial[3].detalle, '', 'sin detalles internos');
+  const texto = JSON.stringify(vb);
+  ['Ana Gómez', 'Carla Ruiz', 'Diego', 'secreto', 'AES-256-GCM'].forEach((x) => assert.ok(!texto.includes(x), `el broker no recibe «${x}»`));
+  assert.deepEqual(vb.telefonica, { fecha: undefined, medio: 'telefono', origen: 'interna' });
+  assert.equal(vb.arca.estado, 'cargada');
+  assert.equal(vb.arca.tieneClave, true);
+  assert.equal(vb.documentos[0].subidoPor, 'Broker Uno');
+  // Lo interno tampoco lleva los secretos de la firma (código, enlace) ni la clave
+  const vi = modelo.sinSecretosFicha(f);
+  assert.equal(vi.firmaAfiliado.tokenHash, undefined);
+  assert.deepEqual(vi.firmaAfiliado.otp, { canal: 'sms', destino: '***', vence: 'x', intentos: 0 });
+  assert.equal(vi.arca.clave, undefined);
+  assert.ok(f.arca.clave && f.firmaAfiliado.tokenHash, 'el original no se toca');
+});
+
+test('observada: el broker corrige; con datos nuevos vuelve al Estado 1 y lo firmado se vuelve a firmar', () => {
+  const db = modelo.baseVacia();
+  db.planes.push(...planes());
+  const ver = (fr) => fr.valor === crypto.createHash('sha256').update(fr.texto).digest('hex');
+  const firma = (e) => { const fr = Object.assign(e, { id: `ffi${e.orden}`, valor: crypto.createHash('sha256').update(e.texto).digest('hex') }); fr.hashEslabon = V.hashEslabon(fr); db.firmasFicha.push(fr); };
+  const armar = () => {
+    db.firmasFicha = [];
+    const f = fichaBase({ estado: 'firma_afiliado', broker: { id: 'b1', nombre: 'Broker Uno' }, auditoria: { resultado: 'aprobada', auditora: { nombre: 'Ana Gómez' } } });
+    db.fichas = [f];
+    firma(V.eslabon(db, f, 'afiliado', { evidencia: { ip: '1.2.3.4' } }));
+    f.estado = 'firma_auditora';
+    V.observar(db, f, { id: 'a1', nombre: 'Ana Gómez', rol: 'auditor' }, { motivoId: 'obs-doc' });
+    return f;
+  };
+  let f = armar();
+  assert.equal(V.brokerEditaDatos(f), true, 'observada antes de la aprobación médica: se corrige');
+  assert.deepEqual(V.destinoReenvio(db, f, ver), { destino: 'firma_auditora', anular: false, motivo: '' }, 'sin cambios vuelve al mismo paso');
+  // Cambió la DDJJ que firmó el afiliado: se vuelve a firmar desde el principio
+  let antes = V.huellaPartes(f);
+  f.ddjj.personas.titular.patologias = ['Asma'];
+  V.marcarCorreccion(f, antes);
+  let r = V.destinoReenvio(db, f, ver);
+  assert.equal(r.destino, 'firma_afiliado');
+  assert.equal(r.anular, true);
+  // Cambiaron datos: vuelve al Estado 1
+  f = armar();
+  antes = V.huellaPartes(f);
+  f.titular = Object.assign({}, f.titular, { domicilio: 'Otra calle 123' });
+  assert.ok(V.marcarCorreccion(f, antes).datos);
+  r = V.destinoReenvio(db, f, ver);
+  assert.equal(r.destino, 'en_auditoria');
+  assert.equal(V.anularFirmas(db, f, { nombre: 'Broker Uno' }), 1);
+  assert.equal(db.firmasFicha[0].estado, 'anulada', 'la firma anulada queda en el legajo');
+  V.reenviar(f, { id: 'b1', nombre: 'Broker Uno', rol: 'broker' }, { destino: r.destino });
+  assert.equal(f.estado, 'en_auditoria');
+  assert.equal(f.correccion, undefined);
+  assert.equal(f.correcciones.length, 1);
+  // La edad que sale de la fecha no cuenta como corrección
+  f = armar();
+  antes = V.huellaPartes(f);
+  f.titular = Object.assign({}, f.titular, { edad: 99 });
+  assert.equal(V.marcarCorreccion(f, antes), null);
+  // Observada después de la aprobación médica (Estado 4): ya no se cambian los datos
+  assert.equal(V.brokerEditaDatos(Object.assign(fichaBase({ estado: 'observada' }), { estadoAntesDeObservar: 'traspaso' })), false);
 });
 
 test('lista negra: CUIT y DNI de todo el grupo; un CUIT bloqueado también bloquea su DNI', () => {
@@ -174,6 +354,53 @@ test('cadena de firmas: orden obligatorio, encadenada y atada al documento', () 
   assert.equal(V.verificarCadena(db, f, ver).eslabones[0].evidencia, false);
 });
 
+test('Fichas firmadas con el documento anterior (v2): siguen verificando al pedir, cargar y destruir la Clave Fiscal', () => {
+  const adm = { id: 'u1', nombre: 'Ana Gómez', rol: 'auditor' };
+  const bro = { id: 'b1', nombre: 'Broker Uno', rol: 'broker' };
+  const sha = (t) => crypto.createHash('sha256').update(t).digest('hex');
+  const ver = (fr) => fr.valor === sha(fr.texto);
+  // Las dos formas del circuito anterior: autogestión tildada, o la clave cargada desde el inicio
+  const viejas = [{ autogestion: true }, { autogestion: false, tieneClave: true, clave: { alg: 'AES-256-GCM', datos: 'vieja' } }];
+  for (const arca of viejas) {
+    const db = modelo.baseVacia();
+    db.planes.push(...planes());
+    const f = fichaBase({ estado: 'traspaso', broker: { id: 'b1', nombre: 'Broker Uno' }, enviadaEn: '2026-10-20T12:00:00.000Z', arca: JSON.parse(JSON.stringify(arca)) });
+    // En el circuito anterior la edad se tipeaba y entraba en lo firmado
+    f.titular.edad = 35;
+    f.familiares[0].edad = 8;
+    db.fichas.push(f);
+    // Eslabones como los guardaba la versión anterior: sin «docVersion», sobre el documento v2
+    let anterior = '0'.repeat(64);
+    ['afiliado', 'auditora', 'medico'].forEach((etapa, i) => {
+      const datos = { fichaId: f.id, etapa, hashDocumento: V.hashFicha(db, f, 2), hashEvidencia: V.hashEvidencia(null), hashAnterior: anterior, firmadoEn: `2026-11-0${i + 1}T10:00:00.000Z` };
+      const fr = Object.assign(datos, { id: `v2-${i + 1}`, orden: i + 1, texto: V.textoFirma(datos), evidencia: null });
+      fr.valor = sha(fr.texto);
+      fr.hashEslabon = V.hashEslabon(fr);
+      db.firmasFicha.push(fr);
+      anterior = fr.hashEslabon;
+    });
+    const valida = (msg) => { const v = V.verificarCadena(db, f, ver); assert.equal(v.valida, true, `${msg} (${arca.autogestion ? 'autogestión' : 'con clave'})`); return v; };
+    assert.ok(valida('recién firmada').eslabones.every((x) => x.docVersion === 2));
+    // Administración pide la Clave Fiscal: se guarda lo que se firmó y la clave vieja se destruye
+    assert.equal(V.solicitarClave(f, adm).habiaClave, !arca.autogestion);
+    assert.equal(f.arca.autogestionFirmada, arca.autogestion);
+    assert.equal(f.arca.clave, null);
+    valida('después de pedir la clave');
+    // El broker contesta lo contrario de lo que se firmó: lo firmado no cambia
+    V.cargarClave(f, bro, arca.autogestion ? { cifrada: { alg: 'AES-256-GCM', datos: 'nueva' } } : { autogestion: true });
+    assert.equal(f.arca.autogestion, !arca.autogestion);
+    valida('después de cargarla');
+    // Se envía el QR: la clave se destruye y la gestión termina
+    Object.assign(f.arca, { clave: null, tieneClave: false, purgadaEn: '2026-11-05T10:00:00.000Z', estado: 'finalizada', qr: { enviadoEn: '2026-11-05T10:00:00.000Z' } });
+    valida('después del QR');
+    // Lo que sí estaba firmado en la v2 (por ejemplo, la edad tipeada) sigue protegido
+    f.titular.edad = 36;
+    assert.equal(V.verificarCadena(db, f, ver).valida, false, 'un cambio en lo firmado invalida la cadena');
+    f.titular.edad = 35;
+    valida('vuelto atrás');
+  }
+});
+
 /* ---------- Servidor ---------- */
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'salud-fichas-'));
 const recibidos = [];
@@ -206,20 +433,30 @@ const pdf = (s) => Buffer.from(`%PDF-1.4 ${s}`);
 
 /** Respuestas Sí/No de la DDJJ: todo «No» salvo lo indicado ({ id: detalle }). */
 const respuestas = (si = {}) => Object.fromEntries(V.PREGUNTAS_DDJJ.map((q) => [q.id, si[q.id] ? { si: true, detalle: si[q.id] } : { si: false }]));
-/** Ficha tal como la carga el broker en el portal (titular, familia con edad, DDJJ Sí/No, ARCA). */
+/** Ficha tal como la carga el broker en el portal (titular con domicilio completo, familia, DDJJ Sí/No). Sin Clave Fiscal: se pide en el Estado 4. */
 function fichaCarga(o = {}) {
-  const titular = Object.assign({ nombre: 'Laura', apellido: 'Fernández', dni: '30111222', cuit: cuit('27', '30111222'), nacimiento: nac(35), edad: 35, nacionalidad: 'Argentina', email: 'laura@example.com', celular: '11 4226-8639' }, o.titular || {});
-  const familiares = o.familiares || [{ id: 'fam1', nombre: 'Juan', apellido: 'Fernández', dni: '50123456', nacimiento: nac(8), edad: 8, vinculo: 'Hijo/a' }];
+  const titular = Object.assign({ nombre: 'Laura', apellido: 'Fernández', dni: '30111222', cuit: cuit('27', '30111222'), nacimiento: nac(35), nacionalidad: 'Argentina', domicilio: 'Av. Rivadavia 1234', localidad: 'CABA', provincia: 'Ciudad Autónoma de Buenos Aires', codigoPostal: 'C1406GLN', email: 'laura@example.com', celular: '11 4226-8639' }, o.titular || {});
+  const familiares = o.familiares || [{ id: 'fam1', nombre: 'Juan', apellido: 'Fernández', dni: '50123456', nacimiento: nac(8), vinculo: 'Hijo/a' }];
   const personas = { titular: { respuestas: respuestas(o.siTitular || {}) } };
   familiares.forEach((x) => { personas[x.id] = { respuestas: respuestas() }; });
-  const base = { unidad: 'care', modalidad: 'hibrido', planId: 'ph', laboral: { cuitEmpleador: cuit('30', '71234567'), aportePerCapita: 40000, obraSocialActual: 'OSDE' }, arca: { autogestion: false, clave: 'ClaveFiscal2026' } };
+  const base = { unidad: 'care', modalidad: 'hibrido', planId: 'ph', laboral: { cuitEmpleador: cuit('30', '71234567'), aportePerCapita: 40000, obraSocialActual: 'OSDE' } };
   const r = Object.assign(base, o, { titular, familiares, ddjj: { completada: true, personas } });
   delete r.siTitular;
   return r;
 }
+/* MP4 mínimo (ISO BMFF): con una pista de video es una videollamada; solo con audio, no */
+const u32 = (n) => { const b = Buffer.alloc(4); b.writeUInt32BE(n); return b; };
+const caja = (tipo, ...hijos) => { const cuerpo = Buffer.concat(hijos); return Buffer.concat([u32(8 + cuerpo.length), Buffer.from(tipo, 'latin1'), cuerpo]); };
+const pistaMp4 = (manejador) => caja('trak', caja('mdia', caja('hdlr', Buffer.alloc(8), Buffer.from(manejador, 'latin1'), Buffer.alloc(12)), caja('minf', caja(manejador === 'vide' ? 'vmhd' : 'smhd', Buffer.alloc(12)))));
+const mp4 = (manejador, relleno = Buffer.alloc(64, 1)) => Buffer.concat([caja('ftyp', Buffer.from('isom', 'latin1'), u32(512), Buffer.from('isomiso2mp41', 'latin1')), caja('moov', caja('mvhd', Buffer.alloc(100)), pistaMp4(manejador)), caja('mdat', relleno)]);
+const JPG = Buffer.from('ffd8ffe000104a46494600010100000100010000ffd9', 'hex');
+const PNG = Buffer.from('89504e470d0a1a0a', 'hex');
+/** Control completo del Estado 1 (el servidor exige el que corresponde a cada Ficha). */
+const CONTROL = { documentos: true, identidad: true, aportes: true, vinculos: true, ddjj: true, predictamen: true };
+const GUION = { identidad: true, plan: true, precio: true, ddjj: true, traspaso: true, grabacion: true };
 const chatNucleo = require('../js/core/chat.js');
 
-test('servidor: Híbrido de punta a punta con override, Directo con el Médico Auditor, Rechazada con lista negra y bot en el chat del broker', async (t) => {
+test('servidor: Híbrido de punta a punta con override y Clave Fiscal tardía, Directo con el Médico Auditor, Único con la videollamada del broker y autogestión, Rechazada con lista negra y bot en el chat del broker', async (t) => {
   await new Promise((r) => receptor.listen(0, '127.0.0.1', r));
   process.env.SALUD_WEBHOOKS_URLS = `http://127.0.0.1:${receptor.address().port}/care`;
   ({ server, chat, credenciales, eventos, _db } = require('../server/server.js'));
@@ -243,32 +480,50 @@ test('servidor: Híbrido de punta a punta con override, Directo con el Médico A
   /** Avisos del bot que el broker ve en su canal privado. */
   const avisos = async (cookie, brokerId) => (await pedir(cookie, `/api/chat/conversaciones/${chatNucleo.idCanalBroker(brokerId)}/mensajes?limite=200`)).data.mensajes.filter((m) => m.tipo === 'bot');
   const docs = async (cookie, id, tipos) => { for (const tipo of tipos) assert.equal((await subir(cookie, id, tipo, pdf(tipo))).status, 201, tipo); };
+  const previo = (cookie, tipo, buf, mime = 'image/jpeg') => pedir(cookie, `/api/fichas/previos?tipo=${tipo}&nombre=${tipo}.jpg`, { method: 'POST', body: buf, headers: { 'Content-Type': mime } });
 
-  // 1. El broker carga la Ficha: Clave Fiscal cifrada, edad contra nacimiento y documentación obligatoria
-  const c = await pedir(bro1, '/api/fichas', { json: fichaCarga({ siTitular: { cardio: 'Hipertensión controlada' }, titular: { edad: 40 } }) });
+  // 1. Nueva Ficha: el DNI (frente y dorso) se sube y se lee ANTES de guardar; queda en espera, a nombre del broker
+  const pf = await previo(bro1, 'dni_frente', JPG);
+  assert.equal(pf.status, 201, JSON.stringify(pf.data));
+  const pd = await previo(bro1, 'dni_dorso', JPG);
+  assert.equal((await previo(bro1, 'grabacion_auditoria', JPG)).status, 400, 'lo interno no se sube en espera');
+  assert.match((await previo(bro1, 'consentimiento', crypto.randomBytes(500), 'audio/mpeg')).data.error, /Es un audio/);
+  assert.equal((await pedir(bro2, `/api/fichas/previos/${pf.data.previo.id}`)).status, 404, 'otro broker no ve el archivo en espera');
+  for (let i = 0; i < 40; i++) { if ((await pedir(bro1, `/api/fichas/previos/${pf.data.previo.id}`)).data.previo.estadoLectura !== 'pendiente') break; await new Promise((r) => setTimeout(r, 25)); }
+  assert.equal((await pedir(bro1, `/api/fichas/previos/${pf.data.previo.id}`)).data.previo.estadoLectura, 'sin_ia', 'sin IA configurada, lo dice (no queda «leyendo»)');
+  assert.match((await pedir(bro2, '/api/fichas', { json: fichaCarga({ titular: { dni: '31222333', cuit: cuit('20', '31222333') }, previos: [pf.data.previo.id] }) })).data.error, /ya no está disponible/, 'nadie adjunta archivos de otro broker');
+  // Alta: edad calculada (la tipeada no cuenta), sin Clave Fiscal (un cliente viejo que la manda se ignora) y el DNI adjunto
+  const c = await pedir(bro1, '/api/fichas', { json: fichaCarga({ siTitular: { cardio: 'Hipertensión controlada' }, titular: { edad: 40 }, arca: { autogestion: false, clave: 'ClaveFiscal2026' }, previos: [pf.data.previo.id, pd.data.previo.id] }) });
   assert.equal(c.status, 201, JSON.stringify(c.data));
   const id = c.data.ficha.id;
   assert.equal(c.data.ficha.numero, 'FI-000001');
-  assert.deepEqual(c.data.ficha.arca, { autogestion: false, tieneClave: true }, 'el broker sabe que la clave está cargada, nunca la ve');
+  assert.deepEqual(c.data.ficha.documentos.map((d) => `${d.tipo}:${d.estadoLectura}`), ['dni_frente:sin_ia', 'dni_dorso:sin_ia']);
+  assert.equal((await pedir(bro1, `/api/fichas/previos/${pf.data.previo.id}`)).status, 404, 'ya no está en espera: es de la Ficha');
   const interna = _db().fichas[0];
-  assert.equal(typeof interna.arca.clave, 'object');
-  assert.equal(interna.arca.clave.alg, 'AES-256-GCM');
-  assert.ok(!JSON.stringify(_db()).includes('ClaveFiscal2026'), 'la clave no queda en texto plano en la base');
-  assert.equal((await pedir(com, '/api/datos')).data.fichas[0].arca.clave, undefined, 'ni Comercial la recibe en sus datos');
+  assert.equal(interna.titular.edad, 35, 'la edad sale de la fecha de nacimiento');
+  assert.equal(interna.familiares[0].edad, 8);
+  assert.deepEqual([interna.titular.provincia, interna.titular.codigoPostal, interna.titular.pais], ['Ciudad Autónoma de Buenos Aires', 'C1406GLN', 'Argentina'], 'País «Argentina» por defecto');
+  assert.equal(interna.arca, undefined, 'la Clave Fiscal no se pide en la carga');
+  assert.ok(!JSON.stringify(_db()).includes('ClaveFiscal2026'));
+  assert.equal(V.estadoArca(c.data.ficha), 'no_solicitada', 'el bloque de la Clave Fiscal todavía no se muestra');
   assert.equal((await pedir(com, '/api/fichas', { json: fichaCarga() })).status, 403, 'Comercial ve el embudo pero no carga Fichas');
   const sinDocs = await pedir(bro1, `/api/fichas/${id}/enviar`, { json: {} });
-  assert.match(sinDocs.data.error, /edad del titular \(40\) no coincide/);
-  assert.ok(sinDocs.data.problemas.includes('Falta subir: Certificación negativa.'));
-  assert.equal((await pedir(bro1, `/api/fichas/${id}`, { method: 'PUT', json: fichaCarga({ siTitular: { cardio: 'Hipertensión controlada' }, arca: { autogestion: false, clave: '' } }) })).status, 200);
-  assert.ok(_db().fichas[0].arca.tieneClave, 'una clave vacía conserva la anterior');
-  await docs(bro1, id, ['dni_frente', 'dni_dorso', 'dni_familiar', 'partida', 'codem', 'sabana', 'cdil', 'cert_negativa']);
-  assert.equal((await subir(bro1, id, 'consentimiento', pdf('no es audio'))).status, 400, 'el respaldo es audio o video');
-  const video = crypto.randomBytes(3 * 1024 * 1024);
+  assert.equal(sinDocs.status, 400);
+  assert.deepEqual(sinDocs.data.problemas, ['Falta subir: Partidas (nacimiento, matrimonio o convivencia).', 'Falta subir: CODEM.', 'Falta subir: Sábana de aportes.', 'Falta subir: CDIL.', 'Falta subir: Certificación negativa.'], 'ni el DNI de los familiares ni la videollamada frenan el envío');
+  await docs(bro1, id, ['partida', 'codem', 'sabana', 'sabana', 'cdil', 'cert_negativa']);
+  // Videollamada de respaldo: solo video (se mira el contenido, no la extensión)
+  assert.match((await subir(bro1, id, 'consentimiento', pdf('no es video'))).data.error, /videollamada grabada/);
+  assert.match((await subir(bro1, id, 'consentimiento', crypto.randomBytes(2000), 'audio/mpeg')).data.error, /Es un audio/);
+  assert.match((await subir(bro1, id, 'consentimiento', mp4('soun'), 'video/mp4')).data.error, /no tiene imagen/, 'un audio con formato de video no pasa');
+  assert.match((await subir(bro1, id, 'consentimiento', crypto.randomBytes(5000), 'video/mp4')).data.error, /No se reconoce como video/);
+  const video = mp4('vide', crypto.randomBytes(3 * 1024 * 1024));
   const sv = await subir(bro1, id, 'consentimiento', video, 'video/mp4');
-  assert.equal(sv.status, 201);
+  assert.equal(sv.status, 201, JSON.stringify(sv.data));
   assert.equal(sv.data.documento.sha256, crypto.createHash('sha256').update(video).digest('hex'), 'archivo pesado por streaming con su hash');
+  assert.equal((await subir(bro1, id, 'consentimiento', mp4('vide'), 'application/octet-stream')).data.documento.mime, 'video/mp4', 'sin tipo declarado: se deduce del contenido');
   assert.equal((await subir(bro1, id, 'grabacion_auditoria', video, 'video/mp4')).status, 403, 'la grabación de auditoría no la sube el broker');
   assert.equal((await subir(bro1, id, 'qr_arca', pdf('qr'))).status, 403, 'el QR de ARCA tampoco');
+  assert.equal((await subir(bro1, id, 'codem', crypto.randomBytes(100), 'audio/mpeg')).status, 400, 'un audio no es un CODEM');
   assert.equal((await pedir(bro2, `/api/fichas/${id}`)).status, 404, 'otro broker no la ve');
 
   // 2. Ingresada: bloqueada para el broker, asignada por turno, y el bot le avisa en su canal privado
@@ -277,11 +532,13 @@ test('servidor: Híbrido de punta a punta con override, Directo con el Médico A
   assert.equal(env.data.ficha.estado, 'enviada');
   assert.equal(env.data.ficha.preDictamen, undefined, 'el broker no ve el pre-dictamen');
   assert.ok(_db().fichas[0].asignadaA, 'asignada por turno');
+  assert.ok(!JSON.stringify(env.data.ficha).includes('Auditora'), 'el broker no ve a qué auditora se asignó');
   assert.equal((await pedir(bro1, `/api/fichas/${id}`, { method: 'PUT', json: fichaCarga() })).status, 409, 'enviada: no se edita');
   const vistaBroker = (await pedir(bro1, '/api/datos')).data;
   assert.equal(vistaBroker.fichas.length, 1);
   assert.equal(vistaBroker.listaNegra.length, 0);
   assert.equal(vistaBroker.motivosFicha.length, 0, 'el catálogo de motivos es interno');
+  assert.equal((await pedir(admin, '/api/datos')).data.previosFicha, undefined, 'los archivos en espera no viajan con los datos');
   assert.equal((await pedir(bro2, '/api/datos')).data.fichas.length, 0);
   let av = await avisos(bro1, ids.bro1);
   assert.equal(av.length, 1);
@@ -297,7 +554,7 @@ test('servidor: Híbrido de punta a punta con override, Directo con el Médico A
   assert.equal((await pedir(bro1, '/api/fichas/motivos')).status, 403);
   const nm = await pedir(admin, '/api/fichas/motivos', { json: { tipo: 'observada', texto: 'Falta el recibo de sueldo' } });
   assert.equal(nm.status, 201);
-  assert.equal((await pedir(aud, '/api/fichas/motivos')).data.motivos.filter((x) => x.tipo === 'observada').length, 11);
+  assert.equal((await pedir(aud, '/api/fichas/motivos')).data.motivos.filter((x) => x.tipo === 'observada').length, 10, '9 precargados (sin «Clave Fiscal incorrecta»: se vuelve a pedir) + 1');
   assert.equal((await pedir(admin, `/api/fichas/motivos/${nm.data.motivo.id}`, { method: 'DELETE' })).status, 405, 'los motivos no se borran, se desactivan');
   assert.match((await pedir(aud, `/api/fichas/${id}/fase1`, { json: { resultado: 'observar', motivo: 'Escribo cualquier cosa' } })).data.error, /Elegí un motivo de la lista/);
   assert.equal((await pedir(aud, `/api/fichas/${id}/fase1`, { json: { resultado: 'observar', motivoId: nm.data.motivo.id } })).data.ficha.estado, 'observada');
@@ -305,24 +562,34 @@ test('servidor: Híbrido de punta a punta con override, Directo con el Médico A
   assert.deepEqual(Object.keys(obs.observacion).sort(), ['comentario', 'en', 'motivo', 'motivoId'], 'el broker ve el motivo, no quién observó');
   av = await avisos(bro1, ids.bro1);
   assert.equal(av.at(-1).texto.split('\n').at(-1), `Motivo / Detalle: Falta el recibo de sueldo · ${V.AVISO_SIN_COMENTARIO}`);
-  assert.equal((await pedir(bro1, `/api/fichas/${id}/enviar`, { json: {} })).data.ficha.estado, 'en_auditoria', 'reenviada: vuelve al paso en que estaba');
-  assert.equal((await pedir(aud, `/api/fichas/${id}/fase1`, { json: { resultado: 'aprobar' } })).data.ficha.estado, 'auditoria_telefonica', 'Híbrido: lleva auditoría telefónica');
+  // Observada: el broker corrige (sin cambiar el plan) y queda registrado
+  const corr = await pedir(bro1, `/api/fichas/${id}`, { method: 'PUT', json: fichaCarga({ modalidad: 'directo', planId: 'pd', siTitular: { cardio: 'Hipertensión controlada' }, titular: { domicilio: 'Av. Rivadavia 4321' } }) });
+  assert.equal(corr.status, 200, JSON.stringify(corr.data));
+  assert.equal(corr.data.ficha.modalidad, 'hibrido', 'en una corrección el plan no cambia');
+  assert.ok(corr.data.ficha.historial.some((h) => h.accion === 'Datos corregidos tras la observación' && h.por === 'Broker Uno'));
+  assert.equal((await pedir(bro1, `/api/fichas/${id}/enviar`, { json: {} })).data.ficha.estado, 'en_auditoria', 'reenviada con datos corregidos: vuelve al Estado 1');
+  // Aprobar el Estado 1 exige el control completo; queda quién lo aprobó y la huella de lo aprobado
+  assert.match((await pedir(aud, `/api/fichas/${id}/fase1`, { json: { resultado: 'aprobar', checklist: { documentos: true } } })).data.error, /tildá todo el control/);
+  const e1 = await pedir(aud, `/api/fichas/${id}/fase1`, { json: { resultado: 'aprobar', checklist: CONTROL } });
+  assert.equal(e1.data.ficha.estado, 'auditoria_telefonica', 'Híbrido: lleva auditoría telefónica');
+  assert.equal(e1.data.firma, null, 'el contrato sale después de la llamada');
+  assert.equal(e1.data.ficha.auditoria.auditora.nombre, 'Auditora Mañana');
+  assert.match(e1.data.ficha.auditoria.hashDocumento, /^[0-9a-f]{64}$/);
 
-  // 4. Estado 2: auditoría telefónica con la grabación, que queda en el legajo para siempre
+  // 4. Estado 2: auditoría telefónica de la auditora, con la grabación, que queda en el legajo para siempre
   const g = await subir(aud, id, 'grabacion_auditoria', crypto.randomBytes(200000), 'audio/mpeg');
   assert.equal(g.status, 201);
-  const guion = { identidad: true, plan: true, precio: true, ddjj: true, traspaso: true, grabacion: true };
-  assert.match((await pedir(aud, `/api/fichas/${id}/telefonica`, { json: { grabacionId: g.data.documento.id, resultado: 'conforme', checklist: Object.assign({}, guion, { precio: false }) } })).data.error, /todos los puntos/);
-  assert.equal((await pedir(aud, `/api/fichas/${id}/telefonica`, { json: { grabacionId: g.data.documento.id, medio: 'videollamada', resultado: 'conforme', checklist: guion } })).data.ficha.estado, 'firma_afiliado');
+  assert.match((await pedir(aud, `/api/fichas/${id}/telefonica`, { json: { grabacionId: g.data.documento.id, resultado: 'conforme', checklist: Object.assign({}, GUION, { precio: false }) } })).data.error, /todos los puntos/);
+  const tel = await pedir(aud, `/api/fichas/${id}/telefonica`, { json: { grabacionId: g.data.documento.id, medio: 'videollamada', resultado: 'conforme', checklist: GUION } });
+  assert.equal(tel.data.ficha.estado, 'firma_afiliado');
   assert.equal((await pedir(admin, `/api/fichas/${id}/documentos/${g.data.documento.id}`, { method: 'DELETE' })).status, 403, 'nadie borra la grabación, ni Dirección');
 
-  // 5. Contrato + DDJJ al afiliado: Sí/No por integrante, «Otras declaraciones» obligatoria, aclaración y hash con IP y dispositivo
-  const ef = await pedir(aud, `/api/fichas/${id}/enviar-firma`, { json: {} });
-  assert.equal(ef.status, 200);
-  assert.deepEqual(ef.data.canales, ['email']);
-  const token = ef.data.link.split('#')[1];
+  // 5. Contrato + DDJJ: salen solos al afiliado; Sí/No por integrante, «Otras declaraciones» obligatoria, aclaración y hash con IP y dispositivo
+  assert.deepEqual(tel.data.firma.canales, ['email'], 'envío automático');
+  const token = tel.data.firma.link.split('#')[1];
   assert.match(emails.at(-1).texto, /firma\.html#/);
-  assert.equal((await pedir(admin, `/api/fichas/${id}/documentos/${ef.data.documentos[0].id}`, { method: 'DELETE' })).status, 403, 'el contrato no se borra');
+  assert.ok(_db().fichas[0].historial.some((h) => h.accion === 'Contrato y DDJJ enviados al afiliado' && h.por === 'Sistema'));
+  assert.equal((await pedir(admin, `/api/fichas/${id}/documentos/${tel.data.firma.documentos[0].id}`, { method: 'DELETE' })).status, 403, 'el contrato no se borra');
   const info = await pedir(null, `/api/firma-afiliado/${token}`, { sinOrigen: true });
   assert.equal(info.data.numero, 'FI-000001');
   assert.equal(info.data.documentos.length, 2);
@@ -334,6 +601,9 @@ test('servidor: Híbrido de punta a punta con override, Directo con el Médico A
   assert.equal(pdfC.tipo, 'application/pdf');
   assert.equal(crypto.createHash('sha256').update(pdfC.data).digest('hex'), info.data.documentos[0].sha256, 'el PDF que ve es el que se firma');
   assert.equal((await pedir(null, `/api/firma-afiliado/${token}/codigo`, { method: 'POST', json: {}, sinOrigen: true })).status, 200);
+  const fi = (await pedir(aud, `/api/fichas/${id}`)).data.ficha.firmaAfiliado;
+  assert.ok(fi.tokenHash === undefined && fi.otp.hash === undefined && fi.otp.sal === undefined, 'ni Auditoría recibe el código ni el enlace');
+  assert.equal(_db().fichas[0].firmaAfiliado.otp.alg, 'hmac', 'el código se guarda con HMAC (no se puede probar fuera del servidor)');
   const trazo = { ancho: 300, alto: 120, puntos: Array.from({ length: 40 }, (_, i) => [10 + i * 5, 60 + Math.sin(i / 3) * 20, i * 25, 0.4 + (i % 5) / 10]) };
   const disp = { plataforma: 'iPhone', pantalla: '390x844', idioma: 'es-AR', zona: 'America/Argentina/Buenos_Aires', tactil: true };
   const ddjjAfiliado = { personas: { titular: { respuestas: respuestas({ cardio: 'Hipertensión controlada' }) }, fam1: { respuestas: respuestas() } }, observaciones: '' };
@@ -351,6 +621,7 @@ test('servidor: Híbrido de punta a punta con override, Directo con el Médico A
   assert.equal(_db().fichas[0].estado, 'firma_auditora');
   const vistaB = (await pedir(bro1, `/api/fichas/${id}`)).data.ficha;
   assert.equal(vistaB.documentos.some((d) => /^evidencia/.test(d.tipo) || d.tipo === 'grabacion_auditoria'), false, 'el broker no ve la evidencia ni la grabación');
+  assert.equal(vistaB.telefonica.auditora, undefined, 'ni quién hizo la llamada');
 
   // 6. Estado 3: sello de la auditora y override del Administrador Principal (con su hash, a su nombre)
   assert.equal((await pedir(aud, '/api/firmas/clave', { json: { pin: '246810' } })).status, 200);
@@ -361,7 +632,7 @@ test('servidor: Híbrido de punta a punta con override, Directo con el Médico A
   assert.match((await pedir(admin, `/api/fichas/${id}/override`, { json: { pin: '975310', motivoId: 'caso_simple' } })).data.error, /preexistencias/);
   const ov = await pedir(admin, `/api/fichas/${id}/override`, { json: { pin: '975310', motivoId: 'fuera_horario', comentario: 'Médico de licencia hasta el lunes' } });
   assert.equal(ov.status, 200, JSON.stringify(ov.data));
-  assert.equal(ov.data.ficha.estado, 'traspaso', 'Estado 4: vuelve a Administración para el QR de ARCA');
+  assert.equal(ov.data.ficha.estado, 'traspaso', 'Estado 4: vuelve a Administración');
   assert.equal(ov.data.firma.firmante.nombre, 'Diego Andrés Romano');
   assert.equal(ov.data.firma.etapa, 'override');
   const ver = await pedir(aud, `/api/fichas/${id}/verificar`);
@@ -369,10 +640,35 @@ test('servidor: Híbrido de punta a punta con override, Directo con el Médico A
   assert.equal(ver.data.override, true);
   assert.deepEqual(ver.data.eslabones.map((x) => x.etapa), ['afiliado', 'auditora', 'override']);
 
-  // 7. Estado 4: Clave Fiscal (solo Administración, con motivo) y QR de ARCA con el aviso de cambio de clave
+  // 7. Estado 4: Administración pide la Clave Fiscal; el broker recibe el aviso y recién ahí la carga
+  assert.match((await subir(aud, id, 'qr_arca', PNG, 'image/png')).data.error, /Solicitar Clave Fiscal/, 'sin la clave no hay QR');
+  assert.match((await pedir(bro1, `/api/fichas/${id}/clave-fiscal`, { json: { clave: 'ClaveFiscal2026' } })).data.error, /todavía no pidió/, 'el broker no la carga si no se la pidieron');
+  assert.equal((await pedir(com, `/api/fichas/${id}/solicitar-clave`, { json: {} })).status, 403, 'la pide Administración');
+  const sc = await pedir(aud, `/api/fichas/${id}/solicitar-clave`, { json: { comentario: 'Necesitamos la clave para el traspaso' } });
+  assert.equal(sc.status, 200, JSON.stringify(sc.data));
+  assert.equal(sc.data.ficha.estado, 'clave_fiscal');
+  av = await avisos(bro1, ids.bro1);
+  assert.match(av.at(-1).texto, /Nuevo Estado: 🔵 Clave Fiscal solicitada: completala$/, 'aviso en el chat del broker');
+  const enClave = (await pedir(bro1, `/api/fichas/${id}`)).data.ficha;
+  assert.equal(enClave.arca.estado, 'solicitada', 'se habilita el bloque en la Ficha del broker');
+  assert.equal(enClave.arca.comentario, 'Necesitamos la clave para el traspaso');
+  assert.ok(enClave.historial.some((h) => h.accion === 'Clave Fiscal solicitada' && h.por === 'Equipo Comercial'));
+  assert.equal((await pedir(bro2, `/api/fichas/${id}/clave-fiscal`, { json: { clave: 'ClaveFiscal2026' } })).status, 404, 'otro broker no');
+  assert.match((await pedir(bro1, `/api/fichas/${id}/clave-fiscal`, { json: { clave: 'corta' } })).data.error, /entre 8 y 64/);
+  const cl = await pedir(bro1, `/api/fichas/${id}/clave-fiscal`, { json: { clave: 'ClaveFiscal2026' } });
+  assert.equal(cl.status, 200, JSON.stringify(cl.data));
+  assert.equal(cl.data.ficha.estado, 'traspaso', 'vuelve a Administración para el QR');
+  assert.equal(cl.data.ficha.arca.estado, 'cargada');
+  assert.equal(cl.data.ficha.arca.tieneClave, true, 'el broker sabe que la cargó, nunca la ve');
+  assert.equal(cl.data.ficha.arca.clave, undefined);
+  assert.equal(_db().fichas[0].arca.clave.alg, 'AES-256-GCM');
+  assert.ok(!JSON.stringify(_db()).includes('ClaveFiscal2026'), 'la clave no queda en texto plano en la base');
+  assert.equal((await pedir(com, '/api/datos')).data.fichas[0].arca.clave, undefined, 'ni Comercial la recibe en sus datos');
+  assert.equal((await pedir(bro1, `/api/fichas/${id}/clave-fiscal`, { json: { autogestion: true } })).status, 409, 'una vez enviada, no se cambia (Administración la puede volver a pedir)');
+  // Consulta (solo Administración, con motivo) y QR de ARCA con el aviso de cambio de clave
   assert.equal((await pedir(com, `/api/fichas/${id}/clave-arca`, { json: { motivo: 'Para el trámite' } })).status, 403);
   assert.equal((await pedir(aud, `/api/fichas/${id}/clave-arca`, { json: { motivo: 'Gestión del traspaso en ARCA' } })).data.clave, 'ClaveFiscal2026');
-  const qr = await subir(aud, id, 'qr_arca', Buffer.from('89504e470d0a1a0a', 'hex'), 'image/png');
+  const qr = await subir(aud, id, 'qr_arca', PNG, 'image/png');
   assert.equal(qr.status, 201, JSON.stringify(qr.data));
   assert.equal(qr.data.qr.conAvisoClave, true);
   assert.equal(qr.data.ficha.estado, 'por_aprobar');
@@ -380,7 +676,9 @@ test('servidor: Híbrido de punta a punta con override, Directo con el Médico A
   const linkQr = emails.at(-1).texto.match(/\/api\/qr-arca\/[\w-]+/)[0];
   assert.equal((await fetch(BASE + linkQr)).status, 200, 'el afiliado abre su QR');
   assert.equal(_db().fichas[0].arca.clave, null, 'terminada la gestión, la clave cifrada se destruye');
+  assert.equal(_db().fichas[0].arca.estado, 'finalizada');
   assert.match((await pedir(aud, `/api/fichas/${id}/clave-arca`, { json: { motivo: 'Consulta posterior' } })).data.error, /ya se destruyó/);
+  assert.match((await pedir(aud, `/api/fichas/${id}/reiniciar-firmas`, { json: { motivo: 'Quiero reiniciar' } })).data.error, /override/, 'las firmas del override las reinicia solo el Administrador Principal');
 
   // 8. Si alguien toca los datos firmados, no se puede cerrar
   const f0 = _db().fichas[0];
@@ -409,22 +707,45 @@ test('servidor: Híbrido de punta a punta con override, Directo con el Médico A
   assert.equal(_db().comisiones.filter((x) => x.fichaId === id).length, 1);
   // Registro de auditoría completo y avisos del bot en cada cambio
   const tr = _db().fichas[0].transiciones;
-  assert.deepEqual(tr.map((x) => x.a), ['enviada', 'en_auditoria', 'observada', 'en_auditoria', 'auditoria_telefonica', 'firma_afiliado', 'firma_auditora', 'firma_medico', 'traspaso', 'por_aprobar', 'aprobada']);
+  assert.deepEqual(tr.map((x) => x.a), ['enviada', 'en_auditoria', 'observada', 'en_auditoria', 'auditoria_telefonica', 'firma_afiliado', 'firma_auditora', 'firma_medico', 'traspaso', 'clave_fiscal', 'traspaso', 'por_aprobar', 'aprobada']);
   assert.ok(tr.every((x) => x.en && x.por && x.por.nombre));
   av = await avisos(bro1, ids.bro1);
   assert.equal(av.length, tr.length, 'un aviso del bot por cada cambio de estado');
   assert.match(av.at(-1).texto, /Nuevo Estado: 🟢 Aprobada$/);
-  assert.equal((await pedir(bro1, `/api/fichas/${id}`)).data.ficha.override, undefined, 'el broker no ve el override');
+  const fin = (await pedir(bro1, `/api/fichas/${id}`)).data;
+  assert.equal(fin.ficha.override, undefined, 'el broker no ve el override');
+  assert.equal(fin.trazabilidad, null, 'la trazabilidad con nombres es interna');
+  assert.ok(!JSON.stringify(fin.ficha.historial).includes('Diego Andrés Romano'));
+  // Trazabilidad del legajo: nombre y apellido de quien hizo cada cosa, fecha y hora, y hash
+  const traz = (await pedir(aud, `/api/fichas/${id}`)).data.trazabilidad;
+  const fila = (tz, fid) => tz.find((x) => x.id === fid) || {};
+  assert.equal(fila(traz, 'carga').texto, 'Ficha cargada por el broker: Broker Uno');
+  assert.equal(fila(traz, 'documental').texto, 'Documentación aprobada por: Auditora Mañana');
+  assert.equal(fila(traz, 'documental').hash, e1.data.ficha.auditoria.hashDocumento);
+  assert.equal(fila(traz, 'telefonica').texto, 'Auditoría telefónica realizada por: Auditora Mañana');
+  assert.equal(fila(traz, 'telefonica').hash, g.data.documento.sha256);
+  assert.equal(fila(traz, `video-${sv.data.documento.id}`).texto, 'Videollamada aportada por el broker (Broker Uno)');
+  assert.equal(fila(traz, 'afiliado').texto, 'Contrato y DDJJ firmados por el afiliado: Laura Fernández');
+  assert.equal(fila(traz, 'auditora').texto, 'Sello de la auditora: Auditora Mañana');
+  assert.equal(fila(traz, 'medico').texto, 'Aprobado por Diego Andrés Romano — Gerencia');
+  assert.equal(fila(traz, 'medico').hash, ov.data.firma.hashEslabon);
+  assert.equal(fila(traz, 'clave-pedido-0').texto, 'Clave Fiscal solicitada por: Auditora Mañana');
+  assert.equal(fila(traz, 'clave-carga').texto, 'Clave Fiscal cargada por el broker (Broker Uno)');
+  assert.equal(fila(traz, 'clave-vista-0').texto, 'Clave Fiscal consultada por: Auditora Mañana');
+  assert.equal(fila(traz, 'qr').texto, 'QR de ARCA enviado por: Auditora Mañana');
+  assert.equal(fila(traz, 'cierre').texto, 'Cierre definitivo aprobado por: Auditora Mañana');
+  assert.equal(fila(traz, 'cierre').hash, _db().fichas[0].hashCierre);
+  assert.ok(traz.filter((x) => !x.pendiente && x.id !== 'clave-purga').every((x) => x.en && x.nombre), 'cada paso con nombre y fecha');
 
   // 10. Rechazada (rojo): motivo del catálogo; el CUIT y los DNI del grupo pasan a la lista negra, para siempre
-  const otra = fichaCarga({ modalidad: 'directo', planId: 'pd', titular: { nombre: 'Pedro', apellido: 'Falso', dni: '28999888', cuit: cuit('20', '28999888'), nacimiento: nac(40), edad: 40, email: 'p@example.com', celular: '' }, familiares: [{ id: 'fam1', nombre: 'Ana', apellido: 'Falso', dni: '41222333', nacimiento: nac(38), edad: 38, vinculo: 'Cónyuge' }], laboral: {}, arca: null });
+  const otra = fichaCarga({ modalidad: 'directo', planId: 'pd', titular: { nombre: 'Pedro', apellido: 'Falso', dni: '28999888', cuit: cuit('20', '28999888'), nacimiento: nac(40), email: 'p@example.com', celular: '' }, familiares: [{ id: 'fam1', nombre: 'Ana', apellido: 'Falso', dni: '41222333', nacimiento: nac(38), vinculo: 'Cónyuge' }], laboral: {} });
   const c2 = await pedir(bro2, '/api/fichas', { json: otra });
   assert.equal(c2.status, 201, JSON.stringify(c2.data));
   const id2 = c2.data.ficha.id;
-  assert.equal(c2.data.ficha.arca, null, 'el Directo no pasa por ARCA');
+  assert.equal(V.estadoArca(c2.data.ficha), null, 'el Directo no pasa por ARCA');
   await docs(bro2, id2, ['dni_frente', 'dni_dorso', 'dni_familiar', 'partida']);
-  await subir(bro2, id2, 'consentimiento', crypto.randomBytes(1000), 'audio/mpeg');
   assert.equal((await pedir(bro2, `/api/fichas/${id2}/enviar`, { json: {} })).status, 200);
+  assert.match((await pedir(aud, `/api/fichas/${id2}/solicitar-clave`, { json: {} })).data.error, /no lleva traspaso/);
   assert.match((await pedir(aud, `/api/fichas/${id2}/rechazar`, { json: { motivoId: 'rec-adulterada', confirmar: 'no' } })).data.error, /RECHAZAR/);
   assert.match((await pedir(aud, `/api/fichas/${id2}/rechazar`, { json: { motivo: 'texto libre', confirmar: 'RECHAZAR' } })).data.error, /Elegí un motivo de la lista/);
   const na = await pedir(aud, `/api/fichas/${id2}/rechazar`, { json: { motivoId: 'rec-adulterada', comentario: 'La foto del DNI está editada', confirmar: 'RECHAZAR' } });
@@ -433,22 +754,22 @@ test('servidor: Híbrido de punta a punta con override, Directo con el Médico A
   const av2 = await avisos(bro2, ids.bro2);
   assert.equal(av2.at(-1).texto, `Afiliado: Pedro Falso\nCUIT: ${V.formatoCuit(cuit('20', '28999888'))}\nNuevo Estado: 🔴 Rechazada\nMotivo / Detalle: Documentación adulterada o apócrifa · La foto del DNI está editada`);
   assert.ok((await avisos(bro1, ids.bro1)).every((m) => m.ficha.fichaId === id), 'cada broker recibe solo los avisos de sus Fichas');
-  const reintento = fichaCarga({ titular: { nombre: 'Ana', apellido: 'Falso', dni: '41222333', cuit: cuit('27', '41222333'), nacimiento: nac(38), edad: 38 }, familiares: [] });
+  const reintento = fichaCarga({ titular: { nombre: 'Ana', apellido: 'Falso', dni: '41222333', cuit: cuit('27', '41222333'), nacimiento: nac(38) }, familiares: [] });
   assert.equal((await pedir(bro1, '/api/fichas', { json: reintento })).status, 403, 'bloqueado aunque sea otra persona del grupo y otro broker');
   assert.equal((await pedir(bro1, '/api/fichas/verificar', { json: { cuit: cuit('23', '28999888') } })).data.bloqueado, true, 'el DNI dentro de otro CUIT');
   assert.equal((await pedir(bro1, '/api/fichas/verificar', { json: { dni: '12345678' } })).data.bloqueado, false);
   assert.equal((await pedir(bro2, '/api/datos')).data.fichas[0].estado, 'rechazada');
+  assert.equal((await subir(bro2, id2, 'dni_familiar', pdf('tarde'))).status, 409, 'rechazada: no se agrega nada');
   assert.equal((await pedir(admin, '/api/ops', { json: { ops: [{ op: 'remove', col: 'listaNegra', id: _db().listaNegra[0].id }] } })).status === 200, false, 'nadie borra la lista negra por la API');
 
-  // 11. Génesis Directo: sin llamada, contrato + DDJJ, aprobación del Médico Auditor y cierre sin QR
-  const dir = fichaCarga({ modalidad: 'directo', planId: 'pd', titular: { nombre: 'Sol', apellido: 'Paz', dni: '35111999', cuit: cuit('27', '35111999'), nacimiento: nac(30), edad: 30, email: 's@example.com', celular: '' }, familiares: [], laboral: {}, arca: null });
+  // 11. Génesis Directo: sin llamada; el contrato + DDJJ sale solo; aprobación del Médico Auditor y cierre sin QR
+  const dir = fichaCarga({ modalidad: 'directo', planId: 'pd', titular: { nombre: 'Sol', apellido: 'Paz', dni: '35111999', cuit: cuit('27', '35111999'), nacimiento: nac(30), email: 's@example.com', celular: '' }, familiares: [], laboral: {} });
   const id3 = (await pedir(bro1, '/api/fichas', { json: dir })).data.ficha.id;
   await docs(bro1, id3, ['dni_frente', 'dni_dorso']);
-  await subir(bro1, id3, 'consentimiento', crypto.randomBytes(1000), 'audio/mpeg');
-  assert.equal((await pedir(bro1, `/api/fichas/${id3}/enviar`, { json: {} })).status, 200);
-  assert.equal((await pedir(aud, `/api/fichas/${id3}/fase1`, { json: { resultado: 'aprobar' } })).data.ficha.estado, 'firma_afiliado', 'Directo: sin auditoría telefónica');
-  const ef3 = await pedir(aud, `/api/fichas/${id3}/enviar-firma`, { json: {} });
-  const tk3 = ef3.data.link.split('#')[1];
+  assert.equal((await pedir(bro1, `/api/fichas/${id3}/enviar`, { json: {} })).status, 200, 'sin videollamada: es opcional');
+  const e3 = await pedir(aud, `/api/fichas/${id3}/fase1`, { json: { resultado: 'aprobar', checklist: { documentos: true, identidad: true, ddjj: true, predictamen: true } } });
+  assert.equal(e3.data.ficha.estado, 'firma_afiliado', 'Directo: sin auditoría telefónica');
+  const tk3 = e3.data.firma.link.split('#')[1];
   assert.match((await pedir(null, `/api/firma-afiliado/${tk3}`, { sinOrigen: true })).data.contrato.titulo, /Génesis Directo/);
   await pedir(null, `/api/firma-afiliado/${tk3}/codigo`, { method: 'POST', json: {}, sinOrigen: true });
   const fa3 = await pedir(null, `/api/firma-afiliado/${tk3}/firmar`, { json: { codigo: ultimoCodigo, acepto: true, trazo, dispositivo: disp, aclaracion: 'Sol Paz', ddjj: { personas: { titular: { respuestas: respuestas() } }, observaciones: 'Ninguna' } }, sinOrigen: true });
@@ -457,7 +778,55 @@ test('servidor: Híbrido de punta a punta con override, Directo con el Médico A
   assert.equal((await pedir(med, '/api/firmas/clave', { json: { pin: '135790', matricula: 'MN 99.999' } })).status, 200);
   assert.match((await pedir(med, `/api/fichas/${id3}/firmar`, { json: { pin: '135790' } })).data.error, /dictamen/);
   assert.equal((await pedir(med, `/api/fichas/${id3}/firmar`, { json: { pin: '135790', dictamen: 'apto' } })).data.ficha.estado, 'por_aprobar', 'Directo: salta el QR de ARCA');
-  assert.equal((await subir(aud, id3, 'qr_arca', Buffer.from('89504e470d0a1a0a', 'hex'), 'image/png')).status, 409);
+  assert.equal((await subir(aud, id3, 'qr_arca', PNG, 'image/png')).status, 409);
   assert.equal((await pedir(aud, `/api/fichas/${id3}/aprobar`, { json: {} })).data.ficha.estado, 'aprobada');
   assert.deepEqual((await pedir(aud, `/api/fichas/${id3}/verificar`)).data.eslabones.map((x) => x.etapa), ['afiliado', 'auditora', 'medico']);
+  const traz3 = (await pedir(aud, `/api/fichas/${id3}`)).data.trazabilidad;
+  assert.equal(fila(traz3, 'medico').texto, 'Aprobado por el Médico Auditor: Dra. Médica Auditora (MN 99.999)');
+  assert.match(fila(traz3, 'telefonica').texto, /no lleva auditoría telefónica/);
+  // Después del cierre, el broker todavía agrega el DNI de los familiares (para la credencial)
+  assert.equal((await subir(bro1, id3, 'dni_familiar', pdf('dni'))).status, 409, 'sin familiares no corresponde');
+
+  // 12. Plan Único: la videollamada del broker como validación (la audita una auditora) y autogestión del afiliado
+  const unico = fichaCarga({ modalidad: 'unico', planId: 'pu', titular: { nombre: 'Rosa', apellido: 'Díaz', dni: '33444555', cuit: cuit('27', '33444555'), nacimiento: nac(45), email: 'r@example.com', celular: '' } });
+  const c4 = await pedir(bro1, '/api/fichas', { json: unico });
+  assert.equal(c4.status, 201, JSON.stringify(c4.data));
+  const id4 = c4.data.ficha.id;
+  await docs(bro1, id4, ['dni_frente', 'dni_dorso', 'partida', 'codem', 'sabana', 'cdil', 'cert_negativa']);
+  const v4 = await subir(bro1, id4, 'consentimiento', mp4('vide'), 'video/mp4');
+  assert.equal(v4.status, 201);
+  assert.equal((await pedir(bro1, `/api/fichas/${id4}/enviar`, { json: {} })).status, 200);
+  assert.equal((await pedir(aud, `/api/fichas/${id4}/fase1`, { json: { resultado: 'aprobar', checklist: CONTROL } })).data.ficha.estado, 'auditoria_telefonica');
+  assert.match((await pedir(aud, `/api/fichas/${id4}/telefonica`, { json: { origen: 'broker', videoId: 'otro', resultado: 'conforme', checklist: GUION } })).data.error, /Elegí la videollamada/);
+  const t4 = await pedir(aud, `/api/fichas/${id4}/telefonica`, { json: { origen: 'broker', videoId: v4.data.documento.id, resultado: 'conforme', checklist: GUION } });
+  assert.equal(t4.data.ficha.estado, 'firma_auditora', 'Plan Único: sin contrato comercial');
+  assert.equal(t4.data.firma, null);
+  assert.equal(t4.data.ficha.telefonica.aportadaPor.nombre, 'Broker Uno');
+  // El broker sube el DNI de su familiar después del envío (diferido: no cambia lo que se firma)
+  const df = await subir(bro1, id4, 'dni_familiar', pdf('dni del hijo'));
+  assert.equal(df.status, 201, JSON.stringify(df.data));
+  assert.equal(_db().fichas.find((x) => x.id === id4).documentos.find((d) => d.tipo === 'dni_familiar').diferido, true);
+  assert.equal((await subir(bro1, id4, 'partida', pdf('tarde'))).status, 409, 'después del envío, solo el DNI de los familiares');
+  assert.equal((await pedir(aud, `/api/fichas/${id4}/firmar`, { json: { pin: '246810' } })).data.ficha.estado, 'firma_medico');
+  assert.equal((await pedir(med, `/api/fichas/${id4}/firmar`, { json: { pin: '135790', dictamen: 'apto' } })).data.ficha.estado, 'traspaso');
+  assert.equal((await pedir(aud, `/api/fichas/${id4}/solicitar-clave`, { json: {} })).data.ficha.estado, 'clave_fiscal');
+  const ag = await pedir(bro1, `/api/fichas/${id4}/clave-fiscal`, { json: { autogestion: true } });
+  assert.equal(ag.status, 200, JSON.stringify(ag.data));
+  assert.equal(ag.data.ficha.arca.autogestion, true);
+  assert.equal(ag.data.ficha.arca.tieneClave, false);
+  const qr4 = await subir(aud, id4, 'qr_arca', PNG, 'image/png');
+  assert.equal(qr4.data.qr.conAvisoClave, false);
+  assert.ok(!/Clave Fiscal/.test(emails.at(-1).texto), 'autogestión: sin aviso de cambio de clave');
+  assert.equal((await pedir(aud, `/api/fichas/${id4}/aprobar`, { json: {} })).data.ficha.estado, 'aprobada');
+  const traz4 = (await pedir(aud, `/api/fichas/${id4}`)).data.trazabilidad;
+  assert.equal(fila(traz4, 'telefonica').texto, 'Videollamada aportada por el broker (Broker Uno)');
+  assert.match(fila(traz4, 'telefonica').detalle, /^Auditada por: Auditora Mañana/);
+  assert.equal(fila(traz4, 'telefonica').hash, v4.data.documento.sha256);
+  assert.equal(fila(traz4, 'clave-carga').texto, 'Autogestión realizada por el afiliado (informada por el broker Broker Uno)');
+  assert.equal(fila(traz4, 'afiliado').id, undefined, 'el Plan Único no lleva contrato');
+
+  // 13. La verificación contra la lista negra tiene límite (no sirve para averiguar DNIs)
+  let ultimo = 0;
+  for (let i = 0; i < 61; i++) ultimo = (await pedir(bro2, '/api/fichas/verificar', { json: { dni: String(20000000 + i) } })).status;
+  assert.equal(ultimo, 429);
 });

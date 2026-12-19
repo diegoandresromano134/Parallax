@@ -21,23 +21,24 @@ Al final están las [decisiones tomadas](#4-decisiones-y-supuestos) donde el ped
 
 | Requisito | Dónde está |
 |---|---|
-| Reglas compartidas: unidades, planes, estados 1 a 4, `siguiente()`, motivos, override, SLA, cruce del DNI, DDJJ, plantilla del bot | `js/core/ventas.js` (lo usan el servidor, el panel y la demostración) |
+| Reglas compartidas: unidades, planes, estados 1 a 4, `siguiente()`, motivos, override, SLA, cruce del DNI, DDJJ, plantilla del bot, domicilio y edad, documentación obligatoria y opcional, Clave Fiscal del Estado 4, trazabilidad | `js/core/ventas.js` (lo usan el servidor, el panel y la demostración) |
+| Solo video para el broker: lee el contenedor del archivo y busca una pista de video | `js/core/medios.js` (navegador y servidor) |
 | Aislamiento por broker en los datos (`fichaParaBroker`, `filtrar`) | `js/core/modelo.js` |
-| API, middleware, Clave Fiscal AES-256, firmas, override, QR, aprobación, legajo inmutable | `server/fichas.js` |
+| API, middleware, archivos en espera (DNI sin borrador), Clave Fiscal AES-256, firmas, override, QR, aprobación, legajo inmutable | `server/fichas.js` |
 | Chat: canal privado por broker, presencia, grupos, bot | `js/core/chat.js` (reglas), `server/chat.js` (WebSocket), `js/chat.js` (widget) |
 | Firma pública del afiliado (contrato + DDJJ Sí/No + trazo) | `firma.html`, `js/firma-afiliado.js`, `css/firma.css` |
 | Pantallas del portal y del panel interno | `js/vistas/fichas.js`, `js/fichas-servicio.js`, `css/ventas.css` |
 | Eventos de la aprobación (padrón, credenciales, comisiones) | `server/eventos.js` |
 | RAG normativo de la Superintendencia | `js/core/normativa.js`, `server/normativa.js` |
-| Pruebas | `test/fichas.test.js`, `test/chat.test.js` |
+| Pruebas | `test/fichas.test.js`, `test/chat.test.js`, `test/medios.test.js` |
 
 ## Roles
 
 | Rol (`modelo.js`) | En el Módulo Comercial |
 |---|---|
-| `broker` | Carga y sigue **solo sus** Fichas. En el chat ve un único canal, con «Equipo Comercial». No ve el pre-dictamen, ni la grabación, ni la evidencia de las firmas, ni la lista negra. |
+| `broker` | Carga y sigue **solo sus** Fichas. Carga la Clave Fiscal recién cuando Administración se la pide (Estado 4). En el chat ve un único canal, con «Equipo Comercial». No ve el pre-dictamen, ni la grabación, ni la evidencia de las firmas, ni la lista negra, ni la trazabilidad interna. |
 | `comercial` | Equipo Comercial interno: ve todas las Fichas y atiende un chat por broker. |
-| `auditor` | Administración de Auditoría: Estado 1, auditoría telefónica, sello de la auditora (hash), QR de ARCA y cierre. |
+| `auditor` | Administración de Auditoría: Estado 1, auditoría telefónica (o la auditoría de la videollamada que aportó el broker) y sello de la auditora (hash). En el Estado 4 es Administración: «Solicitar Clave Fiscal», QR de ARCA y cierre. |
 | `medico` | Médico Auditor: dictamen y aprobación con hash (Estado 3). |
 | `admin` | **Administrador Principal** (el nombre sale de `SALUD_ADMIN_NOMBRE`, por ejemplo Diego Andrés Romano). Ve todo, hace el override del Médico Auditor con su propio hash, edita el catálogo de motivos y crea los grupos del chat. |
 
@@ -748,6 +749,8 @@ Hay tres capas:
 
 La lista negra también respeta el aislamiento. `POST /api/fichas/verificar` le dice al broker solo **si** puede cargar los datos, con un mensaje genérico. Nunca le dice por qué ni quién los bloqueó.
 
+Los **archivos en espera** (lo que se sube desde la Ficha nueva antes de guardarla, [§2.8](#28-archivos-en-espera-videollamada-solo-video-y-documentación)) quedan a nombre de quien los subió. `GET` y `DELETE /api/fichas/previos/<id>` los buscan con `usuarioId === user.id`, así que el de otro responde 404. Al guardar, solo se adjuntan los propios.
+
 ### 2.2 Máquina de estados condicional
 
 Los estados y su semáforo están en `ESTADOS` (`js/core/ventas.js`):
@@ -755,16 +758,18 @@ Los estados y su semáforo están en `ESTADOS` (`js/core/ventas.js`):
 | Estado | Paso | Color | Lo que ve el broker |
 |---|---|---|---|
 | `borrador` | Carga | gris | En carga (editable) |
-| `enviada`, `en_auditoria`, `auditoria_medica` | **1** · Ingresada / Administración de Auditoría | azul | Ingresada · En Administración de Auditoría |
+| `enviada`, `en_auditoria` | **1** · Ingresada / Administración de Auditoría | azul | Ingresada · En Administración de Auditoría |
 | `auditoria_telefonica`, `firma_afiliado` | **2** · Enrutamiento según el plan | azul | Auditoría telefónica · Esperando la firma del afiliado |
 | `firma_auditora`, `firma_medico` | **3** · Auditoría Médica (u override) | azul | En Auditoría Médica |
-| `traspaso`, `por_aprobar` | **4** · Administración: QR y cierre | azul | En Administración |
+| `traspaso`, `clave_fiscal`, `por_aprobar` | **4** · Administración: Clave Fiscal, QR y cierre | azul | En Administración: QR de ARCA · **Clave Fiscal solicitada: completala** · En Administración: cierre |
 | `aprobada` | cierre | **verde** | Aprobada |
 | `observada` | vuelve al paso en que estaba | **amarillo** | Observada + motivo |
 | `rechazada` | cerrada + lista negra | **rojo** | Rechazada + motivo |
 | `desistida` | cerrada | gris | Desistida |
 
-El próximo estado lo decide siempre `siguiente(f)`, a partir de las banderas del plan. No existe una ruta «cambiar estado»: cada acción (tomar, aprobar fase 1, telefónica, firmar, override, QR, aprobar) llama a `siguiente()` y el servidor rechaza cualquier otro salto.
+`clave_fiscal` es el único estado abierto que espera al broker (`accionBroker: true`): su tablero lo destaca. `auditoria_medica` es un estado heredado de datos viejos: nada lleva a él y, si una Ficha lo tiene, sigue como el Estado 1.
+
+El próximo estado lo decide siempre `siguiente(f)`, a partir de las banderas del plan. No existe una ruta «cambiar estado»: cada acción (tomar, aprobar el Estado 1, telefónica, firmar, override, pedir y cargar la Clave Fiscal, QR, aprobar) pasa por `siguiente()` o por la regla de su paso, y el servidor rechaza cualquier otro salto.
 
 ```js
 // js/core/ventas.js
@@ -780,9 +785,10 @@ function siguiente(f) {
     const etapas = etapasFirma(f);
     const i = etapas.indexOf(e.slice(6));
     if (i >= 0 && i < etapas.length - 1) return ESTADO_FIRMA[etapas[i + 1]];
-    return m.traspaso ? 'traspaso' : 'por_aprobar';  // el Directo salta el QR
+    return m.traspaso ? 'traspaso' : 'por_aprobar';  // el Directo salta la Clave Fiscal y el QR
   }
-  if (e === 'traspaso') return 'por_aprobar';
+  if (e === 'clave_fiscal') return 'traspaso';     // el broker cargó la clave o la autogestión
+  if (e === 'traspaso') return 'por_aprobar';       // se envió el QR
   if (e === 'por_aprobar') return 'aprobada';
   return null;
 }
@@ -792,11 +798,14 @@ Así queda el recorrido de cada plan:
 
 ```
                  Estado 1                Estado 2                         Estado 3                         Estado 4
-Plan Único    enviada→en_auditoria ─▶ auditoria_telefonica ──────────▶ firma_auditora ─▶ firma_medico ─▶ traspaso (QR) ─▶ por_aprobar ─▶ aprobada
-Gén. Híbrido  enviada→en_auditoria ─▶ auditoria_telefonica ─▶ firma_afiliado ─▶ firma_auditora ─▶ firma_medico ─▶ traspaso (QR) ─▶ por_aprobar ─▶ aprobada
-Gén. Directo  enviada→en_auditoria ──────────────────────────▶ firma_afiliado ─▶ firma_auditora ─▶ firma_medico ────────────────────▶ por_aprobar ─▶ aprobada
+Plan Único    enviada→en_auditoria ─▶ auditoria_telefonica ──────────▶ firma_auditora ─▶ firma_medico ─▶ traspaso ⇄ clave_fiscal ─(QR)▶ por_aprobar ─▶ aprobada
+Gén. Híbrido  enviada→en_auditoria ─▶ auditoria_telefonica ─▶ firma_afiliado ─▶ firma_auditora ─▶ firma_medico ─▶ traspaso ⇄ clave_fiscal ─(QR)▶ por_aprobar ─▶ aprobada
+Gén. Directo  enviada→en_auditoria ──────────────────────────▶ firma_afiliado ─▶ firma_auditora ─▶ firma_medico ───────────────────────────────▶ por_aprobar ─▶ aprobada
 PMO Celsius/MIC: igual que el Híbrido, con el Contrato PMO de la unidad.
                                                                                      └─ firma_medico: Médico Auditor u override del Administrador Principal
+
+Estado 4 con traspaso de aportes:
+  traspaso ─(Administración: «Solicitar Clave Fiscal»)▶ clave_fiscal ─(el broker: clave o autogestión)▶ traspaso ─(Administración sube el QR)▶ por_aprobar
 
 Desde cualquier estado abierto: observar ─▶ observada ─(el broker reenvía)─▶ vuelve al estado anterior
                                 rechazar ─▶ rechazada (+ lista negra) · desistir ─▶ desistida
@@ -875,20 +884,47 @@ El eslabón `override` ocupa el lugar del médico en la cadena (`encaja('overrid
 
 `caso_simple` se rechaza si la DDJJ declara preexistencias: en ese caso, o espera al Médico Auditor o se elige otro motivo. El broker no ve que hubo override (`fichaParaBroker` borra `override` y `medico`).
 
-### 2.4 Clave Fiscal ARCA (AES-256-GCM) y envío condicional del QR
+### 2.4 Clave Fiscal ARCA en el Estado 4 (AES-256-GCM) y envío condicional del QR
+
+La Clave Fiscal **no se pide en la carga**: no tiene sentido pedirla mientras la Ficha no está aprobada. Solo la usan los planes con traspaso de aportes (PMO de Celsius y MIC, Plan Único y Génesis Híbrido: `V.usaArca(f)`), y la gestión tiene su propio estado, `V.estadoArca(f)`:
+
+```
+Gestión ARCA:  no_solicitada ─(Administración pide)▶ solicitada ─(el broker responde)▶ cargada ─(se envía el QR)▶ finalizada
+Ficha:         traspaso ───────────────────────────▶ clave_fiscal ─────────────────────▶ traspaso ────────────────▶ por_aprobar
+```
+
+**1. Administración la pide** con `POST /api/fichas/<id>/solicitar-clave`, y un mensaje opcional para el broker. Solo se puede en `traspaso`, o sea con la aprobación del Médico Auditor o el override ya hechas:
 
 ```js
-// server/fichas.js — al crear o editar la Ficha
-function aplicarArca(f, a, u) {
-  if (!V.usaArca(f)) { f.arca = null; return; }               // el Directo no tiene ARCA
-  const autogestion = !!a.autogestion;
-  const arca = { autogestion, avisarCambioClave: !autogestion, clave: null, tieneClave: false };
-  if (!autogestion && a.clave) {
-    const p = V.validarClaveArca(a.clave);                    // 8 a 64 caracteres, letras y números
-    if (p) throw err(400, p);
-    arca.clave = cifrar(a.clave, `arca:${f.id}`);             // AES-256-GCM, IV aleatorio, AAD = id de la Ficha
+// js/core/ventas.js
+function solicitarClave(f, quien, { comentario = '', ahora } = {}) {
+  if (!usaArca(f)) throw falla(409, 'Este plan no lleva traspaso de aportes: no hace falta la Clave Fiscal.');
+  if (f.estado !== 'traspaso') throw falla(409, 'La Clave Fiscal se pide en el Estado 4, cuando la Ficha ya tiene la aprobación del Médico Auditor (o el override).');
+  if (estadoArca(f) === 'finalizada') throw falla(409, 'El QR de ARCA ya se envió: la gestión con la Clave Fiscal terminó.');
+  const habiaClave = !!(f.arca && f.arca.clave);              // volver a pedirla destruye la anterior
+  const pedido = { en: ahora, por: quienDe(quien), comentario };
+  f.arca = Object.assign({}, f.arca, { estado: 'solicitada', solicitudes: [...anteriores, pedido], solicitadaEn: ahora, solicitadaPor: pedido.por,
+    comentario, autogestion: false, clave: null, tieneClave: false, cargadaEn: null, cargadaPor: null });
+  return { aviso: transicion(f, 'clave_fiscal', quien, { detalle: 'Clave Fiscal solicitada al broker' }), habiaClave };
+}
+```
+
+`transicion()` devuelve el aviso del bot: el broker lo recibe en su chat («Nuevo Estado: 🔵 Clave Fiscal solicitada: completala») y la Ficha se destaca en su tablero.
+
+**2. El broker la carga** con `POST /api/fichas/<id>/clave-fiscal`. Solo puede el broker de la Ficha, con un límite de intentos por hora. Recién ahora aparece el bloque en su Ficha: la clave, o el tilde «Autogestión realizada por el afiliado».
+
+```js
+// server/fichas.js
+if (accion === 'clave-fiscal') {
+  if (!propia(user, f) && user.rol !== 'admin') throw err(403, 'La Clave Fiscal la carga el broker de la Ficha.');
+  const autogestion = b.autogestion === true;
+  let cifrada = null;
+  if (!autogestion) {
+    const problema = V.validarClaveArca(b.clave);             // 8 a 64 caracteres, letras y números
+    if (problema) throw err(400, problema);
+    cifrada = cifrar(String(b.clave), `arca:${f.id}`);        // AES-256-GCM, IV aleatorio, AAD = id de la Ficha
   }
-  f.arca = arca;
+  avisar(V.cargarClave(f, quien(user), { autogestion, cifrada }));   // exige clave_fiscal + solicitada; vuelve a «traspaso»
 }
 function cifrar(texto, aad) {
   const iv = crypto.randomBytes(12);
@@ -899,11 +935,14 @@ function cifrar(texto, aad) {
 }
 ```
 
-- La clave **nunca viaja** con los datos (`sinClaveArca`). Para verla, Administración usa `POST /api/fichas/<id>/clave-arca` con un motivo, y la consulta queda registrada.
-- Con autogestión no se pide ni se guarda la clave, y la Ficha queda marcada para **no** mandar el aviso de cambio de clave.
+- La clave **nunca viaja** con los datos (`sinClaveArca`) ni queda en los eventos ni en la bitácora. Para verla, Administración usa `POST /api/fichas/<id>/clave-arca` con un motivo, y la consulta queda en el legajo con su nombre.
+- Con autogestión no se guarda ninguna clave y la Ficha queda marcada para **no** mandar el aviso de cambio de clave (`avisarCambioClave: false`).
 - El AAD ata el texto cifrado a su Ficha: copiar la clave cifrada de una Ficha a otra hace fallar el descifrado.
+- Si la clave no funciona, Administración la vuelve a pedir desde `traspaso`: la anterior se destruye y queda «Clave Fiscal destruida» en el legajo.
+- La gestión ARCA no forma parte del documento que firman el afiliado, la auditora y el médico (`DOC_VERSION = 3`), así que cargar o destruir la clave no invalida la cadena. Las firmas hechas con la versión anterior siguen verificando: `autogestionFirmada` conserva lo que se firmó.
+- Las Fichas viejas, que traían la clave desde la carga, cuentan como `cargada`.
 
-Al subir el QR de ARCA (Estado 4), el servidor lo manda solo:
+**3. Administración sube el QR.** El servidor lo acepta solo en `traspaso` con la gestión `cargada` y la cadena de firmas válida, y lo manda solo:
 
 ```js
 // js/core/ventas.js
@@ -919,10 +958,15 @@ async function enviarQr(f, u, d, base) {
   const token = crypto.randomBytes(24).toString('base64url');          // enlace de un solo afiliado, vence a los 30 días
   const msj = V.mensajeQrArca(f, { link: `${base}/api/qr-arca/${token}`, empresa: V.unidadDe(f).nombre });
   const canales = await mandar(f, u, { plantilla: msj.conAvisoClave ? 'qr_arca_clave' : 'qr_arca', … });   // email + WhatsApp
-  if (f.arca.clave) { f.arca.clave = null; f.arca.tieneClave = false; f.arca.purgadaEn = ahora(); }         // la clave se destruye
+  f.arca = Object.assign(f.arca, { estado: 'finalizada', qr: { docId: d.id, sha256: d.sha256, tokenHash, vence, enviadoEn: ahora(), enviadoPor: yo(u), canales, conAvisoClave: msj.conAvisoClave } });
+  purgarClave(f, u, 'Gestión en ARCA terminada: se envió el QR');      // la clave cifrada se destruye
   mover(f, 'por_aprobar', u, `QR de ARCA enviado${msj.conAvisoClave ? ' con el aviso de la Clave Fiscal' : ''}`);
+  return { link, canales, conAvisoClave: msj.conAvisoClave, asunto: msj.asunto, texto: msj.texto };
 }
 ```
+
+- Si la mensajería no está configurada o falló (`canales` vacío), la pantalla lo dice y muestra el enlace y el texto del mensaje, para mandarlo a mano.
+- La clave también se destruye si la Ficha se rechaza o se desiste.
 
 En WhatsApp, `qr_arca` y `qr_arca_clave` son dos plantillas aprobadas distintas. Meta exige plantillas fijas para iniciar una conversación, así que el aviso no se puede agregar como texto libre.
 
@@ -962,6 +1006,14 @@ Nuevo Estado: 🟡 Observada
 Motivo / Detalle: Sábana de aportes incompleta o con meses sin aportes · Para más detalle, consultá con la administrativa comercial.
 ```
 
+Cuando Administración pide la Clave Fiscal, el aviso usa la misma plantilla, con el estado que espera al broker:
+
+```
+Afiliado: Paula Romero
+CUIT: 27-30111222-5
+Nuevo Estado: 🔵 Clave Fiscal solicitada: completala
+```
+
 `avisar()` está envuelto en `try/catch`: si el chat falla, la Ficha avanza igual. El mensaje queda guardado en el historial, así que el broker que estaba desconectado lo ve (con el contador rojo) al volver.
 
 ### 2.6 Disparadores al aprobarse
@@ -970,9 +1022,9 @@ Motivo / Detalle: Sábana de aportes incompleta o con meses sin aportes · Para 
 - que no haya datos en la lista negra;
 - que la cadena de firmas esté completa y válida;
 - que el documento no haya cambiado desde las firmas;
-- en los planes con traspaso, que el QR ya se haya enviado.
+- en los planes con traspaso, que el QR ya se haya enviado (y con él, la Clave Fiscal destruida).
 
-Después emite `ficha.aprobada` con el patrón outbox. Los tres manejadores internos son idempotentes:
+Guarda quién cerró (`aprobadaPor`) y la huella de la Ficha cerrada (`hashCierre`). Después emite `ficha.aprobada` con el patrón outbox. Los tres manejadores internos son idempotentes:
 
 | Destino | Qué hace |
 |---|---|
@@ -982,34 +1034,85 @@ Después emite `ficha.aprobada` con el patrón outbox. Los tres manejadores inte
 
 Los webhooks externos (`SALUD_WEBHOOKS_URLS`) reciben el mismo evento firmado con HMAC. El detalle está en [ventas-fichas.md §4](ventas-fichas.md#4-webhooks-de-la-aprobación-padrón-credenciales-y-comisiones).
 
-### 2.7 Legajo inmutable, audit log y SLA
+### 2.7 Legajo inmutable, trazabilidad, audit log y SLA
 
 - **Legajo**. Los documentos `permanente` (grabación de la telefónica, contrato, DDJJ firmada, formulario de traspaso, QR y evidencia de firmas) quedan con permisos `0400` en disco, y `DELETE` responde 403 a todos, Administrador Principal incluido. Además, el intento queda registrado en la bitácora. Las versiones nuevas de un documento se suman: no pisan la anterior.
 - **Audit log**. `f.transiciones` guarda quién, cuándo, de qué estado a cuál y el detalle. El broker ve fecha y estados, pero no quién de Auditoría hizo cada paso.
-- **SLA**. `SLA_HORAS` define las horas máximas por estado; Dirección las cambia en `config.ventas.sla`. Cada 10 minutos, `revisarSla()` avisa una sola vez a Auditoría por cada Ficha vencida. El panel muestra la barra de cada Ficha y la bandeja «Demoradas».
+- **SLA**. `SLA_HORAS` define las horas máximas por estado; Dirección las cambia en `config.ventas.sla`. `clave_fiscal` tiene 48 horas y su responsable es el broker. Cada 10 minutos, `revisarSla()` avisa una sola vez a Auditoría por cada Ficha vencida. El panel muestra la barra de cada Ficha y la bandeja «Demoradas».
 
-### 2.8 IA (solo interna)
+**Trazabilidad con nombre y apellido.** Cada paso guarda a quien lo hizo como `{ id, nombre }` en ese momento, así que renombrar un usuario después no cambia la historia. `V.trazabilidad(db, f)` arma el legajo interno: una fila por paso, con el texto, el nombre, la fecha y hora y el hash cuando corresponde.
+
+| Paso | Texto en el legajo | Hash |
+|---|---|---|
+| Estado 1 | «Documentación aprobada por: Romina Sosa» | Huella de la Ficha aprobada (`f.auditoria.hashDocumento`) |
+| Estado 2, llamada interna | «Auditoría telefónica realizada por: Romina Sosa» | SHA-256 de la grabación |
+| Estado 2, video del broker | «Videollamada aportada por el broker (Valeria Ortiz)», con «Auditada por: Romina Sosa» | SHA-256 del video |
+| Estado 2, contrato | «Contrato y DDJJ firmados por el afiliado: …», con la IP | Eslabón de la cadena |
+| Estado 3 | «Sello de la auditora: …» | Eslabón de la cadena |
+| Estado 3, aprobación | «Aprobado por el Médico Auditor: Laura Méndez (MN 88.123)» o «Aprobado por Diego Andrés Romano — Gerencia» | Eslabón de la cadena |
+| Estado 4, Clave Fiscal | «Clave Fiscal solicitada por: …», «Clave Fiscal cargada por el broker (…)» o «Autogestión realizada por el afiliado (informada por el broker …)», «Clave Fiscal consultada por: …» y «Clave Fiscal destruida» | — |
+| Estado 4, QR | «QR de ARCA enviado por: …», con los canales y si llevó el aviso | SHA-256 del QR |
+| Cierre | «Cierre definitivo aprobado por: …» | Huella de la Ficha cerrada (`hashCierre`) |
+
+Los pasos que faltan aparecen al final como pendientes. Las observaciones, el rechazo, el desistimiento, las firmas anuladas y los reinicios también figuran con el nombre de quien los hizo. El broker no ve esta tarjeta.
+
+### 2.8 Archivos en espera, videollamada solo video y documentación
+
+**Archivos en espera (DNI sin borrador).** La Ficha nueva no tiene id hasta que se guarda, así que lo que el broker sube antes va a una colección aparte, `previosFicha`:
+
+1. `POST /api/fichas/previos?tipo=dni_frente&nombre=…` recibe el archivo por streaming, con las mismas reglas que un documento, y lo deja a nombre de quien lo subió.
+2. Si es el DNI, lo encola para la IA enseguida. La pantalla consulta `GET /api/fichas/previos/<id>` hasta que termina la lectura y muestra el cruce con lo tipeado, sin haber guardado nada.
+3. Al guardar (`POST /api/fichas` con `previos: [ids]`), se adjuntan todos o ninguno. Primero se controla que cada uno sea del usuario y que corresponda a esa Ficha (`brokerPuedeSubir`). La lectura ya hecha pasa al documento.
+4. En una Ficha guardada, el lápiz de las secciones DNI y Documentación usa `POST /api/fichas/<id>/previos`, con `ids` para adjuntar y `quitar` para sacar. Solo se quita en carga, y nunca algo del legajo.
+5. Lo que no se adjunta en 24 horas se borra (`limpiarPrevios`). Cada usuario puede tener hasta 60 archivos en espera.
+
+**Solo video para el broker.** El tipo `consentimiento` («Videollamada de respaldo (solo video)») tiene `soloVideo: true`:
+
+- El navegador ofrece solo videos y, antes de subir, `SALUD.medios.analizar` lee el archivo por partes y busca una pista de video.
+- El servidor rechaza un `audio/*` antes de recibirlo y, ya recibido, vuelve a mirar el contenedor (`controlarRecibido`). Un MP3, un M4A o un WEBM de solo audio renombrados a `.mp4` no pasan: «El archivo no tiene imagen: es un audio con formato de video. Solo se aceptan videollamadas.».
+- Formatos: MP4, MOV, M4V, 3GP, WEBM, MKV, AVI, OGV, FLV, MPG o WMV, hasta 600 MB.
+- La grabación de la auditoría telefónica (`grabacion_auditoria`) la suben solo las auditoras, y esa sí acepta audio.
+
+La videollamada del broker es opcional. Si la hay, la auditora puede usarla como validación del Estado 2 en lugar de llamar: `POST /api/fichas/<id>/telefonica` con `origen: 'broker'` y el `videoId`. Completa el mismo guion y queda registrada como «Videollamada aportada por el broker (…)», con el nombre de la auditora que la auditó.
+
+**Documentación obligatoria y opcional.** `V.documentacion(f)` devuelve las dos listas que muestra la pantalla; `validarEnvio` exige solo la primera.
+
+| Grupo | Documentos |
+|---|---|
+| Obligatoria para enviar a auditoría | DNI del titular (frente y dorso). Partidas (nacimiento, matrimonio o convivencia), si hay familiares: acreditan el vínculo. Con aportes (Plan Único, Génesis Híbrido y PMO): CODEM, sábana de aportes, CDIL y certificación negativa. |
+| Opcional / Diferida | DNI de los familiares (se puede agregar después del envío, para la credencial), videollamada de respaldo, DDJJ en papel escaneada y otro documento. |
+
+El DNI de los familiares que se agrega después del envío queda marcado `diferido`: no cambia lo que se firmó.
+
+**Datos del titular.** `validarEnvio` exige además el domicilio completo: domicilio, localidad, provincia (una de las 24 jurisdicciones), código postal (4 números o el CPA de 8 caracteres) y país (Argentina por defecto). La edad no se tipea: el servidor la calcula de la fecha de nacimiento (`V.edadGuardada`) e ignora la que mande el navegador. La fecha de nacimiento es obligatoria para el titular y para cada familiar.
+
+### 2.9 IA (solo interna)
 
 - **Vision/OCR**. Cada documento con esquema se encola al subirlo: DNI frente y dorso, CODEM, sábana, CDIL, certificación negativa y DDJJ. `procesarLecturas()` lo lee con Claude y extracción estructurada.
-- **Cruce del DNI**. `cruceDni(f, frente, dorso)` compara lo leído con lo tipeado: DNI, apellido, nombre, nacimiento, sexo, nacionalidad, vencimiento y el CUIL del dorso. El broker **sí** ve este cruce, porque le sirve para corregir antes de enviar.
+- **Cruce del DNI**. `cruceDni(f, frente, dorso)` compara lo leído con lo tipeado: DNI, apellido, nombre, nacimiento, sexo, nacionalidad, vencimiento y el CUIL del dorso. El broker **sí** ve este cruce, desde la Ficha nueva y antes de guardar, porque le sirve para corregir antes de enviar.
 - **Pre-dictamen**. `preDictamen()` cruza CODEM, sábana (meses con aportes y monto) y DDJJ, y da un semáforo con alertas. Lo ven solo Auditoría, el Médico Auditor y el Administrador Principal.
 - **Chat normativo (RAG)**. Responde sobre normas de la Superintendencia (Leyes 23.660, 23.661, 26.682, Decreto 504/98, resoluciones) con búsqueda BM25 más embeddings opcionales, y cita las fuentes.
 
-### 2.9 Rutas
+### 2.10 Rutas
 
 | Método y ruta | Quién | Qué hace |
 |---|---|---|
-| `POST /api/fichas` | broker | Crea el borrador (bloquea la lista negra) |
-| `PUT /api/fichas/<id>` | su broker | Edita en borrador u observada |
-| `POST /api/fichas/<id>/documentos?tipo=` | su broker / Auditoría | Sube por streaming (audios y videos pesados) y encola la lectura |
+| `POST /api/fichas/previos?tipo=&nombre=` | broker | Sube un archivo «en espera» desde la Ficha nueva (mismas reglas que un documento). El DNI se lee enseguida |
+| `GET`, `DELETE /api/fichas/previos/<id>` | quien lo subió | Estado de la lectura del DNI · quitarlo |
+| `POST /api/fichas` | broker | Crea el borrador con los archivos en espera (`previos`). Bloquea la lista negra |
+| `PUT /api/fichas/<id>` | su broker | Guarda una sección (lápiz) en borrador u observada |
+| `POST /api/fichas/<id>/previos` | su broker | «Guardar cambios» de DNI o Documentación: adjunta lo que está en espera y quita lo marcado |
+| `POST /api/fichas/<id>/documentos?tipo=` | su broker / Auditoría | Sube por streaming y encola la lectura. La videollamada del broker, solo video |
 | `POST /api/fichas/<id>/enviar` | su broker | Envía o reenvía a Auditoría |
 | `POST /api/fichas/verificar` | broker | ¿Se puede cargar este CUIT o DNI? (respuesta genérica) |
-| `POST /api/fichas/<id>/tomar`, `/fase1` | Auditoría | Estado 1 |
-| `POST /api/fichas/<id>/telefonica` | Auditoría | Checklist + grabación (Estado 2) |
+| `POST /api/fichas/<id>/tomar`, `/fase1` | Auditoría | Estado 1: control con su checklist. Guarda quién aprobó los papeles |
+| `POST /api/fichas/<id>/telefonica` | Auditoría | Estado 2: guion + grabación de la auditora, o la videollamada del broker (`origen: 'broker'`) |
 | `POST /api/fichas/<id>/enviar-firma` | Auditoría | Contrato + DDJJ por email y WhatsApp (Estado 2) |
 | `POST /api/fichas/<id>/firmar` | auditora / médico | Sello con hash (Estado 3) |
 | `POST /api/fichas/<id>/override` | Administrador Principal | Aprobación en lugar del médico, con hash a su nombre |
-| `POST /api/fichas/<id>/documentos?tipo=qr_arca` | Administración | Sube el QR y lo envía con o sin el aviso de clave (Estado 4) |
+| `POST /api/fichas/<id>/solicitar-clave` | Administración | Pide la Clave Fiscal al broker (Estado 4, solo planes con traspaso). También para volver a pedirla |
+| `POST /api/fichas/<id>/clave-fiscal` | su broker | Carga la Clave Fiscal (se cifra) o informa la autogestión del afiliado |
+| `POST /api/fichas/<id>/documentos?tipo=qr_arca` | Administración | Sube el QR y lo envía con o sin el aviso de clave. Destruye la clave (Estado 4) |
 | `POST /api/fichas/<id>/aprobar` | Administración | Cierre definitivo y disparadores |
 | `POST /api/fichas/<id>/observar`, `/rechazar` | Auditoría / médico | Motivo del catálogo + comentario |
 | `GET/POST/PUT /api/fichas/motivos` | lectura interna; escritura del Administrador Principal | Catálogo de motivos |
@@ -1029,15 +1132,16 @@ Las pantallas siguen el contrato de vistas del panel (`SALUD.vistas.fichas`: `re
 
 | Componente | Función en `js/vistas/fichas.js` | Detalle |
 |---|---|---|
+| **Secciones con lápiz** | `seccion`, `seccionEditable` | En la Ficha nueva, todo está abierto. Al abrir una Ficha «En carga», cada sección (unidad y plan, titular, DNI, datos laborales, grupo familiar, DDJJ y documentación) se ve en **solo lectura**, con un lápiz «Editar» en la cabecera. Se edita una sección por vez, con «Guardar cambios» y «Cancelar», y al guardar vuelve a quedar bloqueada. «Enviar a Auditoría» espera a que no quede ninguna abierta. En una Ficha observada: el DNI y los documentos, siempre; los datos, si volvió de los Estados 1 a 3; la unidad y el plan, nunca. |
 | Unidad y plan | `seccionUnidad` | Tarjetas Care Salud / Celsius / MIC. Care muestra Único, Génesis Híbrido y Génesis Directo; Celsius y MIC, el Contrato PMO. |
-| Datos del titular | `seccionTitular` | Nombre, apellido, CUIL/CUIT (dígito verificador), DNI, nacimiento y edad (se calcula y avisa si no coincide), nacionalidad, sexo y contacto. CUIT del empleador en `seccionLaboral`. |
-| **DNI con giro 3D** | `visorDni`, `caraDni` | Tarjeta con `perspective` y `rotateY(180deg)`: un clic gira entre frente y dorso. Cada cara tiene su propia carga. |
-| **OCR y cruce** | `cruceVivo`, `tablaCruce` | Al subir una cara, la IA la lee y la tabla «Declarado / Leído / Estado» marca cada discrepancia en rojo. |
-| Clave Fiscal ARCA | `seccionArca` | Checkbox «Autogestión realizada por el afiliado». Destildado, muestra el campo de la clave (se cifra en el servidor). Tildado, lo oculta y avisa que no se mandará el aviso de cambio de clave. |
-| Grupo familiar | `seccionGrupo` | Aclaración visible: «Completar solo datos de familiares. El titular siempre suma 1 automáticamente». Por familiar: nombre y apellido, DNI, edad (y vínculo). |
+| Datos del titular | `seccionTitular` | Nombre, apellido, CUIL/CUIT (dígito verificador), DNI, fecha de nacimiento con la **edad calculada en solo lectura** (`campoEdad`), nacionalidad, sexo, domicilio, localidad, **provincia** (desplegable), **código postal** (4 números o CPA), **país** (Argentina por defecto) y contacto. CUIT del empleador en `seccionLaboral`. |
+| **DNI con giro 3D** | `visorDni`, `caraDni` | Tarjeta con `perspective` y `rotateY(180deg)`: un clic gira entre frente y dorso. Cada cara tiene su propia carga **desde la Ficha nueva**: el archivo queda en espera hasta guardar (`/api/fichas/previos`). |
+| **OCR y cruce** | `cruceVivo`, `tablaCruce`, `sondearPrevios` | Al subir una cara, la IA la lee y la tabla «Declarado / Leído / Estado» marca cada discrepancia en rojo, sin haber guardado. |
+| Grupo familiar | `seccionGrupo` | Aclaración visible: «Completar solo datos de familiares. El titular siempre suma 1 automáticamente». Por familiar: nombre y apellido, DNI, fecha de nacimiento con la edad calculada (solo lectura) y vínculo. |
 | **DDJJ dinámica** | `seccionDdjj` | Una pestaña por integrante, que aparece y desaparece al sumar o quitar familiares. Cada pregunta es Sí/No; con «Sí» aparece el detalle obligatorio. Al final, «Otras declaraciones / Observaciones». |
-| Documentación | `documentos` | CODEM, sábanas, partidas, CDIL, certificación negativa y audios o videos de respaldo. Muestra el estado de la lectura de cada documento. |
-| **Tablero de Estados** | `tablero`, `tarjetaBroker` | Buscador por DNI o nombre, filtros por estado con contadores y tarjetas con chip de color y stepper. Se actualiza en vivo (`escuchar`: evento de datos o aviso del bot). Una Ficha enviada se ve en solo lectura (`vistaBroker`). |
+| Documentación | `seccionDocs`, `gruposDoc` | Dos grupos: «Obligatoria para enviar a auditoría» y «Opcional / Diferida» ([§2.8](#28-archivos-en-espera-videollamada-solo-video-y-documentación)). La «Videollamada de respaldo (solo video)» acepta solo videos: el selector ofrece videos y `SALUD.medios` revisa el contenedor antes de subir. Cada documento muestra el estado de su lectura. Si un archivo en espera deja de corresponder (por ejemplo, se quitó el último familiar), la pantalla pide quitarlo. |
+| **Clave Fiscal (Estado 4)** | `bloqueClave` | No está en el formulario. Aparece en la Ficha del broker solo cuando Administración la pidió (`clave_fiscal`): el tilde «Autogestión realizada por el afiliado» o el campo de la clave, y «Enviar a Administración». Avisa que la clave se destruye al enviar el QR. |
+| **Tablero de Estados** | `tablero`, `tarjetaBroker` | Buscador por DNI o nombre, filtros por estado con contadores (incluido «Clave Fiscal») y tarjetas con chip de color y stepper. Arriba, las Fichas que esperan algo del broker: las observadas y las que tienen la Clave Fiscal pedida. Se actualiza en vivo (`escuchar`: evento de datos o aviso del bot). Una Ficha enviada se ve en solo lectura (`vistaBroker`). |
 | Motivo | `cajaMotivo` | Observada o Rechazada: el motivo, el comentario o, si no hay, el aviso estándar. |
 
 ### 3.2 Panel Interno (`#fichas`, `#fichas-<id>`, `#fichas-motivos`, `#fichas-demoradas`)
@@ -1046,7 +1150,9 @@ Las pantallas siguen el contrato de vistas del panel (`SALUD.vistas.fichas`: `re
 |---|---|---|
 | Bandeja | `bandeja` | KPIs de los Estados 1 a 4, Observadas y Demoradas; filtros, buscador y semáforo del pre-dictamen. |
 | Ficha interna | `fichaInterna` | Datos, stepper, SLA, DNI con cruce, documentos, pre-dictamen (`tarjetaPreDictamen`), DDJJ del broker y del afiliado con su aclaración (`tarjetaDdjj`), legajo y audit log (`registroAuditoria`). |
-| Acciones por estado | `acciones` | Muestra solo lo que corresponde al estado y al rol: checklist del Estado 1, telefónica (checklist + grabación), envío del contrato, sello con PIN (`pedirPin`), QR de ARCA y cierre. |
+| Acciones por estado | `acciones` | Muestra solo lo que corresponde al estado y al rol: checklist del Estado 1, validación del Estado 2 (llamada de la auditora con su grabación, o la videollamada que aportó el broker, con el mismo guion), envío del contrato, sello con PIN (`pedirPin`), **«Solicitar Clave Fiscal»** con un mensaje opcional para el broker (y «Volver a pedirla»), QR de ARCA y cierre. Cada paso dice con qué nombre va a quedar en el legajo. |
+| **Trazabilidad** | `trazabilidadCard` | «Trazabilidad del legajo»: las filas de `V.trazabilidad`, con el nombre y apellido, la fecha y hora y el hash de cada paso ([§2.7](#27-legajo-inmutable-trazabilidad-audit-log-y-sla)). |
+| QR de ARCA | `avisoQr` | Al cargarlo, muestra por dónde salió y el mensaje que recibió el afiliado. Si no salió por ningún canal, explica por qué y muestra el enlace para copiarlo y mandarlo a mano. |
 | **Override con hash** | `acciones` (bloque `fi-override`) | Solo lo ve el Administrador Principal, en `firma_medico`: motivo de la lista, comentario y PIN. La cadena (`cadenaFirmas`) marca ese eslabón como override, con su nombre y su huella. |
 | **Desplegable de motivos** | `modalMotivo` | `<select>` obligatorio con los motivos activos del tipo (sin texto libre) y un comentario opcional. Rechazar muestra qué CUIT y DNIs van a la lista negra y pide escribir RECHAZAR. |
 | Catálogo de motivos | `catalogoMotivos` | Solo el Administrador Principal: agregar, editar, reordenar (subir y bajar) y activar o desactivar. |
@@ -1080,8 +1186,14 @@ El paso del código se habilita recién cuando abrió todos los documentos y com
 | Administrador Principal | Es el rol `admin`. Su nombre (el del hash del override) sale del usuario: `SALUD_ADMIN_NOMBRE` al instalar. Conviene que haya **un solo** usuario admin; el esquema SQL lo fuerza con un índice único. |
 | Override | Pide clave personal + PIN + motivo de una lista cerrada, y solo se puede hacer en `firma_medico`, con la auditora ya firmada. «Caso simple» no se acepta si la DDJJ declara preexistencias. |
 | Equipo Comercial en el chat | Integran el canal de cada broker los usuarios `comercial` y `admin` activos. El broker los ve como un solo contacto, «Equipo Comercial», con la mejor presencia del grupo. |
-| Clave Fiscal | Se destruye al enviar el QR: ya no hace falta y es el dato más sensible de la Ficha. |
-| QR de ARCA | Subirlo lo envía solo por email y WhatsApp, y pasa la Ficha a «cierre». |
+| Clave Fiscal | Se pide en el Estado 4, no en la carga. La pide Administración (roles `auditor` y `admin`) y el broker la carga o informa la autogestión. Se destruye al enviar el QR: ya no hace falta y es el dato más sensible de la Ficha. Si no funciona, Administración la vuelve a pedir y la anterior se destruye. El motivo de observación «Clave Fiscal incorrecta» ya no existe. |
+| QR de ARCA | Subirlo lo envía solo por email y WhatsApp, y pasa la Ficha a «cierre». Si la mensajería no está configurada, la pantalla da el enlace para mandarlo a mano. |
+| Videollamada del broker | Es opcional y solo video. Si la hay, una auditora la puede auditar como validación del Estado 2 en lugar de llamar; queda a nombre del broker que la aportó y de la auditora que la auditó. |
+| Domicilio y contacto | Domicilio, localidad, provincia y código postal son obligatorios para enviar (los usan el padrón y la credencial), y hace falta el celular o el email (por ahí van el contrato, la DDJJ y el QR). |
+| Edad | No se tipea: se calcula de la fecha de nacimiento. |
+| Ficha observada | El broker corrige el DNI y los documentos siempre, y los datos si volvió de los Estados 1 a 3. La unidad y el plan no se cambian: para otro plan, otra Ficha. |
+| Archivos en espera | Duran 24 horas. Lo que no se guardó en ese tiempo se borra. |
+| Pantallas internas | Con servidor, se refrescan solas cada 20 segundos (y al instante con los avisos del chat del Equipo Comercial). |
 | Lista negra | El broker recibe un mensaje genérico, sin el motivo ni la Ficha de origen. Una entrada no se borra; si fue un error, se documenta con una nota (en SQL, un trigger impide el `DELETE`). |
 | Motivos | No se borran, se desactivan. |
 | Médico Auditor | El dictamen queda en su eslabón de la cadena: `apto` o `apto con preexistencias`. Las preexistencias no son motivo de rechazo (Ley 26.682, art. 10). |
@@ -1089,15 +1201,20 @@ El paso del código se habilita recién cuando abrió todos los documentos y com
 
 ## 5. Pruebas
 
-- `npm test` corre `test/fichas.test.js` y `test/chat.test.js`. Cubren:
-  - el enrutamiento de los cinco planes;
-  - el aislamiento del broker (404 en Fichas ajenas, vista sin datos internos);
+- `npm test` corre `test/fichas.test.js`, `test/chat.test.js` y `test/medios.test.js`. Cubren:
+  - el enrutamiento de los cinco planes, con el estado `clave_fiscal`;
+  - el aislamiento del broker (404 en Fichas ajenas y en archivos en espera ajenos, vista sin datos internos);
+  - el DNI subido y leído antes de guardar, y adjuntado al crear la Ficha;
+  - la documentación obligatoria y opcional (el DNI de los familiares no frena el envío; las partidas, sí);
+  - el domicilio, el código postal y la edad calculada;
+  - la videollamada solo video (un audio renombrado a `.mp4` no pasa) en el navegador y en el servidor;
   - el catálogo de motivos (solo el admin);
   - la lista negra al rechazar;
   - el override (rol, estado, motivo y caso simple);
-  - el cifrado de la Clave Fiscal;
+  - la Clave Fiscal: solo después del médico, solo planes con traspaso, cifrado, autogestión y destrucción al enviar el QR;
   - el QR con y sin aviso;
-  - la cadena de firmas;
+  - la trazabilidad con nombres;
+  - la cadena de firmas, también en Fichas firmadas con la versión anterior del documento (siguen verificando al pedir, cargar y destruir la Clave Fiscal);
   - el bot en el canal del broker;
   - el aislamiento del chat.
 - Esquema SQL: en una base vacía, `psql -f docs/sql/modulo-comercial.sql` y después `psql -f docs/sql/prueba-modulo-comercial.sql`. Cada caso de la prueba dice si tiene que fallar. Cubre:

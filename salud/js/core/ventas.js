@@ -13,8 +13,19 @@
        2 Auditoría telefónica y/o contrato + DDJJ firmados por el afiliado
        3 Auditoría Médica: sello (hash) de la auditora y aprobación con hash
          del Médico Auditor, o el override del Administrador Principal
-       4 Vuelta a Administración: QR de ARCA (no en el Directo) y cierre.
+       4 Vuelta a Administración: en los planes con traspaso de aportes,
+         Administración le pide la Clave Fiscal al broker (recién ahora: no
+         tiene sentido pedirla antes de la aprobación médica), el broker la
+         carga cifrada o marca la autogestión, y se envía el QR de ARCA.
+         El Directo no lleva QR. Después, el cierre definitivo.
      Observada (amarillo) y Rechazada (rojo) con motivos de un catálogo.
+   · La edad sale siempre de la fecha de nacimiento (nadie la tipea).
+   · Documentación «obligatoria para enviar a auditoría» y «opcional /
+     diferida» (el DNI de los familiares se pide después, para la credencial).
+     El broker solo aporta videollamadas (nunca audios de llamadas: la
+     auditoría telefónica la hacen las auditoras internas).
+   · Trazabilidad del legajo: quién hizo cada paso, con nombre y apellido,
+     fecha y hora y el hash que corresponda.
    · Cada cambio de estado queda en el registro de auditoría y genera el
      aviso del bot para el chat privado del broker.
    · Lista negra: una Ficha Rechazada manda el CUIT del titular y el DNI de
@@ -67,6 +78,16 @@
   const planCorto = (f) => `${unidadDe(f).nombre} · ${modalidadDe(f).corto}`;
   const VINCULOS = ['Cónyuge', 'Concubino/a', 'Hijo/a', 'Hijo/a del cónyuge', 'Menor a cargo', 'Otro'];
   const NACIONALIDADES = ['Argentina', 'Boliviana', 'Brasileña', 'Chilena', 'Colombiana', 'Paraguaya', 'Peruana', 'Uruguaya', 'Venezolana', 'Otra'];
+  /* ---------- Domicilio del titular ---------- */
+  /** Las 24 jurisdicciones (23 provincias y la Ciudad Autónoma de Buenos Aires). */
+  const PROVINCIAS = ['Buenos Aires', 'Ciudad Autónoma de Buenos Aires', 'Catamarca', 'Chaco', 'Chubut', 'Córdoba', 'Corrientes', 'Entre Ríos', 'Formosa', 'Jujuy', 'La Pampa', 'La Rioja', 'Mendoza', 'Misiones', 'Neuquén', 'Río Negro', 'Salta', 'San Juan', 'San Luis', 'Santa Cruz', 'Santa Fe', 'Santiago del Estero', 'Tierra del Fuego, Antártida e Islas del Atlántico Sur', 'Tucumán'];
+  const PAIS_DEFECTO = 'Argentina';
+  const PAISES = ['Argentina', 'Bolivia', 'Brasil', 'Chile', 'Colombia', 'Paraguay', 'Perú', 'Uruguay', 'Venezuela', 'España', 'Italia', 'Estados Unidos'];
+  const esArgentina = (pais) => norm(pais || PAIS_DEFECTO) === 'argentina';
+  /** Código postal argentino: el de 4 números (1414) o el CPA de 8 caracteres (C1414AAB). */
+  const cpValido = (cp, pais = PAIS_DEFECTO) => { const c = String(cp || '').replace(/\s+/g, '').toUpperCase(); return esArgentina(pais) ? /^\d{4}$/.test(c) || /^[A-HJ-NP-Z]\d{4}[A-Z]{3}$/.test(c) : c.length >= 3 && c.length <= 12; };
+  /** «Av. Corrientes 1234, CABA (C1043), Ciudad Autónoma de Buenos Aires, Argentina». */
+  const domicilioTexto = (t = {}) => [t.domicilio, t.localidad && `${t.localidad}${t.codigoPostal ? ` (${t.codigoPostal})` : ''}`, t.provincia, t.pais].filter(Boolean).join(', ');
 
   /* ---------- Contratos por unidad y plan ---------- */
   const CLAUSULAS_COMUNES = [
@@ -94,8 +115,22 @@
     return base ? Object.assign({ clave, unidad: unidadDe(f).nombre }, base, (propia && propia[clave]) || {}) : null;
   }
 
-  /** Edad a una fecha (acepta edad declarada si no hay fecha de nacimiento). */
+  /**
+   * Edad a una fecha. Sale de la fecha de nacimiento: el campo «Edad» de la Ficha es de solo
+   * lectura y se recalcula al guardar. (Las Fichas viejas sin fecha usan la edad que tenían.)
+   */
   const edadDe = (p, hoy) => (p && p.nacimiento ? fechas.edad(p.nacimiento, hoy) : p && p.edad != null && p.edad !== '' ? num(p.edad) : null);
+  const fechaIsoValida = (s) => { if (!/^\d{4}-\d{2}-\d{2}$/.test(String(s || ''))) return false; const d = new Date(`${s}T12:00:00Z`); return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s; };
+  /** '' si la fecha de nacimiento sirve; si no, el problema. `deQuien`: «del titular», «del familiar 2 (Mateo)». */
+  function problemaNacimiento(nac, deQuien, hoy = fechas.hoy()) {
+    if (!nac) return `Indicá la fecha de nacimiento ${deQuien}.`;
+    if (!fechaIsoValida(nac)) return `La fecha de nacimiento ${deQuien} no es válida.`;
+    if (nac > hoy) return `La fecha de nacimiento ${deQuien} es posterior a hoy.`;
+    if (fechas.edad(nac, hoy) > 120) return `Revisá la fecha de nacimiento ${deQuien}: da más de 120 años.`;
+    return '';
+  }
+  /** Edad que se guarda (derivada): número o '' si no hay una fecha válida. */
+  const edadGuardada = (nac, hoy = fechas.hoy()) => (fechaIsoValida(nac) && nac <= hoy ? fechas.edad(nac, hoy) : '');
   const personasDe = (f) => [Object.assign({ vinculo: 'Titular', titular: true, clave: 'titular' }, f.titular || {})].concat((f.familiares || []).map((x) => Object.assign({ titular: false, clave: x.id }, x)));
   function precioFranja(plan, edad) {
     const fr = (plan && plan.precios) || [];
@@ -123,19 +158,24 @@
   }
 
   /* ---------- Documentos ---------- */
-  /** `permanente`: queda en el legajo y nadie lo puede borrar ni sobrescribir (las versiones nuevas se suman). */
+  /**
+   * `permanente`: queda en el legajo y nadie lo puede borrar ni sobrescribir (las versiones nuevas se suman).
+   * `soloVideo`: el broker sube únicamente videollamadas (nunca audios de llamadas: la auditoría
+   * telefónica la hacen las auditoras internas). `diferido`: se puede pedir después del envío
+   * (el DNI de los familiares, para la credencial) y no forma parte de lo que se firma.
+   */
   const TIPOS_DOC = {
     dni_frente: { nombre: 'DNI del titular · frente', ia: true },
     dni_dorso: { nombre: 'DNI del titular · dorso', ia: true },
     dni: { nombre: 'DNI del titular (frente y dorso)', ia: true },
-    dni_familiar: { nombre: 'DNI de los familiares', ia: true },
-    partida: { nombre: 'Partidas (nacimiento, matrimonio o convivencia)' },
+    dni_familiar: { nombre: 'DNI de los familiares', ia: true, diferido: true, ayuda: 'Opcional: no frena el envío. Suele pedirse después del QR, al tramitar la credencial.' },
+    partida: { nombre: 'Partidas (nacimiento, matrimonio o convivencia)', ayuda: 'Obligatorias si hay familiares a cargo: validan el vínculo.' },
     codem: { nombre: 'CODEM', ia: true },
-    sabana: { nombre: 'Sábana de aportes', ia: true },
+    sabana: { nombre: 'Sábana de aportes', ia: true, ayuda: 'Podés subir más de un archivo (por ejemplo, un PDF por período).' },
     cdil: { nombre: 'CDIL', ia: true },
     cert_negativa: { nombre: 'Certificación negativa', ia: true },
-    ddjj: { nombre: 'DDJJ de salud en papel (escaneada)', ia: true },
-    consentimiento: { nombre: 'Audio o video de respaldo', multimedia: true },
+    ddjj: { nombre: 'DDJJ de salud en papel (escaneada)', ia: true, ayuda: 'Opcional: la DDJJ que vale es la que firma el afiliado.' },
+    consentimiento: { nombre: 'Videollamada de respaldo (solo video)', multimedia: true, soloVideo: true, ayuda: 'Solo videollamadas grabadas (MP4, MOV, WEBM, MKV…). No se aceptan audios de llamadas: la auditoría telefónica la hacen nuestras auditoras.' },
     grabacion_auditoria: { nombre: 'Grabación de la auditoría telefónica', multimedia: true, interno: true, permanente: true },
     contrato: { nombre: 'Contrato', generado: true, permanente: true },
     ddjj_firmada: { nombre: 'DDJJ de salud', generado: true, permanente: true },
@@ -145,13 +185,39 @@
     otro: { nombre: 'Otro documento' }
   };
   const esPermanente = (d) => !!d && (!!(TIPOS_DOC[d.tipo] || {}).permanente || /^evidencia/.test(d.tipo));
-  /** Qué documentos pide cada Ficha según la modalidad y el grupo familiar. */
+  /**
+   * Documentación «obligatoria para enviar a auditoría», según la modalidad y el grupo familiar:
+   * el DNI del titular, las partidas si hay familiares a cargo y, con aportes, CODEM, sábana, CDIL
+   * y certificación negativa. El DNI de los familiares, la DDJJ en papel y la videollamada son opcionales.
+   */
   function requeridos(f) {
     const m = modalidadDe(f);
-    const r = ['dni_frente', 'dni_dorso', 'consentimiento'];
-    if ((f.familiares || []).length) r.push('dni_familiar', 'partida');
+    const r = ['dni_frente', 'dni_dorso'];
+    if ((f.familiares || []).length) r.push('partida');
     if (m.aportes) r.push('codem', 'sabana', 'cdil', 'cert_negativa');
     return r;
+  }
+  /** «Opcional / diferida»: no frena el envío. */
+  function opcionales(f) {
+    const r = [];
+    if ((f.familiares || []).length) r.push('dni_familiar');
+    r.push('consentimiento', 'ddjj', 'otro');
+    return r;
+  }
+  const GRUPOS_DOC = { obligatoria: 'Obligatoria para enviar a auditoría', opcional: 'Opcional / Diferida' };
+  /** Las dos listas de la sección de documentación, en orden. */
+  const documentacion = (f) => ({ obligatoria: requeridos(f), opcional: opcionales(f) });
+  /** Tipos que el broker puede subir en esa Ficha (los internos y los generados, nunca). */
+  const subeBroker = (f, tipo) => requeridos(f).concat(opcionales(f)).includes(tipo);
+  /**
+   * ¿El broker puede agregar ese documento ahora? En carga y si está observada, todos los suyos;
+   * después del envío, solo los diferidos (el DNI de los familiares), salvo Rechazada o Desistida.
+   */
+  function brokerPuedeSubir(f, tipo) {
+    const T = TIPOS_DOC[tipo];
+    if (!T || T.interno || T.generado || !subeBroker(f, tipo)) return false;
+    if (['borrador', 'observada'].includes(f.estado)) return true;
+    return !!T.diferido && !['rechazada', 'no_aprobada', 'desistida'].includes(f.estado);
   }
   const vigente = (d) => !d.eliminado && d.vigente !== false;
   const docsDe = (f, tipo) => (f.documentos || []).filter((d) => d.tipo === tipo && vigente(d));
@@ -170,6 +236,8 @@
   }
   const dniDeCuit = (c) => { const d = dig(c); return d.length === 11 ? String(Number(d.slice(2, 10))) : ''; };
   const dniNorm = (d) => { const x = dig(d); return x ? String(Number(x)) : ''; };
+  /** DNI argentino: 7 u 8 números (un CUIL de 11 no es un DNI). */
+  const dniValido = (d) => /^\d{7,8}$/.test(dniNorm(d));
   const formatoCuit = (c) => { const d = dig(c); return d.length === 11 ? `${d.slice(0, 2)}-${d.slice(2, 10)}-${d[10]}` : String(c || ''); };
 
   /* ---------- Lista negra ---------- */
@@ -180,7 +248,8 @@
     // Primero el DNI declarado; el que está adentro del CUIT solo suma si es distinto (CUIT ajeno: señal de fraude)
     if (dniNorm(t.dni)) out.push({ tipo: 'dni', valor: dniNorm(t.dni), de: 'Titular' });
     if (dig(t.cuit)) out.push({ tipo: 'cuit', valor: dig(t.cuit), de: 'Titular' }, { tipo: 'dni', valor: dniDeCuit(t.cuit), de: 'Titular (DNI del CUIT)' });
-    (f.familiares || []).forEach((x) => { if (dniNorm(x.dni)) out.push({ tipo: 'dni', valor: dniNorm(x.dni), de: `${x.vinculo || 'Familiar'}: ${nombreDe(x)}` }); });
+    // Un CUIL cargado en el lugar del DNI también se revisa por el DNI que tiene adentro
+    (f.familiares || []).forEach((x) => { const d = dniNorm(x.dni); if (d) out.push({ tipo: 'dni', valor: d.length === 11 && cuitValido(d) ? dniDeCuit(d) : d, de: `${x.vinculo || 'Familiar'}: ${nombreDe(x)}` }); });
     const vistos = new Set();
     return out.filter((x) => x.valor && !vistos.has(`${x.tipo}:${x.valor}`) && vistos.add(`${x.tipo}:${x.valor}`));
   }
@@ -214,9 +283,10 @@
     auditoria_medica: { fase: 'ingreso', etapa: 1, nombre: 'En auditoría médica (DDJJ)', color: 'azul', broker: 'En auditoría médica' },
     auditoria_telefonica: { fase: 'enrutamiento', etapa: 2, nombre: 'Auditoría telefónica', color: 'azul', broker: 'Auditoría telefónica' },
     firma_afiliado: { fase: 'enrutamiento', etapa: 2, nombre: 'Contrato y DDJJ: firma del afiliado', color: 'azul', broker: 'Esperando la firma del afiliado' },
-    firma_auditora: { fase: 'medica', etapa: 3, nombre: 'Auditoría Médica: sello de la auditora', color: 'azul', broker: 'En Auditoría Médica' },
-    firma_medico: { fase: 'medica', etapa: 3, nombre: 'Auditoría Médica: aprobación del Médico Auditor', color: 'azul', broker: 'En Auditoría Médica' },
-    traspaso: { fase: 'cierre', etapa: 4, nombre: 'Administración: QR de ARCA', color: 'azul', broker: 'En Administración: QR de ARCA' },
+    firma_auditora: { fase: 'medica', etapa: 3, nombre: 'Auditoría Médica: sello de la auditora', color: 'azul', broker: 'En Auditoría Médica: revisión de las auditoras' },
+    firma_medico: { fase: 'medica', etapa: 3, nombre: 'Auditoría Médica: aprobación del Médico Auditor', color: 'azul', broker: 'En Auditoría Médica: Médico Auditor' },
+    traspaso: { fase: 'cierre', etapa: 4, nombre: 'Administración: Clave Fiscal y QR de ARCA', color: 'azul', broker: 'En Administración: QR de ARCA' },
+    clave_fiscal: { fase: 'cierre', etapa: 4, nombre: 'Administración: Clave Fiscal pedida al broker', color: 'azul', broker: 'Clave Fiscal solicitada: completala', accionBroker: true },
     por_aprobar: { fase: 'cierre', etapa: 4, nombre: 'Administración: cierre definitivo', color: 'azul', broker: 'En Administración: cierre' },
     aprobada: { fase: 'cierre', etapa: 4, nombre: 'Aprobada', color: 'verde', broker: 'Aprobada', final: true },
     observada: { fase: null, etapa: null, nombre: 'Observada', color: 'amarillo', broker: 'Observada' },
@@ -235,7 +305,7 @@
     return [m.llamada ? 'Auditoría telefónica' : '', contrato].filter(Boolean).join(' + ');
   }
   /** Las 5 fases (carga y las 4 etapas) con el nombre que corresponde a este plan. */
-  const fasesDe = (f) => FASES.map((x) => (x.id === 'enrutamiento' ? Object.assign({}, x, { nombre: nombreEnrutamiento(f) }) : x.id === 'cierre' && !modalidadDe(f).traspaso ? Object.assign({}, x, { nombre: 'Administración · cierre (sin QR)' }) : x));
+  const fasesDe = (f) => FASES.map((x) => (x.id === 'enrutamiento' ? Object.assign({}, x, { nombre: nombreEnrutamiento(f) }) : x.id === 'cierre' ? Object.assign({}, x, { nombre: modalidadDe(f).traspaso ? 'Administración · Clave Fiscal, QR de ARCA y cierre' : 'Administración · cierre (sin QR)' }) : x));
   /** Etapas de firma que exige la modalidad, en orden. Sin contrato: no firma el afiliado. El Médico Auditor (o el override) siempre al final. */
   const etapasFirma = (f) => (modalidadDe(f).contrato ? ['afiliado', 'auditora', 'medico'] : ['auditora', 'medico']);
   const ESTADO_FIRMA = { afiliado: 'firma_afiliado', auditora: 'firma_auditora', medico: 'firma_medico', override: 'firma_medico' };
@@ -244,10 +314,12 @@
   /**
    * Enrutamiento condicional: a qué estado pasa la Ficha cuando termina el paso actual.
    * Es la única fuente de verdad del orden; el servidor rechaza cualquier otro salto.
-   *   Único:   1 → telefónica → 3 auditora → médico → 4 QR → cierre
-   *   Híbrido: 1 → telefónica → contrato y DDJJ → 3 → 4 QR → cierre
-   *   Directo: 1 → contrato y DDJJ → 3 → 4 cierre (sin QR)
+   *   Único:   1 → telefónica → 3 auditora → médico → 4 Clave Fiscal → QR → cierre
+   *   Híbrido: 1 → telefónica → contrato y DDJJ → 3 → 4 Clave Fiscal → QR → cierre
+   *   Directo: 1 → contrato y DDJJ → 3 → 4 cierre (sin Clave Fiscal ni QR)
    *   PMO (Celsius y MIC): igual que el Híbrido, con el Contrato PMO.
+   * En la etapa 4, «traspaso» es Administración: pide la Clave Fiscal («clave_fiscal», la completa
+   * el broker y vuelve a «traspaso») y después carga el QR, que la pasa a «por_aprobar».
    */
   function siguiente(f) {
     const m = modalidadDe(f);
@@ -261,6 +333,7 @@
       if (i >= 0 && i < etapas.length - 1) return ESTADO_FIRMA[etapas[i + 1]];
       return m.traspaso ? 'traspaso' : 'por_aprobar';
     }
+    if (e === 'clave_fiscal') return 'traspaso';
     if (e === 'traspaso') return 'por_aprobar';
     if (e === 'por_aprobar') return 'aprobada';
     return null;
@@ -285,7 +358,7 @@
     { id: 'obs-aportes', tipo: 'observada', texto: 'Los aportes declarados no coinciden con la sábana' },
     { id: 'obs-partida', tipo: 'observada', texto: 'Falta la partida del grupo familiar' },
     { id: 'obs-ddjj', tipo: 'observada', texto: 'DDJJ de salud incompleta' },
-    { id: 'obs-arca', tipo: 'observada', texto: 'Clave Fiscal de ARCA incorrecta o faltante' },
+    // La Clave Fiscal incorrecta no se observa: Administración la vuelve a pedir (Estado 4)
     { id: 'obs-telefonica', tipo: 'observada', texto: 'Auditoría telefónica no conforme', codigo: 'telefonica_no_conforme' },
     { id: 'obs-traspaso', tipo: 'observada', texto: 'Traspaso rechazado por ARCA o la Superintendencia', codigo: 'traspaso_rechazado' },
     { id: 'rec-ddjj', tipo: 'rechazada', texto: 'Falsedad en la declaración jurada de salud' },
@@ -368,12 +441,57 @@
     f.estadoAntesDeObservar = f.estado === 'enviada' ? 'en_auditoria' : f.estado;
     return transicion(f, 'observada', quien, { ahora, detalle: m.texto });
   }
-  /** Reenvío del broker después de una observación: vuelve al paso en el que estaba. */
-  function reenviar(f, quien, { ahora = new Date().toISOString() } = {}) {
+  /**
+   * Reenvío del broker después de una observación: vuelve al paso en el que estaba, o al que
+   * indique `destino` (ver destinoReenvio: si corrigió datos o cambió lo firmado, no vuelve igual).
+   */
+  function reenviar(f, quien, { ahora = new Date().toISOString(), destino = null, detalle = '' } = {}) {
     if (f.estado !== 'observada') throw falla(409, 'La Ficha no está observada.');
     f.observacionAnterior = f.observacion;
     f.observacion = null;
-    return transicion(f, f.estadoAntesDeObservar || 'en_auditoria', quien, { ahora, detalle: 'Reenviada con lo pedido' });
+    if (f.correccion) f.correcciones = (f.correcciones || []).concat([Object.assign({}, f.correccion, { reenviadaEn: ahora })]).slice(-20);
+    delete f.correccion;
+    return transicion(f, destino || f.estadoAntesDeObservar || 'en_auditoria', quien, { ahora, detalle: detalle || 'Reenviada con lo pedido' });
+  }
+  /** ¿El broker puede corregir los datos? En carga, y si la observaron antes de la aprobación médica (etapas 1 a 3). */
+  const brokerEditaDatos = (f) => f.estado === 'borrador' || (f.estado === 'observada' && num((ESTADOS[f.estadoAntesDeObservar] || {}).etapa) >= 1 && num((ESTADOS[f.estadoAntesDeObservar] || {}).etapa) <= 3);
+  /** Partes que se comparan al guardar una Ficha observada (la edad no: sale de la fecha). */
+  const sinEdad = (p) => { const x = Object.assign({}, p || {}); delete x.edad; return x; };
+  const huellaPartes = (f) => ({
+    datos: F.hashDe({ unidad: f.unidad || '', modalidad: f.modalidad || '', planId: f.planId || '', titular: sinEdad(f.titular), familiares: (f.familiares || []).map(sinEdad), laboral: f.laboral || {}, medioPago: f.medioPago || '' }),
+    ddjj: F.hashDe({ personas: (f.ddjj || {}).personas || {}, observaciones: (f.ddjj || {}).observaciones || '' })
+  });
+  /** Marca qué corrigió el broker en una Ficha observada (comparando antes y después de guardar). */
+  function marcarCorreccion(f, antes, { ahora = new Date().toISOString(), por = null } = {}) {
+    const despues = huellaPartes(f);
+    const c = f.correccion || {};
+    if (antes.datos !== despues.datos) c.datos = true;
+    if (antes.ddjj !== despues.ddjj) c.ddjj = true;
+    if (c.datos || c.ddjj) f.correccion = Object.assign(c, { en: ahora, por });
+    return f.correccion || null;
+  }
+  /**
+   * Adónde vuelve una Ficha observada cuando el broker la reenvía:
+   * · corrigió datos (titular, familia, laboral): vuelve al Estado 1, a controlarse de nuevo;
+   * · cambió la DDJJ o un documento que ya estaba firmado: se anulan las firmas y se vuelve a firmar;
+   * · si no: al mismo paso en el que estaba.
+   */
+  function destinoReenvio(db, f, verificarFirma) {
+    const c = f.correccion || {};
+    const firmas = firmasDe(db, f.id);
+    if (c.datos) return { destino: 'en_auditoria', anular: firmas.length > 0, motivo: 'Se corrigieron datos: vuelve al Estado 1 para controlarse de nuevo.' };
+    const rota = firmas.length > 0 && !verificarCadena(db, f, verificarFirma).eslabones.every((x) => x.valida);
+    if (firmas.length && (c.ddjj || rota)) return { destino: ESTADO_FIRMA[etapasFirma(f)[0]], anular: true, motivo: 'Cambió lo que ya estaba firmado: se vuelve a firmar.' };
+    return { destino: f.estadoAntesDeObservar || 'en_auditoria', anular: false, motivo: '' };
+  }
+  /** Anula todas las firmas vigentes de la Ficha (quedan registradas) y lo que dependía de ellas. */
+  function anularFirmas(db, f, por, ahora = new Date().toISOString()) {
+    const n = firmasDe(db, f.id).map((x) => Object.assign(x, { estado: 'anulada', anuladaEn: ahora, anuladaPor: por })).length;
+    f.firmaAfiliado = null;
+    if (f.ddjj) delete f.ddjj.afiliado;
+    delete f.override;
+    delete f.medico;
+    return n;
   }
   /** Rechazar (rojo): motivo del catálogo, comentario opcional y lista negra permanente de todo el grupo. */
   function rechazar(db, f, quien, { motivoId, comentario = '', nuevoId, ahora = new Date().toISOString() } = {}) {
@@ -399,14 +517,15 @@
     if (f.estado !== 'firma_medico') throw falla(409, 'El override reemplaza la aprobación del Médico Auditor: la Ficha tiene que estar en Auditoría Médica, con el sello de la auditora.');
     const m = MOTIVOS_OVERRIDE.find((x) => x.id === motivoId);
     if (!m) throw falla(400, 'Elegí el motivo del override.');
-    if (m.id === 'caso_simple' && patologiasDeclaradas(f).length) throw falla(400, 'La DDJJ declara preexistencias: no es un caso simple. Elegí otro motivo o esperá al Médico Auditor.');
+    // «Caso simple» solo si nada pide al Médico Auditor: ni la DDJJ de la Ficha ni lo que la IA leyó en la DDJJ en papel
+    if (m.id === 'caso_simple' && (patologiasDeclaradas(f).length || (f.preDictamen && f.preDictamen.requiereMedico))) throw falla(400, 'La DDJJ declara preexistencias (o la DDJJ en papel menciona patologías): no es un caso simple. Elegí otro motivo o esperá al Médico Auditor.');
     return m;
   }
 
   /* ---------- SLA: demoras por estado ---------- */
   /** Horas máximas en cada estado (Dirección las cambia en config.ventas.sla). `responsable`: quién la tiene que mover. */
-  const SLA_HORAS = { enviada: 4, en_auditoria: 24, auditoria_medica: 24, auditoria_telefonica: 48, firma_afiliado: 72, firma_auditora: 24, firma_medico: 24, traspaso: 240, por_aprobar: 24, observada: 72 };
-  const RESPONSABLE = { enviada: 'Auditoría', en_auditoria: 'Auditoría', auditoria_medica: 'Médico Auditor', auditoria_telefonica: 'Auditoría', firma_afiliado: 'Afiliado', firma_auditora: 'Auditoría', firma_medico: 'Médico Auditor', traspaso: 'Administración', por_aprobar: 'Administración', observada: 'Broker' };
+  const SLA_HORAS = { enviada: 4, en_auditoria: 24, auditoria_medica: 24, auditoria_telefonica: 48, firma_afiliado: 72, firma_auditora: 24, firma_medico: 24, traspaso: 240, clave_fiscal: 48, por_aprobar: 24, observada: 72 };
+  const RESPONSABLE = { enviada: 'Auditoría', en_auditoria: 'Auditoría', auditoria_medica: 'Médico Auditor', auditoria_telefonica: 'Auditoría', firma_afiliado: 'Afiliado', firma_auditora: 'Auditoría', firma_medico: 'Médico Auditor', traspaso: 'Administración', clave_fiscal: 'Broker', por_aprobar: 'Administración', observada: 'Broker' };
   const desdeDe = (f) => f.estadoDesde || ((f.transiciones || []).slice(-1)[0] || {}).en || f.enviadaEn || f.creadoEn;
   function sla(f, { ahora = Date.now(), db } = {}) {
     const horas = Object.assign({}, SLA_HORAS, ((((db || {}).config || {}).ventas || {}).sla) || {})[f.estado];
@@ -428,6 +547,52 @@
   }
   /** ¿La Ficha necesita la gestión con ARCA? Solo los planes con QR (traspaso de aportes). */
   const usaArca = (f) => modalidadDe(f).traspaso;
+  /**
+   * En qué punto está la Clave Fiscal (null si el plan no la usa):
+   *   no_solicitada → (Administración: «Solicitar Clave Fiscal», Estado 4) → solicitada
+   *   → (el broker la carga cifrada o marca la autogestión) → cargada → (se envía el QR) → finalizada.
+   * Las Fichas anteriores a este circuito, que la traían desde la carga, cuentan como «cargada».
+   */
+  function estadoArca(f) {
+    if (!usaArca(f)) return null;
+    const a = f.arca || {};
+    if (a.estado) return a.estado;
+    if (a.qr && a.qr.enviadoEn) return 'finalizada';
+    return a.autogestion || a.clave || a.tieneClave ? 'cargada' : 'no_solicitada';
+  }
+  const ESTADOS_ARCA = { no_solicitada: 'Sin pedir', solicitada: 'Pedida al broker', cargada: 'Recibida', finalizada: 'QR enviado' };
+  /** «WhatsApp y email»: los canales por los que salió un aviso, como se leen. */
+  const canalesTexto = (cs) => (cs || []).map((c) => ({ whatsapp: 'WhatsApp', email: 'email', sms: 'SMS' }[c] || c)).join(' y ');
+  /**
+   * Administración le pide la Clave Fiscal al broker. Recién en el Estado 4, después de la aprobación
+   * del Médico Auditor (o del override). Si ya había una clave (por ejemplo, no funcionó), se destruye:
+   * el que llama lo registra. Devuelve el aviso del bot y si había una clave guardada.
+   */
+  function solicitarClave(f, quien, { comentario = '', ahora = new Date().toISOString() } = {}) {
+    if (!usaArca(f)) throw falla(409, 'Este plan no lleva traspaso de aportes: no hace falta la Clave Fiscal.');
+    if (f.estado !== 'traspaso') throw falla(409, 'La Clave Fiscal se pide en el Estado 4, cuando la Ficha ya tiene la aprobación del Médico Auditor (o el override).');
+    if (estadoArca(f) === 'finalizada') throw falla(409, 'El QR de ARCA ya se envió: la gestión con la Clave Fiscal terminó.');
+    const a = Object.assign({}, f.arca || {});
+    // Firmas viejas (documento v2) incluían la autogestión: se conserva la que se firmó
+    if (!('autogestionFirmada' in a)) a.autogestionFirmada = !!a.autogestion;
+    const habiaClave = !!a.clave;
+    const c = String(comentario || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+    const pedido = { en: ahora, por: quienDe(quien), comentario: c };
+    f.arca = Object.assign(a, { estado: 'solicitada', solicitudes: (a.solicitudes || []).concat([pedido]).slice(-20), solicitadaEn: ahora, solicitadaPor: pedido.por, comentario: c, autogestion: false, avisarCambioClave: true, clave: null, tieneClave: false, cargadaEn: null, cargadaPor: null });
+    if (habiaClave) f.arca.purgadaEn = ahora;
+    return { aviso: transicion(f, 'clave_fiscal', quien, { ahora, detalle: c ? `Clave Fiscal solicitada al broker: ${c}` : 'Clave Fiscal solicitada al broker' }), habiaClave };
+  }
+  /**
+   * El broker completa lo que pidió Administración: la Clave Fiscal (ya cifrada con AES-256 por quien
+   * llama: el servidor o el navegador de la demostración) o «Autogestión realizada por el afiliado»,
+   * que marca la Ficha para NO mandar el aviso de cambio de clave. Vuelve a Administración para el QR.
+   */
+  function cargarClave(f, quien, { autogestion = false, cifrada = null, ahora = new Date().toISOString() } = {}) {
+    if (f.estado !== 'clave_fiscal' || estadoArca(f) !== 'solicitada') throw falla(409, 'Administración todavía no pidió la Clave Fiscal de esta Ficha (o ya la recibió).');
+    if (!autogestion && !cifrada) throw falla(400, 'Cargá la Clave Fiscal de ARCA o tildá «Autogestión realizada por el afiliado».');
+    Object.assign(f.arca, { estado: 'cargada', autogestion: !!autogestion, avisarCambioClave: !autogestion, clave: autogestion ? null : cifrada, tieneClave: !autogestion, cargadaEn: ahora, cargadaPor: quienDe(quien) });
+    return transicion(f, 'traspaso', quien, { ahora, detalle: autogestion ? 'Autogestión realizada por el afiliado: sin Clave Fiscal' : 'Clave Fiscal cargada (cifrada)' });
+  }
   /**
    * Mensaje del QR de ARCA para el afiliado (email y WhatsApp). Solo si NO tildó
    * «Autogestión realizada por el afiliado» se agrega el aviso de que ya puede cambiar su Clave Fiscal.
@@ -557,33 +722,55 @@
     const m = modalidadDe(f);
     if (!(unidadDe(f).modalidades || []).includes(m.id)) p.push(`${unidadDe(f).nombre} no tiene el plan ${m.corto}.`);
     if (!t.nombre || !t.apellido) p.push('Completá el nombre y el apellido del titular.');
-    if (dniNorm(t.dni).length < 7) p.push('El DNI del titular no es válido.');
+    if (!dniValido(t.dni)) p.push('El DNI del titular no es válido (7 u 8 números).');
     if (!cuitValido(t.cuit)) p.push('El CUIL/CUIT del titular no es válido.');
     else if (dniDeCuit(t.cuit) !== dniNorm(t.dni)) p.push('El CUIL/CUIT del titular no corresponde a su DNI.');
-    if (!t.nacimiento) p.push('Indicá la fecha de nacimiento del titular.');
-    if (t.edad === '' || t.edad == null) p.push('Indicá la edad del titular.');
-    else if (t.nacimiento && fechas.edad(t.nacimiento, hoy) !== num(t.edad)) p.push(`La edad del titular (${t.edad}) no coincide con su fecha de nacimiento (${fechas.edad(t.nacimiento, hoy)} años).`);
+    // La edad no se tipea: sale de la fecha de nacimiento
+    const pn = problemaNacimiento(t.nacimiento, 'del titular', hoy);
+    if (pn) p.push(pn);
     if (!t.nacionalidad) p.push('Indicá la nacionalidad del titular.');
+    // Domicilio completo: lo necesitan el padrón y la credencial
+    const pais = t.pais || PAIS_DEFECTO;
+    if (!String(t.domicilio || '').trim() || !String(t.localidad || '').trim()) p.push('Completá el domicilio y la localidad del titular.');
+    if (esArgentina(pais) && !PROVINCIAS.includes(t.provincia)) p.push('Elegí la provincia del domicilio del titular.');
+    else if (!esArgentina(pais) && !String(t.provincia || '').trim()) p.push('Indicá la provincia, estado o región del domicilio del titular.');
+    if (!cpValido(t.codigoPostal, pais)) p.push(esArgentina(pais) ? 'El código postal no es válido: 4 números (1414) o el CPA de 8 caracteres (C1414AAB).' : 'Indicá el código postal del domicilio del titular.');
+    // El contrato, la DDJJ y el QR de ARCA le llegan por WhatsApp o email
+    if (!String(t.celular || '').trim() && !String(t.email || '').trim()) p.push('Cargá el celular o el email del titular: por ahí le llegan el contrato, la DDJJ y el QR de ARCA.');
+    if (String(t.email || '').trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(t.email).trim())) p.push('El email del titular no es válido.');
     if (!f.planId) p.push('Elegí el plan.');
+    const vistos = new Map([[dniNorm(t.dni), 'el titular']]);
     (f.familiares || []).forEach((x, i) => {
+      const quien = `del familiar ${i + 1}${x.nombre ? ` (${x.nombre})` : ''}`;
       if (!x.nombre || !x.apellido) p.push(`Completá el nombre y apellido del familiar ${i + 1}.`);
-      if (dniNorm(x.dni).length < 7) p.push(`El DNI del familiar ${i + 1} no es válido.`);
-      if (x.edad === '' || x.edad == null) p.push(`Indicá la edad del familiar ${i + 1}.`);
+      if (!dniValido(x.dni)) p.push(`El DNI del familiar ${i + 1} no es válido (7 u 8 números; no el CUIL).`);
+      else if (vistos.has(dniNorm(x.dni))) p.push(`El DNI del familiar ${i + 1} se repite con ${vistos.get(dniNorm(x.dni))}.`);
+      else vistos.set(dniNorm(x.dni), `el familiar ${i + 1}`);
+      const pf = problemaNacimiento(x.nacimiento, quien, hoy);
+      if (pf) p.push(pf);
     });
     if (m.aportes) {
       if (!cuitValido((f.laboral || {}).cuitEmpleador)) p.push('El CUIT del empleador no es válido.');
       if (!(num((f.laboral || {}).aportePerCapita) > 0)) p.push('Indicá el aporte per cápita.');
     }
-    if (usaArca(f)) {
-      const a = f.arca || {};
-      if (!a.autogestion && !a.tieneClave) p.push('Cargá la Clave Fiscal de ARCA o tildá «Autogestión realizada por el afiliado».');
-    }
+    // La Clave Fiscal de ARCA ya no se pide en la carga: la pide Administración en el Estado 4
     estadoDdjj(f, { d: f.ddjj || {} }).faltan.forEach((x) => p.push(`DDJJ: ${x}`));
     if (!f.ddjj || !f.ddjj.completada) p.push('Confirmá que el titular revisó la pre-auditoría de salud de todo el grupo.');
     faltantes(f).forEach((t2) => p.push(`Falta subir: ${TIPOS_DOC[t2].nombre}.`));
     if (enListaNegra(db, identificadores(f)).length) p.push('Alguno de estos datos no puede afiliarse. Consultá con Auditoría.');
     return p;
   }
+
+  /* ---------- Controles que tilda Auditoría (el servidor exige todos) ---------- */
+  /** Estado 1: control de documentación y aportes antes de aprobar. Con familiares, las partidas acreditan el vínculo. */
+  function checklistIngreso(f) {
+    return [['documentos', 'Documentación obligatoria completa y legible'], ['identidad', 'DNI y CUIL/CUIT verificados (cruce con el DNI leído)']]
+      .concat(modalidadDe(f).aportes ? [['aportes', 'Aportes: CODEM, sábana, CDIL y certificación negativa']] : [])
+      .concat((f.familiares || []).length ? [['vinculos', 'Vínculos acreditados con las partidas (quién ingresa y quién no)']] : [])
+      .concat([['ddjj', 'Pre-auditoría de la DDJJ revisada'], ['predictamen', 'Pre-dictamen de la IA revisado']]);
+  }
+  /** Estado 2: guion de la auditoría telefónica (o de la videollamada del broker que audita la auditora). */
+  const GUION_TELEFONICA = [['identidad', 'Confirmó su identidad'], ['plan', 'Conoce el plan y la cobertura'], ['precio', 'Está de acuerdo con el precio y los aportes'], ['ddjj', 'Ratificó la DDJJ de salud'], ['traspaso', 'Sabe que se hace el traspaso de aportes'], ['grabacion', 'Consintió la grabación']];
 
   /* ---------- Turnos de auditoría ---------- */
   /** Mañana 7 a 14 h, tarde 14 a 21 h (Buenos Aires). Fuera de horario, la Ficha espera al turno mañana. */
@@ -629,7 +816,6 @@
     if (frente || lecturas.dni_dorso) {
       cruceDni(f, frente, lecturas.dni_dorso, hoy).items.filter((x) => x.estado === 'difiere').forEach((x) => add(['dni', 'cuil'].includes(x.campo) ? 'critica' : 'alerta', `DNI_${x.campo.toUpperCase()}`, x.nota || `${x.etiqueta}: el DNI dice «${x.leido}» y se cargó «${x.declarado}».`, 'DNI'));
     }
-    if (t.nacimiento && t.edad != null && t.edad !== '' && Math.abs(fechas.edad(t.nacimiento, hoy) - num(t.edad)) > 0) add('alerta', 'EDAD', 'La edad declarada no coincide con la fecha de nacimiento.');
     // Aportes y obra social (solo modalidades con aportes)
     if (m.aportes) {
       const codem = lecturas.codem;
@@ -677,10 +863,18 @@
     const resumen = semaforo === 'verde' ? 'Sin inconsistencias entre lo declarado y los documentos leídos.' : `${a.filter((x) => x.nivel === 'critica').length} críticas y ${a.filter((x) => x.nivel === 'alerta').length} alertas para revisar.`;
     return { semaforo, alertas: a, requiereMedico, resumen, documentosSinLeer: sinLeer, generadoEn: new Date().toISOString(), interno: true };
   }
-  /** Lecturas de la IA por tipo de documento (las vigentes). */
+  /** Lecturas de la IA por tipo de documento (las vigentes). Las sábanas de varios archivos suman sus períodos. */
   function lecturasDe(f) {
     const out = {};
-    (f.documentos || []).filter((d) => d.lectura && vigente(d) && d.tipo !== 'dni_familiar').forEach((d) => { out[d.tipo] = Object.assign({}, out[d.tipo] || {}, d.lectura); });
+    (f.documentos || []).filter((d) => d.lectura && vigente(d) && d.tipo !== 'dni_familiar').forEach((d) => {
+      const prev = out[d.tipo] || {};
+      out[d.tipo] = Object.assign({}, prev, d.lectura);
+      if (d.tipo === 'sabana') {
+        const per = new Map();
+        (prev.periodos || []).concat(d.lectura.periodos || []).forEach((x) => { if (x && x.periodo) per.set(String(x.periodo).slice(0, 7), x); });
+        out.sabana.periodos = [...per.values()];
+      }
+    });
     return out;
   }
   /** Recalcula lo derivado de las lecturas: el pre-dictamen (interno) y el cruce del DNI (lo ve el broker). */
@@ -693,30 +887,41 @@
   }
 
   /* ---------- Documento canónico y cadena de firmas ---------- */
-  /** Documentos que forman parte de lo firmado: los de la carga y la grabación de la auditoría (no lo generado, la evidencia, el QR ni el traspaso). */
-  const firmable = (d) => vigente(d) && !d.generado && !/^evidencia/.test(d.tipo) && !['comprobante_traspaso', 'formulario_traspaso', 'contrato', 'ddjj_firmada', 'qr_arca'].includes(d.tipo);
+  /**
+   * Documentos que forman parte de lo firmado: los de la carga y la grabación de la auditoría (no lo generado,
+   * la evidencia, el QR, el traspaso ni lo diferido que el broker agrega después del envío, como el DNI de los familiares).
+   */
+  const firmable = (d) => vigente(d) && !d.generado && !d.diferido && !/^evidencia/.test(d.tipo) && !['comprobante_traspaso', 'formulario_traspaso', 'contrato', 'ddjj_firmada', 'qr_arca'].includes(d.tipo);
+  /** Versión del documento firmado que usan las firmas nuevas (cada eslabón guarda la suya). */
+  const DOC_VERSION = 3;
   /**
    * Lo que se firma: datos de la Ficha, cotización, DDJJ, huella de cada documento
    * y el resultado de las auditorías. Si algo de esto cambia, las firmas quedan invalidadas.
-   * La Clave Fiscal NO forma parte (solo si hubo autogestión).
+   * Versión 3: sin la Clave Fiscal (se pide después de la aprobación médica) y sin la edad (sale de la
+   * fecha de nacimiento); suma el origen de la validación telefónica (auditora interna o videollamada
+   * del broker). La versión 2 se sigue calculando para verificar las firmas anteriores.
    */
-  function documentoFicha(db, f) {
-    const p = (x) => ({ nombre: x.nombre || '', apellido: x.apellido || '', dni: dniNorm(x.dni), nacimiento: x.nacimiento || '', edad: x.edad === '' || x.edad == null ? null : num(x.edad), vinculo: x.vinculo || 'Titular' });
+  function documentoFicha(db, f, { version = DOC_VERSION } = {}) {
+    const v2 = version === 2;
+    const p = (x) => Object.assign({ nombre: x.nombre || '', apellido: x.apellido || '', dni: dniNorm(x.dni), nacimiento: x.nacimiento || '' }, v2 ? { edad: x.edad === '' || x.edad == null ? null : num(x.edad) } : {}, { vinculo: x.vinculo || 'Titular' });
     const cot = cotizar(db, f, f.enviadaEn ? String(f.enviadaEn).slice(0, 10) : fechas.hoy());
-    return {
-      version: 'SGS-FICHA-DOC-2', ficha: f.numero, unidad: unidadDe(f).id, modalidad: f.modalidad, plan: cot.plan,
+    const a = f.arca || {};
+    const tel = f.telefonica;
+    return Object.assign({
+      version: v2 ? 'SGS-FICHA-DOC-2' : `SGS-FICHA-DOC-${version}`, ficha: f.numero, unidad: unidadDe(f).id, modalidad: f.modalidad, plan: cot.plan,
       titular: Object.assign(p(f.titular || {}), { cuit: dig((f.titular || {}).cuit), nacionalidad: (f.titular || {}).nacionalidad || '' }),
       familiares: (f.familiares || []).map(p),
-      laboral: modalidadDe(f).aportes ? { cuitEmpleador: dig((f.laboral || {}).cuitEmpleador), aportePerCapita: num((f.laboral || {}).aportePerCapita) } : null,
-      arca: usaArca(f) ? { autogestion: !!(f.arca || {}).autogestion } : null,
+      laboral: modalidadDe(f).aportes ? { cuitEmpleador: dig((f.laboral || {}).cuitEmpleador), aportePerCapita: num((f.laboral || {}).aportePerCapita) } : null
+    }, v2 ? { arca: usaArca(f) ? { autogestion: !!('autogestionFirmada' in a ? a.autogestionFirmada : a.autogestion) } : null } : {}, {
       cotizacion: { precio: cot.precio, aportes: cot.aportes, bolsillo: cot.bolsillo, capitas: cot.capitas },
       ddjj: { personas: (f.ddjj && f.ddjj.personas) || {}, observaciones: (f.ddjj && f.ddjj.observaciones) || '', afiliado: (f.ddjj && f.ddjj.afiliado) || null },
       documentos: (f.documentos || []).filter(firmable).map((d) => ({ tipo: d.tipo, sha256: d.sha256 })).sort((x, y) => (x.tipo + x.sha256).localeCompare(y.tipo + y.sha256)),
-      auditoria: f.auditoria ? { fase1: f.auditoria.resultado || null } : null,
-      telefonica: f.telefonica ? { medio: f.telefonica.medio, fecha: f.telefonica.fecha, resultado: f.telefonica.resultado, checklist: f.telefonica.checklist, grabacion: f.telefonica.grabacionSha256 || null } : null
-    };
+      // v3: siempre el mismo formato (una observación posterior no cambia lo firmado)
+      auditoria: v2 ? (f.auditoria ? { fase1: f.auditoria.resultado || null } : null) : { fase1: (f.auditoria && f.auditoria.resultado) || null },
+      telefonica: tel ? Object.assign(v2 ? {} : { origen: tel.origen === 'broker' ? 'broker' : 'interna' }, { medio: tel.medio, fecha: tel.fecha, resultado: tel.resultado, checklist: tel.checklist, grabacion: tel.grabacionSha256 || tel.videoSha256 || null }) : null
+    });
   }
-  const hashFicha = (db, f) => F.hashDe(documentoFicha(db, f));
+  const hashFicha = (db, f, version = DOC_VERSION) => F.hashDe(documentoFicha(db, f, { version }));
   const CERO = '0'.repeat(64);
   /** Texto exacto que se firma en cada eslabón. */
   const textoFirma = ({ fichaId, etapa, hashDocumento, hashEvidencia, hashAnterior, firmadoEn }) => `SGS-FICHA-1|${fichaId}|${etapa}|${hashDocumento}|${hashEvidencia || CERO}|${hashAnterior}|${firmadoEn}`;
@@ -733,8 +938,8 @@
     const etapas = etapasFirma(f);
     const esperada = etapas[previas.length];
     if (!encaja(etapa, esperada)) throw Object.assign(new Error(`Ahora corresponde la firma de: ${{ afiliado: 'el afiliado', auditora: 'la auditora', medico: 'el Médico Auditor (o el override del Administrador Principal)' }[esperada] || 'nadie'}.`), { status: 409 });
-    const datos = { fichaId: f.id, etapa, hashDocumento: hashFicha(db, f), hashEvidencia: hashEvidencia(evidencia), hashAnterior: previas.length ? previas[previas.length - 1].hashEslabon : CERO, firmadoEn };
-    return Object.assign(datos, { orden: previas.length + 1, texto: textoFirma(datos), evidencia });
+    const datos = { fichaId: f.id, etapa, hashDocumento: hashFicha(db, f, DOC_VERSION), hashEvidencia: hashEvidencia(evidencia), hashAnterior: previas.length ? previas[previas.length - 1].hashEslabon : CERO, firmadoEn };
+    return Object.assign(datos, { orden: previas.length + 1, docVersion: DOC_VERSION, texto: textoFirma(datos), evidencia });
   }
   /**
    * Verifica la cadena: cada eslabón firma el documento ACTUAL, encadena con el anterior y está en el orden
@@ -744,17 +949,101 @@
     const fs = firmasDe(db, f.id);
     const etapas = etapasFirma(f);
     const actual = hashFicha(db, f);
+    // Cada eslabón se compara con el documento en la versión con la que se firmó (las firmas viejas, v2)
+    const hashes = { [DOC_VERSION]: actual };
+    const actualV = (v) => { if (!(v in hashes)) hashes[v] = hashFicha(db, f, v); return hashes[v]; };
     const res = fs.map((fr, i) => {
+      const docActual = actualV(Number(fr.docVersion) || 2);
       const enOrden = encaja(fr.etapa, etapas[i]);
       const anterior = i ? fs[i - 1].hashEslabon : CERO;
       const encadena = fr.hashAnterior === anterior && fr.hashEslabon === hashEslabon(fr);
       const texto = fr.texto === textoFirma(fr);
       const evidencia = fr.hashEvidencia === hashEvidencia(fr.evidencia);
       const firma = verificarFirma ? !!verificarFirma(fr) : null;
-      return { etapa: fr.etapa, firmante: fr.firmante, firmadoEn: fr.firmadoEn, enOrden, encadena, texto, evidencia, documento: fr.hashDocumento === actual, firma, valida: enOrden && encadena && texto && evidencia && fr.hashDocumento === actual && firma !== false };
+      return { etapa: fr.etapa, firmante: fr.firmante, firmadoEn: fr.firmadoEn, enOrden, encadena, texto, evidencia, documento: fr.hashDocumento === docActual, docVersion: Number(fr.docVersion) || 2, firma, valida: enOrden && encadena && texto && evidencia && fr.hashDocumento === docActual && firma !== false };
     });
     const completa = fs.length === etapas.length;
     return { hashActual: actual, eslabones: res, completa, valida: completa && res.every((x) => x.valida), faltan: etapas.slice(fs.length), override: fs.some((x) => x.etapa === 'override') };
+  }
+
+  /* ---------- Trazabilidad del legajo (interna) ---------- */
+  const nombrePor = (x) => (x && typeof x === 'object' ? x.nombre || x.usuario || '' : String(x || ''));
+  const RESULTADO_TEL = { conforme: 'conforme', no_conforme: 'no conforme' };
+  const DICTAMEN = { apto: 'Apto', apto_preexistencias: 'Apto con preexistencias' };
+  /**
+   * Quién hizo cada paso de la Ficha, con su nombre y apellido, la fecha y hora y el hash que
+   * corresponda (firma encadenada, grabación, video, QR o documento aprobado). Lo ve el legajo interno.
+   * Filas: { id, etapa, texto, nombre, detalle, en, hash, hashTipo, tono, pendiente }.
+   */
+  function trazabilidad(db, f) {
+    const filas = [];
+    const add = (o) => filas.push(Object.assign({ nombre: '', detalle: '', en: '', hash: '', hashTipo: '', tono: 'gris', pendiente: false }, o));
+    const m = modalidadDe(f);
+    const abierta = !(ESTADOS[f.estado] || {}).final && f.estado !== 'borrador';
+    const vig = firmasDe(db, f.id);
+    const fr = (etapa) => vig.filter((x) => x.etapa === etapa).slice(-1)[0];
+    const tr = f.transiciones || [];
+    const firmante = (x) => (x && x.firmante ? x.firmante.nombre || '' : '');
+    // Carga del broker
+    add({ id: 'carga', etapa: 'Carga', texto: `Ficha cargada por el broker: ${nombrePor(f.broker)}`, nombre: nombrePor(f.broker), en: f.creadoEn, tono: 'azul' });
+    tr.filter((t) => t.a === 'enviada').forEach((t, i) => add({ id: `envio-${i}`, etapa: 'Carga', texto: 'Enviada a Auditoría', nombre: nombrePor(t.por) || nombrePor(f.broker), en: t.en, tono: 'azul' }));
+    // Estado 1: auditoría documental y administrativa
+    const au = f.auditoria || {};
+    if (au.resultado === 'aprobada') add({ id: 'documental', etapa: 'Estado 1 · Auditoría documental', texto: `Documentación aprobada por: ${nombrePor(au.auditora)}`, nombre: nombrePor(au.auditora), detalle: 'Control de documentación y aportes', en: au.aprobadaEn, hash: au.hashDocumento || '', hashTipo: au.hashDocumento ? 'Ficha aprobada' : '', tono: 'verde' });
+    else if (abierta) add({ id: 'documental', etapa: 'Estado 1 · Auditoría documental', texto: 'Documentación: falta la aprobación de Administración de Auditoría', nombre: f.asignadaA ? nombrePor(f.asignadaA) : '', detalle: f.asignadaA ? 'Asignada' : '', pendiente: true });
+    // Estado 2: validación telefónica (auditora interna) o videollamada aportada por el broker
+    const tel = f.telefonica;
+    const tonoTel = (x) => (x.resultado === 'conforme' ? 'verde' : 'amarillo');
+    const desdeE1 = (au.aprobadaEn || f.enviadaEn || f.creadoEn || '') + '~';
+    if (!m.llamada) add({ id: 'telefonica', etapa: 'Estado 2 · Validación', texto: `${m.corto}: no lleva auditoría telefónica`, ordenEn: desdeE1 });
+    else if (tel && tel.origen === 'broker') add({ id: 'telefonica', etapa: 'Estado 2 · Validación', texto: `Videollamada aportada por el broker (${nombrePor(tel.aportadaPor) || nombrePor(f.broker)})`, nombre: nombrePor(tel.auditora), detalle: `Auditada por: ${nombrePor(tel.auditora)} · ${RESULTADO_TEL[tel.resultado] || tel.resultado}`, en: tel.en || tel.fecha, hash: tel.videoSha256 || '', hashTipo: 'Video', tono: tonoTel(tel) });
+    else if (tel) add({ id: 'telefonica', etapa: 'Estado 2 · Validación', texto: `Auditoría telefónica realizada por: ${nombrePor(tel.auditora)}`, nombre: nombrePor(tel.auditora), detalle: `${tel.medio === 'videollamada' ? 'Videollamada' : 'Llamada'} de la auditora · ${RESULTADO_TEL[tel.resultado] || tel.resultado}`, en: tel.en || tel.fecha, hash: tel.grabacionSha256 || '', hashTipo: 'Grabación', tono: tonoTel(tel) });
+    else if (abierta) add({ id: 'telefonica', etapa: 'Estado 2 · Validación', texto: 'Auditoría telefónica: pendiente', pendiente: true });
+    // Videollamadas del broker que no fueron la validación (quedan como respaldo, con quién las subió)
+    docsDe(f, 'consentimiento').filter((d) => !(tel && tel.origen === 'broker' && tel.videoId === d.id)).forEach((d) => add({ id: `video-${d.id}`, etapa: 'Estado 2 · Validación', texto: `Videollamada aportada por el broker (${d.subidoPor || nombrePor(f.broker)})`, nombre: d.subidoPor || nombrePor(f.broker), detalle: !m.llamada ? 'Respaldo: el plan no lleva auditoría telefónica.' : tel ? 'Respaldo: la validación fue la auditoría telefónica interna.' : 'Todavía no se auditó.', en: d.subidoEn, hash: d.sha256 || '', hashTipo: 'Video', tono: 'azul' }));
+    // Contrato y DDJJ firmados por el afiliado (con la IP, el dispositivo y la hora en el hash)
+    if (m.contrato) {
+      const x = fr('afiliado');
+      if (x) add({ id: 'afiliado', etapa: 'Estado 2 · Contrato y DDJJ', texto: `Contrato y DDJJ firmados por el afiliado: ${firmante(x)}`, nombre: firmante(x), detalle: (x.evidencia && x.evidencia.ip) ? `Código y trazo · IP ${x.evidencia.ip}` : 'Código y trazo', en: x.firmadoEn, hash: x.hashEslabon, hashTipo: 'Firma encadenada', tono: 'verde' });
+      else if (abierta) add({ id: 'afiliado', etapa: 'Estado 2 · Contrato y DDJJ', texto: 'Contrato y DDJJ: falta la firma del afiliado', pendiente: true });
+    }
+    // Estado 3: sello de la auditora y aprobación del Médico Auditor (o el override gerencial)
+    const sa = fr('auditora');
+    if (sa) add({ id: 'auditora', etapa: 'Estado 3 · Auditoría Médica', texto: `Sello de la auditora: ${firmante(sa)}`, nombre: firmante(sa), detalle: (sa.evidencia && sa.evidencia.revision) || 'Papeles y llamada revisados', en: sa.firmadoEn, hash: sa.hashEslabon, hashTipo: 'Firma encadenada', tono: 'verde' });
+    else if (abierta) add({ id: 'auditora', etapa: 'Estado 3 · Auditoría Médica', texto: 'Sello de la auditora: pendiente', pendiente: true });
+    const ov = fr('override');
+    const med = fr('medico');
+    if (ov) add({ id: 'medico', etapa: 'Estado 3 · Auditoría Médica', texto: `Aprobado por ${firmante(ov)} — Gerencia`, nombre: firmante(ov), detalle: `Override gerencial en lugar del Médico Auditor${ov.evidencia && ov.evidencia.motivo ? ` · ${ov.evidencia.motivo.texto}` : ''}${ov.evidencia && ov.evidencia.comentario ? ` · ${ov.evidencia.comentario}` : ''}`, en: ov.firmadoEn, hash: ov.hashEslabon, hashTipo: 'Firma encadenada', tono: 'violeta' });
+    else if (med) add({ id: 'medico', etapa: 'Estado 3 · Auditoría Médica', texto: `Aprobado por el Médico Auditor: ${firmante(med)}${med.firmante && med.firmante.matricula ? ` (${med.firmante.matricula})` : ''}`, nombre: firmante(med), detalle: (med.evidencia && DICTAMEN[med.evidencia.dictamen]) || '', en: med.firmadoEn, hash: med.hashEslabon, hashTipo: 'Firma encadenada', tono: 'verde' });
+    else if (abierta) add({ id: 'medico', etapa: 'Estado 3 · Auditoría Médica', texto: 'Aprobación del Médico Auditor (o el override gerencial): pendiente', pendiente: true });
+    // Firmas anuladas (quedan en el legajo)
+    L(db, 'firmasFicha').filter((x) => x.fichaId === f.id && x.estado === 'anulada').forEach((x) => add({ id: `anulada-${x.id || x.orden}`, etapa: 'Firmas', texto: `Firma anulada: ${ETAPA_NOMBRE[x.etapa] || x.etapa} (${firmante(x)})`, nombre: nombrePor(x.anuladaPor), detalle: x.anuladaPor ? `Anulada por: ${nombrePor(x.anuladaPor)}` : '', en: x.anuladaEn || x.firmadoEn, hash: x.hashEslabon || '', hashTipo: 'Firma anulada', tono: 'gris' }));
+    // Estado 4: Clave Fiscal y QR de ARCA
+    if (usaArca(f)) {
+      const a = f.arca || {};
+      (a.solicitudes || []).forEach((s, i) => add({ id: `clave-pedido-${i}`, etapa: 'Estado 4 · Clave Fiscal', texto: `Clave Fiscal solicitada por: ${nombrePor(s.por)}`, nombre: nombrePor(s.por), detalle: s.comentario || 'Aviso al broker por el tablero y el chat', en: s.en, tono: 'azul' }));
+      if (a.cargadaEn) add({ id: 'clave-carga', etapa: 'Estado 4 · Clave Fiscal', texto: a.autogestion ? `Autogestión realizada por el afiliado (informada por el broker ${nombrePor(a.cargadaPor)})` : `Clave Fiscal cargada por el broker (${nombrePor(a.cargadaPor)})`, nombre: nombrePor(a.cargadaPor), detalle: a.autogestion ? 'Sin Clave Fiscal: no se manda el aviso de cambio de clave.' : 'Guardada cifrada con AES-256-GCM.', en: a.cargadaEn, tono: 'verde' });
+      else if (a.guardadaEn && !a.estado) add({ id: 'clave-carga', etapa: 'Estado 4 · Clave Fiscal', texto: `Clave Fiscal cargada por el broker (${nombrePor(a.guardadaPor)})`, nombre: nombrePor(a.guardadaPor), detalle: 'Circuito anterior: vino con la carga de la Ficha.', en: a.guardadaEn, tono: 'verde' });
+      (f.historialInterno || []).filter((e) => e.accion === 'Clave Fiscal consultada').forEach((e, i) => add({ id: `clave-vista-${i}`, etapa: 'Estado 4 · Clave Fiscal', texto: `Clave Fiscal consultada por: ${nombrePor(e.por)}`, nombre: nombrePor(e.por), detalle: e.detalle || '', en: e.en, tono: 'azul' }));
+      if (a.purgadaEn) add({ id: 'clave-purga', etapa: 'Estado 4 · Clave Fiscal', texto: 'Clave Fiscal destruida', detalle: a.qr && a.qr.enviadoEn ? 'Se borró al enviar el QR de ARCA.' : 'Se borró al volver a pedirla.', en: a.purgadaEn });
+      const q = a.qr;
+      if (q && q.enviadoEn) add({ id: 'qr', etapa: 'Estado 4 · QR de ARCA', texto: `QR de ARCA enviado por: ${nombrePor(q.enviadoPor)}`, nombre: nombrePor(q.enviadoPor), detalle: `${canalesTexto(q.canales) || 'sin WhatsApp ni email'}${q.conAvisoClave ? ' · con el aviso de cambio de Clave Fiscal' : ' · sin aviso de Clave Fiscal (autogestión)'}`, en: q.enviadoEn, hash: q.sha256 || '', hashTipo: 'QR', tono: 'verde' });
+      else if (abierta) add({ id: 'qr', etapa: 'Estado 4 · QR de ARCA', texto: estadoArca(f) === 'solicitada' ? 'Clave Fiscal pedida al broker: esperando su respuesta' : 'QR de ARCA: pendiente', pendiente: true });
+    }
+    // Cierre definitivo
+    if (f.aprobadaEn) add({ id: 'cierre', etapa: 'Estado 4 · Cierre', texto: `Cierre definitivo aprobado por: ${nombrePor(f.aprobadaPor)}`, nombre: nombrePor(f.aprobadaPor), detalle: 'Alta en el padrón, credenciales y comisión', en: f.aprobadaEn, hash: f.hashCierre || '', hashTipo: f.hashCierre ? 'Ficha cerrada' : '', tono: 'verde' });
+    else if (abierta) add({ id: 'cierre', etapa: 'Estado 4 · Cierre', texto: 'Cierre definitivo: pendiente', pendiente: true });
+    // Observaciones, rechazo, desistimiento y firmas reiniciadas
+    tr.forEach((t, i) => {
+      if (t.a === 'observada') add({ id: `obs-${i}`, etapa: 'Observada', texto: `Observada por: ${nombrePor(t.por)}`, nombre: nombrePor(t.por), detalle: t.detalle || '', en: t.en, tono: 'amarillo' });
+      else if (t.a === 'rechazada' || t.a === 'no_aprobada') add({ id: `rec-${i}`, etapa: 'Rechazada', texto: `Rechazada por: ${nombrePor(t.por)}`, nombre: nombrePor(t.por), detalle: t.detalle || '', en: t.en, tono: 'rojo' });
+      else if (t.a === 'desistida') add({ id: `des-${i}`, etapa: 'Desistida', texto: `Marcada como desistida por: ${nombrePor(t.por)}`, nombre: nombrePor(t.por), detalle: t.detalle || '', en: t.en });
+      else if (t.de === 'observada') add({ id: `reenvio-${i}`, etapa: 'Observada', texto: 'Reenviada por el broker', nombre: nombrePor(t.por), detalle: t.detalle || '', en: t.en, tono: 'azul' });
+      else if (/^Firmas reiniciadas/.test(t.detalle || '')) add({ id: `reinicio-${i}`, etapa: 'Firmas', texto: `Firmas reiniciadas por: ${nombrePor(t.por)}`, nombre: nombrePor(t.por), en: t.en });
+    });
+    // En orden de tiempo; lo pendiente, al final y en el orden del circuito
+    const clave = (x) => x.en || x.ordenEn || '~';
+    return filas.map((x, i) => Object.assign(x, { i })).sort((a, b) => (clave(a) < clave(b) ? -1 : clave(a) > clave(b) ? 1 : a.i - b.i)).map((x) => { delete x.i; delete x.ordenEn; return x; });
   }
 
   /* ---------- Aprobación: lo que disparan los eventos ---------- */
@@ -765,9 +1054,9 @@
     const id = nuevoId('afi');
     return {
       id, numero: `AF-${String(max + 1).padStart(6, '0')}`, nombre: t.nombre, apellido: t.apellido, sexo: t.sexo || '', dni: dniNorm(t.dni), cuit: dig(t.cuit), nacimiento: t.nacimiento || '', nacionalidad: t.nacionalidad || '',
-      telefono: t.celular || t.telefono || '', email: t.email || '', domicilio: t.domicilio || '', localidad: t.localidad || '', planId: f.planId, alta: hoy, baja: '', motivoBaja: '', estado: 'activo',
+      telefono: t.celular || t.telefono || '', email: t.email || '', domicilio: t.domicilio || '', localidad: t.localidad || '', provincia: t.provincia || '', codigoPostal: t.codigoPostal || '', pais: t.pais || PAIS_DEFECTO, planId: f.planId, alta: hoy, baja: '', motivoBaja: '', estado: 'activo',
       medioPago: modalidadDe(f).bolsillo ? (f.medioPago || 'Débito automático') : 'Aportes', bonificacion: 0, cuotaFija: 0, capitas: 0,
-      integrantes: (f.familiares || []).map((x, k) => ({ id: `${id}-m${k}`, nombre: nombreDe(x), vinculo: x.vinculo, dni: dniNorm(x.dni), nacimiento: x.nacimiento || '', edad: x.edad === '' ? null : x.edad })),
+      integrantes: (f.familiares || []).map((x, k) => ({ id: `${id}-m${k}`, nombre: nombreDe(x), vinculo: x.vinculo, dni: dniNorm(x.dni), nacimiento: x.nacimiento || '', edad: edadDe(x, hoy) })),
       unidad: unidadDe(f).id, modalidad: f.modalidad, registro: modalidadDe(f).registro, aportePerCapita: num((f.laboral || {}).aportePerCapita), cuitEmpleador: dig((f.laboral || {}).cuitEmpleador), fichaId: f.id, origen: 'ficha',
       vendedorId: f.broker ? f.broker.id : null, obraSocialOrigen: modalidadDe(f).aportes ? ((f.laboral || {}).obraSocialActual || 'Derivación de aportes') : 'Sin derivación de aportes',
       empresa: unidadDe(f).nombre, notas: `Alta por la Ficha ${f.numero}.`, creadoEn: new Date().toISOString()
@@ -783,15 +1072,15 @@
   }
 
   return {
-    UNIDADES, MODALIDADES, unidadDe, modalidadDe, planCorto, VINCULOS, NACIONALIDADES, PATOLOGIAS, PREGUNTAS_DDJJ, TIPOS_DOC, TURNOS, FASES, ESTADOS, ESTADO_FIRMA, ETAPA_NOMBRE, COLORES, CERO,
+    UNIDADES, MODALIDADES, unidadDe, modalidadDe, planCorto, VINCULOS, NACIONALIDADES, PROVINCIAS, PAISES, PAIS_DEFECTO, esArgentina, cpValido, domicilioTexto, PATOLOGIAS, PREGUNTAS_DDJJ, TIPOS_DOC, TURNOS, FASES, ESTADOS, ESTADO_FIRMA, ETAPA_NOMBRE, COLORES, CERO,
     PLANTILLAS_CONTRATO, plantillaContrato, esPermanente, vigente,
-    edadDe, personasDe, cotizar, requeridos, docsDe, faltantes, cuitValido, dniDeCuit, dniNorm, formatoCuit,
+    edadDe, edadGuardada, problemaNacimiento, fechaIsoValida, personasDe, cotizar, requeridos, opcionales, documentacion, GRUPOS_DOC, subeBroker, brokerPuedeSubir, docsDe, faltantes, cuitValido, dniDeCuit, dniNorm, dniValido, formatoCuit,
     identificadores, enListaNegra, entradasListaNegra, fasesDe, nombreEnrutamiento, etapasFirma, siguiente, stepper, turnoDe, asignar, esRechazada,
     MOTIVOS_BASE, TIPOS_MOTIVO, AVISO_SIN_COMENTARIO, motivos, resolverMotivo, motivoPorCodigo, validarMotivo, motivoParaBroker,
-    quienDe, avisoBroker, transicion, observar, reenviar, rechazar, MOTIVOS_OVERRIDE, validarOverride,
-    SLA_HORAS, sla, demoradas, validarClaveArca, usaArca, mensajeQrArca,
+    quienDe, avisoBroker, transicion, observar, reenviar, rechazar, brokerEditaDatos, huellaPartes, marcarCorreccion, destinoReenvio, anularFirmas, MOTIVOS_OVERRIDE, validarOverride,
+    SLA_HORAS, sla, demoradas, validarClaveArca, usaArca, estadoArca, ESTADOS_ARCA, solicitarClave, cargarClave, mensajeQrArca,
     estadoDdjj, ddjjVigente, diferenciasDdjj, limpiarDdjj, cruceDni, fechaLeida, lecturasDe, recalcular,
-    validarEnvio, patologiasDeclaradas, preDictamen, documentoFicha, hashFicha, textoFirma, hashEslabon, hashEvidencia, firmasDe, eslabon, verificarCadena,
-    afiliadoDesde, comisionDe
+    validarEnvio, checklistIngreso, GUION_TELEFONICA, canalesTexto, patologiasDeclaradas, preDictamen, DOC_VERSION, documentoFicha, hashFicha, textoFirma, hashEslabon, hashEvidencia, firmasDe, eslabon, verificarCadena,
+    trazabilidad, afiliadoDesde, comisionDe
   };
 });

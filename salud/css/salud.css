@@ -237,6 +237,8 @@
 .rol-demo { appearance: none; -webkit-appearance: none; border: 0; background: transparent; color: var(--text); font: inherit; font-weight: 600; font-size: 13px; padding: 4px 22px 4px 4px; cursor: pointer;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='7' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 6 6.5l5-5' fill='none' stroke='%233ee6c4' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 4px center; }
 .rol-demo option { background: var(--bg-2); color: var(--text); }
+/* En el celular, «Ver como» se achica (el nombre del rol se corta) para que la barra no desborde */
+@media (max-width: 560px) { .topbar-right { min-width: 0; } .user-chip.is-demo { min-width: 0; } .rol-demo { min-width: 0; max-width: 100%; text-overflow: ellipsis; } }
 .rol-demo:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; border-radius: 6px; }
 /* El visor de claude.ai no imprime ni cierra sesión */
 .modo-simulador [data-action="imprimir"], .modo-simulador [data-action-global="logout"] { display: none !important; }

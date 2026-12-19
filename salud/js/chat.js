@@ -6,7 +6,7 @@
      recuerda la posición de cada usuario. Un clic abre el panel.
    · Panel con «Personas» (todos los usuarios del sistema) y «Grupos de
      trabajo», con el puntito de estado en tiempo real:
-       🟢 Activo · 🟡 No molestar / Ausente · 🔴 Inactivo / Desconectado
+       🟢 Activo · 🟡 No molestar · 🔴 Inactivo / Desconectado
    · Mensajes de texto, archivos (PDF, planillas, documentos), imágenes y
      notas de voz grabadas con el micrófono.
    · Con el servidor: WebSocket propio (/api/chat/ws). En la demostración:
@@ -75,7 +75,7 @@
   /* ---------- Estado ---------- */
   const E = {
     t: null, yo: null, admin: false, broker: false, equipo: false, canal: null, conexion: 'conectando',
-    config: { ausenteMin: N.TIEMPOS.ausenteMin, inactivoMin: N.TIEMPOS.inactivoMin, archivoMB: N.LIMITES.archivoMB, audioSeg: N.LIMITES.audioSeg, texto: N.LIMITES.texto, porPagina: N.LIMITES.porPagina },
+    config: { inactivoMin: N.TIEMPOS.inactivoMin, archivoMB: N.LIMITES.archivoMB, audioSeg: N.LIMITES.audioSeg, texto: N.LIMITES.texto, porPagina: N.LIMITES.porPagina },
     usuarios: new Map(), convs: new Map(), hist: new Map(), adjuntos: new Map(),
     abierto: false, convId: null, para: null, pestana: 'personas', busqueda: '', info: false,
     escribiendo: new Map(), pendientes: new Map(), borradores: new Map(),
@@ -163,7 +163,7 @@
       { id: 'demo-emp-carla', nombre: 'Carla Méndez', rol: 'prestaciones', area: 'Autorizaciones', estado: 'activo', min: 4 },
       { id: 'demo-emp-sofia', nombre: 'Sofía Herrera', rol: 'consulta', area: 'Recepción', estado: 'ocupado', min: 3 },
       { id: 'demo-emp-ines', nombre: 'Inés Castro', rol: 'comercial', area: 'Comercial · Brokers', estado: 'activo', min: 2 },
-      { id: 'demo-emp-pablo', nombre: 'Dr. Pablo Ruiz', rol: 'prestaciones', area: 'Auditoría médica', estado: 'ausente', min: 16 },
+      { id: 'demo-emp-pablo', nombre: 'Dr. Pablo Ruiz', rol: 'prestaciones', area: 'Auditoría médica', estado: 'inactivo', min: 16 },
       { id: 'demo-emp-jorge', nombre: 'Jorge Ibáñez', rol: 'prestaciones', area: 'Auditoría médica', estado: 'activo', min: 6 },
       { id: 'demo-emp-nicolas', nombre: 'Nicolás Paz', rol: 'consulta', area: 'Recepción', estado: 'inactivo', min: 85 },
       { id: 'demo-emp-valeria', nombre: 'Valeria Sosa', rol: 'prestaciones', area: 'Credenciales', estado: 'desconectado', min: 190 },
@@ -188,7 +188,8 @@
 
     const iso = (minAtras) => new Date(Date.now() - minAtras * 60000).toISOString();
     const leer = () => ls.get(KEY);
-    const guardar = (db) => ls.set(KEY, db);
+    /** «rev» numera cada guardado: así otra pestaña sabe si ya ve este cambio en localStorage. */
+    const guardar = (db) => { db.rev = Math.max(Date.now(), (Number(db.rev) || 0) + 1); ls.set(KEY, db); };
     function nuevoId(p) { return `${p}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`; }
     function agregar(db, conv, datosMsg, fecha) {
       conv.seq = (conv.seq || 0) + 1;
@@ -363,14 +364,35 @@
         ultimo: conv.ultimo ? Object.assign({}, conv.ultimo, { autor: N.autorParaBroker(conv.ultimo.autor, yo.id) }) : null
       });
     }
-    /** Entrega un evento a esta pestaña (si corresponde) y a las demás. */
-    function emitir(ev, miembros) {
-      canal && canal.postMessage({ tipo: 'evento', ev, miembros });
+    /**
+     * Foto que viaja con cada evento a las otras pestañas: la conversación y sus lecturas tal como quedaron guardadas.
+     * En Chrome con varias ventanas, el aviso del BroadcastChannel puede llegar antes que el cambio de localStorage.
+     */
+    function foto(d, convId) {
+      const c = d && convId ? d.convs[convId] : null;
+      return c ? { rev: d.rev || 0, conv: c, lecturas: Object.fromEntries(c.miembros.map((m) => [m.userId, lecturaDe(d, m.userId, convId)])) } : null;
+    }
+    /** Si esta pestaña todavía no ve en localStorage el cambio que avisó otra, usa la foto que vino con el aviso (sin guardarla). */
+    function conFoto(d, f) {
+      if (!f || !f.conv) return d;
+      const id = f.conv.id;
+      const c = d.convs[id];
+      const seq = f.conv.seq || 0;
+      if (!c || seq > (c.seq || 0) || (seq === (c.seq || 0) && (f.rev || 0) > (d.rev || 0))) d.convs[id] = f.conv;
+      Object.keys(f.lecturas || {}).forEach((u) => {
+        const l = (d.lecturas[u] = d.lecturas[u] || {});
+        l[id] = Math.max(l[id] || 0, f.lecturas[u] || 0); // las lecturas solo avanzan
+      });
+      return d;
+    }
+    /** Entrega un evento a esta pestaña (si corresponde) y a las demás. «d»: el chat recién guardado (para la foto). */
+    function emitir(ev, miembros, d) {
+      canal && canal.postMessage({ tipo: 'evento', ev, miembros, foto: foto(d, ev.convId) });
       entregar(ev, miembros);
     }
-    function entregar(ev, miembros) {
+    function entregar(ev, miembros, f) {
       if (miembros && !miembros.includes(yo.id)) return;
-      const d = leer() || db();
+      const d = conFoto(leer() || db(), f);
       const out = Object.assign({}, ev);
       if (ev.convId) { const c = d.convs[ev.convId]; if (c) out.conv = resumen(d, c); else if (ev.t !== 'conversacion-eliminada') return; }
       if (ev.t === 'borrado' && out.conv) out.resumen = out.conv;
@@ -385,7 +407,7 @@
       setTimeout(() => h && h.evento(out), 30);
     }
     function presenciaPropia(forzar) {
-      const nuevo = N.calcularPresencia({ conectado: true, manual: propio.manual, ultimaActividad: propio.ultimaActividad, ahora: Date.now(), ausenteMs: E.config.ausenteMin * 60000, inactivoMs: E.config.inactivoMin * 60000 });
+      const nuevo = N.calcularPresencia({ conectado: true, manual: propio.manual, ultimaActividad: propio.ultimaActividad, ahora: Date.now(), inactivoMs: E.config.inactivoMin * 60000 });
       if (nuevo === propio.estado && !forzar) return;
       propio.estado = nuevo;
       const ev = { t: 'presencia', userId: yo.id, estado: nuevo, manual: propio.manual, actividad: new Date(propio.ultimaActividad).toISOString(), vistoEn: null };
@@ -403,16 +425,18 @@
       if (!conv) return;
       const canalB = conv.tipo === 'broker';
       // En el canal de un broker responde el equipo (si escribe el broker) o el broker (si escribe el equipo)
-      const disponibles = conv.miembros.map((m) => m.userId).filter((id) => esFict(id) && ['activo', 'ausente'].includes(presF.get(id).estado) && (!canalB || (esBrokerYo ? id !== conv.brokerId : id === conv.brokerId)));
+      const disponibles = conv.miembros.map((m) => m.userId).filter((id) => esFict(id) && presF.get(id).estado === 'activo' && (!canalB || (esBrokerYo ? id !== conv.brokerId : id === conv.brokerId)));
       const quien = conv.tipo === 'directo' || canalB ? disponibles[0] : (Math.random() < 0.5 ? disponibles[Math.floor(Math.random() * disponibles.length)] : null);
       const frases = canalB ? (esBrokerYo ? RESP_EQUIPO : RESP_BROKER) : RESPUESTAS;
       const lectores = conv.miembros.map((m) => m.userId).filter((id) => esFict(id) && presF.get(id).estado !== 'desconectado' && presF.get(id).estado !== 'inactivo');
       timers.push(setTimeout(() => {
         const d2 = leer(); const c2 = d2 && d2.convs[convId];
         if (!c2) return;
-        lectores.forEach((id) => { (d2.lecturas[id] = d2.lecturas[id] || {})[convId] = c2.seq; emitir({ t: 'leido', convId, userId: id, seq: c2.seq }, c2.miembros.map((m) => m.userId)); });
-        guardar(d2);
-        if (quien) emitir({ t: 'escribiendo', convId, userId: quien }, c2.miembros.map((m) => m.userId));
+        const miembros = c2.miembros.map((m) => m.userId);
+        lectores.forEach((id) => { (d2.lecturas[id] = d2.lecturas[id] || {})[convId] = c2.seq; });
+        guardar(d2); // antes de avisar: esta pestaña también lee las lecturas nuevas
+        lectores.forEach((id) => emitir({ t: 'leido', convId, userId: id, seq: c2.seq }, miembros, d2));
+        if (quien) emitir({ t: 'escribiendo', convId, userId: quien }, miembros, d2);
       }, 1400));
       if (!quien) return;
       timers.push(setTimeout(() => {
@@ -421,17 +445,19 @@
         const m = agregar(d3, c3, { autor: quien, tipo: 'texto', texto: frases[Math.floor(Math.random() * frases.length)] });
         (d3.lecturas[quien] = d3.lecturas[quien] || {})[convId] = c3.seq;
         guardar(d3);
-        emitir({ t: 'mensaje', convId, mensaje: m }, c3.miembros.map((x) => x.userId));
+        emitir({ t: 'mensaje', convId, mensaje: m }, c3.miembros.map((x) => x.userId), d3);
       }, 3400 + Math.random() * 2600));
     }
     // Los compañeros ficticios cambian de estado de vez en cuando
     function rotarPresencia() {
       const f = FICT[Math.floor(Math.random() * FICT.length)];
       const p = presF.get(f.id);
-      const siguiente = { activo: ['ausente', 'ocupado', 'activo'], ausente: ['activo', 'inactivo'], ocupado: ['activo'], inactivo: ['activo', 'desconectado'], desconectado: ['activo'] }[p.estado];
+      const siguiente = { activo: ['inactivo', 'ocupado', 'activo'], ocupado: ['activo'], inactivo: ['activo', 'desconectado'], desconectado: ['activo'] }[p.estado] || ['activo'];
       const nuevo = siguiente[Math.floor(Math.random() * siguiente.length)];
       if (nuevo === p.estado) return;
       if (nuevo === 'activo') p.actividad = new Date().toISOString();
+      // Inactivo = sin actividad hace al menos el tiempo configurado (así lo dice también «sin actividad hace N min»)
+      if (nuevo === 'inactivo') p.actividad = new Date(Math.min(Date.parse(p.actividad) || Date.now(), Date.now() - E.config.inactivoMin * 60000)).toISOString();
       if (nuevo === 'desconectado') p.vistoEn = new Date().toISOString();
       Object.assign(p, { estado: nuevo, manual: nuevo === 'ocupado' ? 'ocupado' : 'auto' });
       darPresencia(Object.assign({ t: 'presencia', userId: f.id }, p));
@@ -439,7 +465,7 @@
 
     function alCanal(e) {
       const m = e.data || {};
-      if (m.tipo === 'evento') entregar(m.ev, m.miembros);
+      if (m.tipo === 'evento') entregar(m.ev, m.miembros, m.foto);
       if (m.tipo === 'presencia' && m.ev.userId !== yo.id) {
         const p = Object.assign({}, m.ev, { hasta: Date.now() + 45000 });
         pestanas.set(m.ev.userId, p);
@@ -452,6 +478,12 @@
       }
     }
     const despedirse = () => canal && canal.postMessage({ tipo: 'adios', userId: yo.id });
+    /** Otra pestaña guardó el chat: se recalculan los resúmenes (y con ellos el contador) con lo que quedó guardado. */
+    function alGuardarOtra(e) {
+      if (e.key !== KEY || !h) return;
+      const d = leer();
+      if (d && d.convs) h.evento({ t: 'resumenes', conversaciones: Object.values(d.convs).filter(visible).map((c) => resumen(d, c)) });
+    }
 
     function validarDestino(d, m) {
       let conv;
@@ -472,6 +504,7 @@
         h = handlers;
         if (canal) { canal.onmessage = alCanal; canal.postMessage({ tipo: 'hola-pestana', userId: yo.id }); }
         root.addEventListener('pagehide', despedirse);
+        root.addEventListener('storage', alGuardarOtra);
         const d = db();
         propio.manual = (d.prefs[yo.id] && d.prefs[yo.id].manual) || 'auto';
         presenciaPropia(true);
@@ -512,7 +545,7 @@
             const nuevo = agregar(d, conv, { autor: yo.id, tipo: adjunto ? adjunto.clase : 'texto', texto, adjunto });
             (d.lecturas[yo.id] = d.lecturas[yo.id] || {})[conv.id] = conv.seq;
             guardar(d);
-            emitir({ t: 'mensaje', convId: conv.id, mensaje: nuevo, tmp: m.tmp, tmpDe: yo.id }, conv.miembros.map((x) => x.userId));
+            emitir({ t: 'mensaje', convId: conv.id, mensaje: nuevo, tmp: m.tmp, tmpDe: yo.id }, conv.miembros.map((x) => x.userId), d);
             if (conv.miembros.some((x) => esFict(x.userId))) quizasResponder(conv.id);
             return true;
           }
@@ -523,12 +556,12 @@
             if (s <= lecturaDe(d, yo.id, conv.id)) return true;
             (d.lecturas[yo.id] = d.lecturas[yo.id] || {})[conv.id] = s;
             guardar(d);
-            emitir({ t: 'leido', convId: conv.id, userId: yo.id, seq: s }, conv.miembros.map((x) => x.userId));
+            emitir({ t: 'leido', convId: conv.id, userId: yo.id, seq: s }, conv.miembros.map((x) => x.userId), d);
             return true;
           }
           if (m.t === 'escribiendo') {
             const d = leer(); const conv = d && d.convs[m.conv];
-            if (conv) canal && canal.postMessage({ tipo: 'evento', ev: { t: 'escribiendo', convId: conv.id, userId: yo.id }, miembros: conv.miembros.map((x) => x.userId).filter((x) => x !== yo.id) });
+            if (conv) canal && canal.postMessage({ tipo: 'evento', ev: { t: 'escribiendo', convId: conv.id, userId: yo.id }, miembros: conv.miembros.map((x) => x.userId).filter((x) => x !== yo.id), foto: foto(d, conv.id) });
             return true;
           }
           if (m.t === 'borrar') {
@@ -540,7 +573,7 @@
             Object.assign(msg, { eliminado: true, texto: '', adjunto: null });
             if (conv.ultimo && conv.ultimo.seq === msg.seq) conv.ultimo = N.resumenUltimo(msg);
             guardar(d);
-            emitir({ t: 'borrado', convId: conv.id, id: msg.id, seq: msg.seq }, conv.miembros.map((x) => x.userId));
+            emitir({ t: 'borrado', convId: conv.id, id: msg.id, seq: msg.seq }, conv.miembros.map((x) => x.userId), d);
             return true;
           }
         } catch (e) {
@@ -558,7 +591,7 @@
         const m = agregar(d, conv, { autor: N.BOT.id, tipo: 'bot', texto: N.limpiarTexto(aviso.texto), ficha: aviso.ficha || null });
         conv.miembros.forEach((x) => { if (x.userId !== conv.brokerId && lecturaDe(d, x.userId, conv.id) >= antes) (d.lecturas[x.userId] = d.lecturas[x.userId] || {})[conv.id] = m.seq; });
         guardar(d);
-        emitir({ t: 'mensaje', convId: conv.id, mensaje: m }, conv.miembros.map((x) => x.userId));
+        emitir({ t: 'mensaje', convId: conv.id, mensaje: m }, conv.miembros.map((x) => x.userId), d);
         return m;
       },
       async historial(convId, antes) {
@@ -639,7 +672,7 @@
             if (quitados.length) emitir({ t: 'conversacion-eliminada', id: conv.id, motivo: 'Ya no sos integrante de este grupo.' }, quitados);
           }
           guardar(d);
-          emitir({ t: 'conversacion', convId: conv.id }, conv.miembros.map((m) => m.userId));
+          emitir({ t: 'conversacion', convId: conv.id }, conv.miembros.map((m) => m.userId), d);
           return { grupo: resumen(d, conv) };
         },
         async eliminar(id) {
@@ -656,6 +689,7 @@
         despedirse();
         timers.forEach((t) => { clearTimeout(t); clearInterval(t); });
         root.removeEventListener('pagehide', despedirse);
+        root.removeEventListener('storage', alGuardarOtra);
         if (canal) { canal.onmessage = null; try { canal.close(); } catch (e) { /* nada */ } }
         urls.forEach((u) => root.URL.revokeObjectURL(u));
         h = null;
@@ -702,8 +736,14 @@
       }
       case 'mensaje': {
         const c = m.conv;
-        E.convs.set(c.id, c);
         const msg = m.mensaje;
+        // Un resumen atrasado nunca esconde el mensaje que acaba de llegar (contador y vista previa al día)
+        if ((c.seq || 0) < (msg.seq || 0)) {
+          Object.assign(c, { seq: msg.seq, ultimo: N.resumenUltimo(msg), actualizadoEn: msg.fecha });
+          if (msg.autor === E.yo) c.leido = Math.max(c.leido || 0, msg.seq);
+          c.noLeidos = N.noLeidos(c, c.leido || 0);
+        }
+        E.convs.set(c.id, c);
         const h = E.hist.get(c.id);
         if (h) {
           const i = m.tmp ? h.lista.findIndex((x) => x.tmp === m.tmp) : -1;
@@ -714,8 +754,10 @@
         quitarEscribiendo(c.id, msg.autor);
         if (msg.autor !== E.yo) {
           const viendo = E.abierto && E.convId === c.id && !doc.hidden;
-          if (viendo && cercaDelFinal()) marcarLeido(c.id);
-          else if (msg.tipo !== 'sistema' && (msg.tipo !== 'bot' || c.noLeidos)) sonar(); // el aviso del bot suena para el broker; para el equipo es un registro
+          // Al broker, el aviso del bot siempre le suena. Para el equipo es un registro: suena solo si le suma «sin leer».
+          const avisoAlBroker = msg.tipo === 'bot' && E.broker;
+          if (viendo && cercaDelFinal()) { marcarLeido(c.id); if (avisoAlBroker) sonar(); }
+          else if (msg.tipo !== 'sistema' && (msg.tipo !== 'bot' || avisoAlBroker || c.noLeidos)) sonar();
         }
         // Aviso de una Ficha: el tablero del broker se actualiza en tiempo real
         if (msg.tipo === 'bot' && msg.ficha) {
@@ -723,6 +765,20 @@
           try { root.dispatchEvent(new root.CustomEvent('salud:aviso-ficha', { detail: msg.ficha })); } catch (e) { /* navegador viejo */ }
         }
         programarPintar(c.id === E.convId);
+        break;
+      }
+      case 'resumenes': {
+        // Demostración: otra pestaña guardó el chat. Nunca se vuelve atrás: con el mismo seq queda lo que ya llegó por
+        // el canal y solo se suman las lecturas; con uno mayor, manda lo guardado. Lo leído solo avanza.
+        (m.conversaciones || []).forEach((r) => {
+          const c = E.convs.get(r.id);
+          if (!c || (r.seq || 0) < (c.seq || 0)) return;
+          const base = (r.seq || 0) > (c.seq || 0) ? r : c;
+          const leido = Math.max(r.leido || 0, c.leido || 0);
+          const lecturas = Object.fromEntries(Object.entries(base.lecturas || {}).map(([k, v]) => [k, Math.max(v || 0, (r.lecturas || {})[k] || 0, (c.lecturas || {})[k] || 0)]));
+          E.convs.set(r.id, Object.assign({}, base, { leido, noLeidos: N.noLeidos(base, leido), lecturas }));
+        });
+        programarPintar(); // recalcula el contador de la burbuja y el «(n)» del título
         break;
       }
       case 'leido': {
@@ -905,7 +961,7 @@
           </div>
           <div class="chat-lista" role="list"></div>
           <footer class="chat-leyenda" aria-label="Referencia de estados">
-            <span><i class="chat-punto is-verde"></i>Activo</span><span><i class="chat-punto is-amarillo"></i>No molestar · Ausente</span><span><i class="chat-punto is-rojo"></i>Inactivo · Desconectado</span>
+            <span><i class="chat-punto is-verde"></i>Activo</span><span><i class="chat-punto is-amarillo"></i>No molestar</span><span><i class="chat-punto is-rojo"></i>Inactivo · Desconectado</span>
           </footer>
         </div>
         <div class="chat-vista chat-vista-conv" hidden>
@@ -950,6 +1006,8 @@
   let pendientePintar = 0; let pintarMsjs = false;
   function programarPintar(mensajes) {
     if (mensajes) pintarMsjs = true;
+    // Pestaña oculta: el navegador no pinta cuadros hasta volver, pero el contador y el «(n)» del título se actualizan ya
+    if (doc.hidden && R.raiz) actualizarTotal();
     if (pendientePintar) return;
     pendientePintar = requestAnimationFrame(() => { pendientePintar = 0; const m = pintarMsjs; pintarMsjs = false; pintarTodo(m); });
   }
@@ -985,7 +1043,6 @@
     const e = u.estado;
     if (e === 'activo') return 'Activo ahora';
     if (e === 'ocupado') return 'No molestar';
-    if (e === 'ausente') return `Ausente · sin actividad ${hace(u.actividad)}`;
     if (e === 'inactivo') return `Inactivo · sin actividad ${hace(u.actividad)}`;
     return u.vistoEn ? `Desconectado · ${diasAtras(u.vistoEn) <= 0 ? `visto hoy a las ${hora(u.vistoEn)}` : diasAtras(u.vistoEn) === 1 ? `visto ayer a las ${hora(u.vistoEn)}` : `visto el ${fechaCorta(u.vistoEn)}`}` : 'Desconectado';
   }
@@ -1018,7 +1075,7 @@
         <button type="button" class="chat-ib" data-c="cerrar" title="Cerrar (Esc)" aria-label="Cerrar chat">${icon('x')}</button>
       </div>
       ${E.menu ? `<div class="chat-menu" role="menu">
-        <button type="button" role="menuitemradio" aria-checked="${yo && yo.manual !== 'ocupado'}" data-c="estado-auto"><i class="chat-punto is-verde"></i><span><strong>Disponible</strong><small>Automático: pasa a amarillo tras ${E.config.ausenteMin} min sin actividad y a rojo tras ${E.config.inactivoMin} min o al salir.</small></span></button>
+        <button type="button" role="menuitemradio" aria-checked="${yo && yo.manual !== 'ocupado'}" data-c="estado-auto"><i class="chat-punto is-verde"></i><span><strong>Disponible</strong><small>Automático: pasa a rojo (Inactivo) tras ${E.config.inactivoMin} min sin actividad o al salir.</small></span></button>
         <button type="button" role="menuitemradio" aria-checked="${!!yo && yo.manual === 'ocupado'}" data-c="estado-ocupado"><i class="chat-punto is-amarillo"></i><span><strong>No molestar</strong><small>Te ven en amarillo y no suenan los avisos.</small></span></button>
         <hr>
         <button type="button" role="menuitem" data-c="reubicar">${icon('move', 'i-sm')}<span>Volver la burbuja a su lugar</span></button>
@@ -1588,20 +1645,46 @@
     const titulo = n ? `(${n > 99 ? '99+' : n}) ${base}` : base;
     if (doc.title !== titulo) doc.title = titulo;
   }
+  /* Los navegadores dejan el audio «suspendido» hasta que la persona toca la página o una tecla:
+     cada toque lo habilita si hace falta (despertarAudio) y sonar() lo reanuda. Sin audio quedan
+     el latido de la burbuja, el contador y el «(n)» del título. */
   let actx = null;
+  function contextoAudio() {
+    const AC = root.AudioContext || root.webkitAudioContext;
+    if (!actx && AC) actx = new AC();
+    return actx;
+  }
+  /** resume() devuelve una promesa en los navegadores actuales; en los viejos puede no devolver nada. */
+  function reanudar(ctx) {
+    try { return Promise.resolve(ctx.resume && ctx.resume()).catch(() => {}); } catch (e) { return Promise.resolve(); }
+  }
+  const enMarcha = (ctx) => !ctx.state || ctx.state === 'running';
+  /** En cada toque o tecla (cuenta como gesto de la persona): crea el contexto de audio o lo reanuda. */
+  function despertarAudio() {
+    if (!E.sonido) return;
+    try { const ctx = contextoAudio(); if (ctx && !enMarcha(ctx) && ctx.state !== 'closed') reanudar(ctx); } catch (e) { /* sin audio */ }
+  }
+  function tono(ctx) {
+    try {
+      const t = ctx.currentTime;
+      [[740, 0], [1110, 0.1]].forEach(([f, d]) => {
+        const o = ctx.createOscillator(); const g = ctx.createGain();
+        o.type = 'sine'; o.frequency.value = f;
+        g.gain.setValueAtTime(0.0001, t + d); g.gain.exponentialRampToValueAtTime(0.07, t + d + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + d + 0.2);
+        o.connect(g); g.connect(ctx.destination); o.start(t + d); o.stop(t + d + 0.22);
+      });
+    } catch (e) { /* sin audio */ }
+  }
   function sonar() {
     if (!E.sonido || miEstado() === 'ocupado') return;
     R.burbuja.classList.remove('is-latido'); void R.burbuja.offsetWidth; R.burbuja.classList.add('is-latido');
-    try {
-      actx = actx || new (root.AudioContext || root.webkitAudioContext)();
-      const t = actx.currentTime;
-      [[740, 0], [1110, 0.1]].forEach(([f, d]) => {
-        const o = actx.createOscillator(); const g = actx.createGain();
-        o.type = 'sine'; o.frequency.value = f;
-        g.gain.setValueAtTime(0.0001, t + d); g.gain.exponentialRampToValueAtTime(0.07, t + d + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + d + 0.2);
-        o.connect(g); g.connect(actx.destination); o.start(t + d); o.stop(t + d + 0.22);
-      });
-    } catch (e) { /* sin audio */ }
+    let ctx = null;
+    try { ctx = contextoAudio(); } catch (e) { return; }
+    if (!ctx) return;
+    if (enMarcha(ctx)) { tono(ctx); return; }
+    // Suspendido: se pide reanudar y suena solo si se pudo enseguida (nunca un aviso atrasado minutos después)
+    const pedido = Date.now();
+    reanudar(ctx).then(() => { if (enMarcha(ctx) && Date.now() - pedido < 1500) tono(ctx); });
   }
 
   /* ---------- Compositor ---------- */
@@ -1633,7 +1716,7 @@
         E.menu = false; pintarCabecera();
         ui.toast(c === 'estado-ocupado' ? 'Estás en «No molestar»: te ven en amarillo y no suenan los avisos.' : 'Volviste a «Disponible».');
       } else if (c === 'reubicar') { try { root.localStorage.removeItem(claveBurbuja()); } catch (err) { /* nada */ } E.menu = false; ubicarBurbuja(); pintarCabecera(); }
-      else if (c === 'sonido') { E.sonido = !E.sonido; ls.set(`gestion-salud.chat.sonido.${E.yo}`, E.sonido); if (E.convId) pintarConv(false); else pintarCabecera(); }
+      else if (c === 'sonido') { E.sonido = !E.sonido; ls.set(`gestion-salud.chat.sonido.${E.yo}`, E.sonido); despertarAudio(); if (E.convId) pintarConv(false); else pintarCabecera(); }
       else if (c === 'grupos') administrarGrupos();
       else if (c === 'nuevo-grupo') formGrupo(null);
       else if (c === 'editar-grupo') { const cv = convActual(); if (cv) formGrupo(cv); }
@@ -1694,10 +1777,12 @@
       if (grab) { detenerGrabacion(false); return; }
       if (E.convId) volverALista(); else alternarPanel(false);
     });
-    // Actividad de la persona: define si está activa, ausente o inactiva
+    // Actividad de la persona: define si está activa o inactiva
     let ultInteraccion = Date.now(); let ultReporte = Date.now();
     const tocar = () => { ultInteraccion = Date.now(); };
     ['pointerdown', 'keydown', 'wheel', 'touchstart', 'mousemove', 'scroll'].forEach((ev) => doc.addEventListener(ev, tocar, { passive: true, capture: true }));
+    // Sonido: el primer toque o tecla en la página habilita el audio (y lo vuelve a habilitar si el navegador lo suspende)
+    ['pointerdown', 'pointerup', 'touchend', 'keydown'].forEach((ev) => doc.addEventListener(ev, despertarAudio, { passive: true, capture: true }));
     setInterval(() => {
       if (!E.t || doc.hidden || ultInteraccion <= ultReporte) return;
       ultReporte = Date.now();

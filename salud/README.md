@@ -146,11 +146,12 @@ Cada ingreso de un titular es una **Ficha**. El módulo atiende a las tres unida
 | **Celsius** y **MIC** | PMO | Contrato PMO de cada una |
 
 **Portal del broker.** Cada broker entra con su usuario y ve **solo sus Fichas**.
-- **Titular:** CUIL/CUIT, DNI, edad y nacimiento validados entre sí, y CUIT del empleador.
-- **DNI:** visor con **giro 3D** entre frente y dorso. La IA lo lee y avisa cada diferencia con lo tipeado.
-- **Clave Fiscal ARCA:** checkbox «Autogestión realizada por el afiliado». Sin tildar, pide la Clave Fiscal y la guarda cifrada con AES-256.
-- **Grupo familiar:** el titular siempre suma 1. Por cada integrante se arma una **DDJJ de salud Sí/No**.
-- **Documentación:** CODEM, sábanas, partidas, CDIL, certificación negativa y audios o videos.
+- **Titular:** CUIL/CUIT y DNI validados entre sí, fecha de nacimiento con la **edad calculada** (no se tipea), domicilio, localidad, **provincia**, **código postal** y **país** (Argentina por defecto), y CUIT del empleador.
+- **DNI:** visor con **giro 3D** entre frente y dorso. Se sube **desde la Ficha nueva, sin guardar el borrador**: la IA lo lee y avisa cada diferencia con lo tipeado.
+- **Grupo familiar:** el titular siempre suma 1. Cada familiar lleva su fecha de nacimiento, con la edad calculada, y una **DDJJ de salud Sí/No**.
+- **Documentación** en dos grupos: **obligatoria para enviar a auditoría** (DNI del titular, partidas si hay familiares y, con aportes, CODEM, sábana, CDIL y certificación negativa) y **opcional / diferida** (DNI de los familiares, DDJJ en papel y la **videollamada de respaldo, solo video**: el broker no puede subir audios).
+- **Borrador en solo lectura:** una Ficha «En carga» se revisa bloqueada; cada sección se corrige con su lápiz «Editar», con «Guardar cambios» o «Cancelar».
+- **Clave Fiscal ARCA:** no se pide en la carga. Cuando Administración la solicita (Estado 4), el broker recibe el aviso en el tablero y en el chat, y recién ahí la carga (cifrada con AES-256) o tilda «Autogestión realizada por el afiliado».
 - **Tablero de Estados:** buscador y filtros, actualizado en tiempo real. Una Ficha enviada ya no se edita.
 
 **Estados.**
@@ -160,7 +161,7 @@ Cada ingreso de un titular es una **Ficha**. El módulo atiende a las tres unida
   - Híbrido y PMO: telefónica, contrato y DDJJ.
   - Directo: contrato y DDJJ.
 - **3 · Auditoría Médica:** primero sella la auditora con su hash y después aprueba el Médico Auditor con el suyo. El **override** permite que el Administrador Principal apruebe en su lugar, con un hash a su nombre.
-- **4 · Administración:** QR de ARCA (el Directo lo saltea) y cierre.
+- **4 · Administración:** «Solicitar Clave Fiscal», QR de ARCA y cierre. El Directo saltea la Clave Fiscal y el QR.
 
 **Observada y Rechazada.**
 - El motivo sale de un **desplegable obligatorio**, que edita solo el Administrador Principal. El comentario es opcional.
@@ -168,9 +169,9 @@ Cada ingreso de un titular es una **Ficha**. El módulo atiende a las tres unida
 
 **Afiliado.** Recibe el contrato y la DDJJ precompletada por email y WhatsApp. Firma en el celular con código, trazo y aclaración. La firma queda sellada con un hash de su IP, su dispositivo y la hora.
 
-**QR de ARCA.** Se envía solo. El aviso de que ya puede cambiar la Clave Fiscal va **solo** si no hubo autogestión.
+**QR de ARCA.** Se envía solo y la Clave Fiscal se destruye. El aviso de que ya puede cambiarla va **solo** si no hubo autogestión.
 
-**Legajo.** Grabaciones, contratos, DDJJ y QR no se pueden borrar ni sobrescribir. Cada cambio de estado queda en el **audit log** con fecha, hora y usuario. Las Fichas demoradas generan una **alerta de SLA**.
+**Legajo.** Grabaciones, contratos, DDJJ y QR no se pueden borrar ni sobrescribir. Cada cambio de estado queda en el **audit log** con fecha, hora y usuario. La **trazabilidad** muestra el nombre y apellido de quien hizo cada paso, con fecha, hora y hash: quién aprobó los papeles, quién hizo la auditoría telefónica (o si fue la videollamada del broker, y quién la auditó), el Médico Auditor o «Aprobado por Diego Andrés Romano — Gerencia», quién pidió y cargó la Clave Fiscal, quién envió el QR y quién cerró. Las Fichas demoradas generan una **alerta de SLA**.
 
 **Aprobación.** Da el alta en el **padrón**, emite las **credenciales** y pasa la **comisión** del broker a liquidación. También envía un webhook firmado.
 
@@ -219,7 +220,7 @@ Detalle técnico:
 | **Telemedicina** (médicos y veterinarios) | — | — | — | — | Atiende la guardia virtual | — |
 | Comercial y ventas | — | — | — | ✔ | ✔ | — |
 | **Broker / asesor** | — | — | — | Solo sus Fichas | Carga sus Fichas | — |
-| **Auditoría de Fichas** | — | — | — | Solo ve | Audita, firma y aprueba Fichas | — |
+| **Auditoría de Fichas** | — | — | — | Solo ve | Audita, firma, pide la Clave Fiscal, envía el QR y aprueba Fichas | — |
 | Solo lectura | ✔ | — | Solo ve | ✔ | — | — |
 
 El servidor envía a cada usuario solo los datos de sus módulos y rechaza cualquier cambio fuera de ellos. Los archivos adjuntos siguen el mismo permiso (un recibo de haberes solo lo descarga quien ve Personal).
@@ -272,12 +273,12 @@ Entrá a `http://localhost:3100`. Si no definís `SALUD_ADMIN_PASSWORD`, el serv
 | `SALUD_ORDENES_ESFUERZO` | Profundidad de razonamiento para leer órdenes y recetas (también manuscritas) | `high` |
 | `SALUD_CREDENCIALES_CLAVE` | Clave maestra de las credenciales (QR y tokens). Si no se define, se genera una y se guarda en `credenciales/` | generada |
 | `SALUD_CREDENCIALES_REVISION_MIN` | Cada cuántos minutos se revisan los vencimientos de credenciales | `60` |
+| `SALUD_CLAVES_KEY` | Clave maestra (32 bytes en hex o base64) con la que se cifra la Clave Fiscal de ARCA de las Fichas (AES-256-GCM). Conviene definirla fuera del disco de datos. Si no se define, se genera una y se guarda en `fichas/claves-arca.key` (permisos 600) | generada |
 | `SALUD_WHATSAPP_TOKEN` / `SALUD_WHATSAPP_PHONE_ID` | WhatsApp Cloud API de Meta para los avisos de vencimiento (plantillas `credencial_vencida` y `credencial_por_vencer`) | — |
 | `SALUD_WHATSAPP_VERSION` / `SALUD_WHATSAPP_IDIOMA` | Versión de la Graph API e idioma de las plantillas | `v26.0` / `es_AR` |
 | `SALUD_WHATSAPP_VERIFY_TOKEN` / `SALUD_WHATSAPP_APP_SECRET` | Verificación y firma del webhook de estados (`/api/webhooks/whatsapp`) | — |
 | `TWILIO_WHATSAPP_FROM` | Alternativa: WhatsApp por Twilio | — |
-| `SALUD_CHAT_AUSENTE_MIN` | Chat: minutos sin actividad para pasar a 🟡 Ausente | `10` |
-| `SALUD_CHAT_INACTIVO_MIN` | Chat: minutos sin actividad para pasar a 🔴 Inactivo | `60` |
+| `SALUD_CHAT_INACTIVO_MIN` | Chat: minutos sin actividad para pasar a 🔴 Inactivo (si falta, se usa `SALUD_CHAT_AUSENTE_MIN`, de la versión anterior) | `10` |
 | `SALUD_CHAT_GRACIA_SEG` | Chat: segundos de espera antes de mostrar a alguien desconectado (recargar la página no cuenta) | `8` |
 | `SALUD_LEGALES_BUZON_SECRETO` | Legales: clave del webhook del buzón de correo (`/api/legales/buzon`) | — |
 | `SALUD_VOZ_SECRETO` | Asistente telefónico: secreto de los webhooks de Vapi (`/api/voz/vapi`) | — |
@@ -409,7 +410,8 @@ salud/
   js/core/atencion.js           Cartilla, autorizaciones, triage, fila de telemedicina, consentimiento y registros
   js/core/ordenes.js            Lectura de órdenes: nomenclador de ejemplo, esquema e instrucciones para la IA, semáforo
   js/core/voz.js                Asistente telefónico: agentes, prompt, herramientas y verificación obligatoria
-  js/core/ventas.js             Fichas: modalidades, cotizador, embudo, lista negra, pre-dictamen, cadena de firmas, comisión
+  js/core/ventas.js             Fichas: modalidades, cotizador, embudo, lista negra, pre-dictamen, cadena de firmas, comisión, Clave Fiscal, trazabilidad
+  js/core/medios.js             Fichas: ¿el archivo tiene video? (la videollamada del broker, solo video)
   js/core/normativa.js          Consulta normativa: fragmentos, BM25 en español y base inicial
   js/lib/qrcode.js              Generador de QR (qrcode-generator, MIT)
   js/core/demo.js               Datos de demostración (12 meses, empresa ficticia)
@@ -436,7 +438,7 @@ salud/
   server/juridico.js            Legales: webhook del buzón de correo
   server/atencion.js            App del afiliado (API) y telemedicina: fila, video LiveKit, historia con consentimiento
   server/voz.js                 Asistente telefónico: webhooks de Vapi y Retell, verificación y registro de llamadas
-  server/fichas.js              Ventas: middleware del embudo, archivos pesados, lectura con IA, firmas, traspaso y aprobación
+  server/fichas.js              Ventas: middleware del embudo, archivos pesados y en espera, lectura con IA, firmas, Clave Fiscal, QR y aprobación
   server/eventos.js             Eventos y webhooks firmados (outbox con reintentos)
   server/normativa.js           Consulta normativa: búsqueda híbrida y respuesta con citas
   server/pdf.js                 PDF sin dependencias (contrato, DDJJ, formulario con QR)

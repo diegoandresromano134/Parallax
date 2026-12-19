@@ -69,7 +69,8 @@
   function navegar() {
     const r = leerHash();
     const siguiente = vistas[r.nombre] ? r.nombre : 'inicio';
-    const cambio = siguiente !== ruta;
+    // Otra vista u otra página de la misma (por ejemplo, del tablero a una Ficha): se empieza desde arriba
+    const cambio = siguiente !== ruta || r.sub !== sub;
     ruta = siguiente;
     sub = r.sub;
     actual = vistas[ruta];

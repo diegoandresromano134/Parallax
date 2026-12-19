@@ -4,16 +4,23 @@
    Portal del broker (solo ve sus propias Fichas: el servidor las filtra):
      #fichas            Tablero de Estados: buscador por DNI o nombre, filtros por
                         color y avance en tiempo real (cada aviso del bot lo mueve)
-     #fichas-nueva      carga: unidad de negocio y plan, titular (edad y fecha de
-                        nacimiento validadas entre sí), DNI con visor flip 3D y
-                        lectura con IA, Clave Fiscal ARCA o autogestión, grupo
-                        familiar, pre-auditoría de DDJJ por integrante y documentos
-     #fichas-<id>       en carga se edita · enviada: solo lectura
+     #fichas-nueva      carga: unidad de negocio y plan, titular con domicilio
+                        completo (la edad sale sola de la fecha de nacimiento), DNI
+                        frente y dorso con visor flip 3D y lectura con IA desde el
+                        primer momento (sin guardar antes), grupo familiar,
+                        pre-auditoría de DDJJ por integrante y documentación
+                        (obligatoria y opcional / diferida; videollamada: solo video)
+     #fichas-<id>       en carga: todo en solo lectura; cada sección se corrige con
+                        su lápiz («Editar» → «Guardar cambios» o «Cancelar»)
+                        enviada: solo lectura. En el Estado 4, cuando Administración
+                        pide la Clave Fiscal, se habilita el bloque para cargarla
+                        (AES-256) o informar la autogestión del afiliado
    Interno (Administración de Auditoría, Médico Auditor, Comercial, Dirección):
      #fichas            bandeja por estado (1 a 4) con SLA
-     #fichas-<id>       acciones del estado, pre-dictamen IA (interno), DDJJ,
-                        cadena de hashes (afiliado, auditora, médico u override),
-                        legajo inmutable y registro de auditoría
+     #fichas-<id>       acciones del estado, trazabilidad (nombre y apellido de
+                        quien hizo cada paso, fecha, hora y hash), pre-dictamen IA
+                        (interno), DDJJ, cadena de hashes (afiliado, auditora,
+                        médico u override), legajo inmutable y registro de auditoría
      #fichas-demoradas · #fichas-motivos · #fichas-listanegra
      #fichas-normativa · #fichas-integraciones
    ========================================================================== */
@@ -41,7 +48,22 @@
   const chipEstado = (id, broker = esBroker()) => { const e = estadoDe(id); return `<span class="fi-chip is-${e.color}">${esc(broker ? e.broker : e.nombre)}</span>`; };
   const chip = (f) => chipEstado(f.estado);
   const punto = (s) => `<span class="fi-punto is-${esc(s || 'gris')}" title="Pre-dictamen: ${esc(s || 'sin datos')}"></span>`;
-  const accept = (tipo) => (V.TIPOS_DOC[tipo] && V.TIPOS_DOC[tipo].multimedia ? 'audio/*,video/*' : 'application/pdf,image/*');
+  /** Qué acepta el selector: la videollamada del broker, solo video; lo que lee la IA, PDF o foto (sin HEIC). */
+  const accept = (tipo) => {
+    const T = V.TIPOS_DOC[tipo] || {};
+    if (T.soloVideo) return SALUD.medios.ACCEPT_VIDEO;
+    if (T.multimedia) return 'audio/*,video/*';
+    return T.ia ? 'application/pdf,image/jpeg,image/png,image/webp' : 'application/pdf,image/*';
+  };
+  /** La videollamada del broker se revisa antes de subirla: un audio no pasa, aunque venga como .mp4. '' si está bien. */
+  async function controlVideo(tipo, archivo) {
+    if (!(V.TIPOS_DOC[tipo] || {}).soloVideo) return '';
+    const md = SALUD.medios;
+    try {
+      const r = md.veredicto(await md.analizar(md.lectorBlob(archivo), archivo.size), archivo.type || 'application/octet-stream');
+      return r.ok ? '' : r.motivo;
+    } catch (e) { return 'No se pudo leer el archivo: probá de nuevo.'; }
+  }
   const fichaPorId = (id) => datos.all('fichas').find((x) => x.id === id);
   const horasTxt = (x) => (x >= 48 ? `${Math.round(x / 24)} días` : x >= 1 ? `${Math.round(x)} h` : `${Math.max(1, Math.round(x * 60))} min`);
   const cap = (n) => `${n} ${n === 1 ? 'cápita' : 'cápitas'}`;
@@ -81,40 +103,100 @@
   }
 
   /* ---------- Documentación y legajo ---------- */
-  function documentos(st, f, { subir = () => false, interno = false, quitar = false, excluir = [], titulo = 'Documentación' } = {}) {
-    const req = V.requeridos(f);
-    const extra = interno ? ['ddjj', 'cert_negativa', 'grabacion_auditoria', 'comprobante_traspaso', 'otro'] : ['ddjj', 'cert_negativa', 'otro'];
-    const tipos = [...new Set(req.concat(extra))].filter((t) => !excluir.includes(t) && V.TIPOS_DOC[t]);
+  const tam = (d) => (d && d.tamano ? `${(d.tamano / 1048576).toFixed(d.tamano > 1048576 ? 1 : 2)} MB` : '');
+  const candado = (d) => (V.esPermanente(d) || d.permanente ? ` <span class="fi-candado" title="Queda en el legajo: nadie lo puede borrar ni sobrescribir">${icon('lock', 'i-sm')} legajo</span>` : '');
+  const progreso = (st, tipo) => {
+    if (!st.subiendo || st.subiendo.tipo !== tipo) return '';
+    const pct = Math.round(st.subiendo.pct * 100);
+    return `<span class="fi-progreso" role="progressbar" aria-label="Subiendo" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><span style="width:${pct}%"></span></span>`;
+  };
+  const ayudaDoc = (tipo) => ((V.TIPOS_DOC[tipo] || {}).ayuda ? `<span class="fi-doc-ayuda">${esc(V.TIPOS_DOC[tipo].ayuda)}</span>` : '');
+  /** Los que se reemplazan al subir otro (como en el servidor). La sábana admite varios archivos. */
+  const UNICO_DOC = ['dni_frente', 'dni_dorso', 'dni', 'codem', 'cdil', 'cert_negativa', 'qr_arca'];
+  const TITULAR_DNI = ['dni_frente', 'dni_dorso', 'dni'];
+  const INTERNOS_LEGAJO = ['grabacion_auditoria', 'comprobante_traspaso', 'qr_arca'];
+  /** Las dos listas (obligatoria y opcional / diferida) y, para el equipo, lo que suma al legajo. */
+  function gruposDoc(f, { interno = false } = {}) {
     const docs = (f.documentos || []).filter((d) => !d.eliminado && (interno || !d.interno));
-    const tam = (d) => (d.tamano ? `${(d.tamano / 1048576).toFixed(d.tamano > 1048576 ? 1 : 2)} MB` : '');
-    const candado = (d) => (V.esPermanente(d) || d.permanente ? ` <span class="fi-candado" title="Queda en el legajo: nadie lo puede borrar ni sobrescribir">${icon('lock', 'i-sm')} legajo</span>` : '');
+    const hay = (t) => docs.some((d) => d.tipo === t);
+    const dc = V.documentacion(f);
+    const obligatoria = dc.obligatoria.filter((t) => interno || !TITULAR_DNI.includes(t));
+    if (interno && hay('dni') && !obligatoria.includes('dni')) obligatoria.unshift('dni');
+    // Lo que se subió y ya no corresponde (por ejemplo, partidas sin familiares) se sigue viendo
+    const extra = [...new Set(docs.map((d) => d.tipo))].filter((t) => {
+      const T = V.TIPOS_DOC[t];
+      return T && !T.generado && !T.interno && !/^evidencia/.test(t) && !obligatoria.includes(t) && !dc.opcional.includes(t) && (interno || !TITULAR_DNI.includes(t));
+    });
+    const g = [{ id: 'obligatoria', titulo: V.GRUPOS_DOC.obligatoria, tipos: obligatoria }, { id: 'opcional', titulo: V.GRUPOS_DOC.opcional, tipos: dc.opcional.concat(extra) }];
+    if (interno) g.push({ id: 'equipo', titulo: 'Del equipo (legajo)', tipos: INTERNOS_LEGAJO.filter((t) => hay(t) || t === 'grabacion_auditoria') });
+    return g.filter((x) => x.tipos.length);
+  }
+  /** Documentación ya enviada (broker) o legajo completo (equipo). Lo nuevo se sube directo. */
+  function documentos(st, f, { subir = () => false, interno = false, titulo = 'Documentación' } = {}) {
+    const req = V.requeridos(f);
+    const docs = (f.documentos || []).filter((d) => !d.eliminado && (interno || !d.interno));
     const fila = (tipo) => {
+      const T = V.TIPOS_DOC[tipo];
       const ds = docs.filter((d) => d.tipo === tipo);
       const ok = ds.some(V.vigente);
-      const sub = st.subiendo && st.subiendo.tipo === tipo ? `<span class="fi-progreso"><span style="width:${Math.round(st.subiendo.pct * 100)}%"></span></span>` : '';
-      return `<li class="${ok ? 'is-ok' : req.includes(tipo) ? 'is-falta' : ''}"><div class="fi-doc-tipo">${ok ? icon('check-circle', 'i-sm') : req.includes(tipo) ? icon('alert', 'i-sm') : icon('file', 'i-sm')} <strong>${esc(V.TIPOS_DOC[tipo].nombre)}</strong>${req.includes(tipo) ? '' : ' <span class="muted small">(opcional)</span>'}</div>
-        <div class="fi-doc-lista">${ds.map((d) => `<span class="fi-doc${V.vigente(d) ? '' : ' is-anterior'}"><button class="link" data-action="ver-doc" data-id="${esc(d.id)}">${esc(d.nombre)}</button> <span class="muted small">${tam(d)}${V.vigente(d) ? '' : ' · versión anterior'}${d.estadoLectura && (interno || /^dni/.test(d.tipo)) ? ` · ${esc(LECTURA[d.estadoLectura] || '')}` : ''}</span>${candado(d)}${quitar && f.estado === 'borrador' && !d.generado && !V.esPermanente(d) && V.vigente(d) ? ` <button class="btn btn-xs btn-ghost" data-action="quitar-doc" data-id="${esc(d.id)}" aria-label="Quitar ${esc(d.nombre)}">${icon('x', 'i-sm')}</button>` : ''}</span>`).join('')}${sub}</div>
-        ${subir(tipo) ? `<label class="btn btn-xs">${icon('upload', 'i-sm')} Subir<input type="file" hidden accept="${accept(tipo)}" data-change="subir" data-tipo="${tipo}"></label>` : '<span></span>'}</li>`;
+      const obligatoria = req.includes(tipo);
+      const datos1 = (d) => [tam(d), V.vigente(d) ? '' : 'versión anterior', d.estadoLectura && (interno || /^dni/.test(d.tipo)) ? LECTURA[d.estadoLectura] || '' : '', d.diferido ? 'agregado después del envío' : '', interno && d.subidoPor ? `subido por ${d.subidoPor}${d.subidoEn ? ` · ${fechaHora(d.subidoEn)}` : ''}` : ''].filter(Boolean).map(esc).join(' · ');
+      return `<li class="${ok ? 'is-ok' : obligatoria ? 'is-falta' : ''}"><div class="fi-doc-tipo">${ok ? icon('check-circle', 'i-sm') : obligatoria ? icon('alert', 'i-sm') : icon(T.soloVideo ? 'play' : 'file', 'i-sm')} <strong>${esc(T.nombre)}</strong>${ayudaDoc(tipo)}</div>
+        <div class="fi-doc-lista">${ds.map((d) => `<span class="fi-doc${V.vigente(d) ? '' : ' is-anterior'}"><button class="link" data-action="ver-doc" data-id="${esc(d.id)}">${esc(d.nombre)}</button> <span class="muted small">${datos1(d)}</span>${candado(d)}</span>`).join('')}${progreso(st, tipo)}${ds.length ? '' : `<span class="small muted">${obligatoria ? 'Falta' : 'Sin cargar'}</span>`}</div>
+        ${subir(tipo) ? `<label class="btn btn-xs">${icon(T.soloVideo ? 'play' : 'upload', 'i-sm')} ${T.soloVideo ? 'Subir video' : 'Subir'}<input type="file" hidden accept="${esc(accept(tipo))}" data-change="subir" data-tipo="${tipo}"></label>` : '<span></span>'}</li>`;
     };
     const generados = docs.filter((d) => d.generado || (/^evidencia/.test(d.tipo) && interno));
-    return h.tarjeta({ titulo, ic: 'paperclip', sub: interno ? 'Las grabaciones de la auditoría telefónica, los contratos, las DDJJ y el QR quedan en el legajo: nadie los puede borrar ni sobrescribir (las versiones nuevas se suman).' : 'CODEM, sábanas de aportes, partidas, CDIL, certificación negativa y audios o videos de respaldo (hasta 600 MB).', cuerpo: `<ul class="fi-docs">${tipos.map(fila).join('')}</ul>${generados.length ? `<p class="small mt"><strong>Generados por el sistema:</strong> ${generados.map((d) => `<button class="link" data-action="ver-doc" data-id="${esc(d.id)}">${esc(d.nombre)}</button>${candado(d)}`).join(' · ')}</p>` : ''}` });
+    const sub = interno ? 'Las grabaciones de la auditoría telefónica, los contratos, las DDJJ y el QR quedan en el legajo: nadie los puede borrar ni sobrescribir (las versiones nuevas se suman).' : 'La obligatoria se pidió para enviarla a Auditoría. La opcional / diferida se puede sumar después (por ejemplo, el DNI de los familiares para la credencial).';
+    return h.tarjeta({ titulo, ic: 'paperclip', sub, cuerpo: `${gruposDoc(f, { interno }).map((g) => `<h3 class="fi-doc-grupo is-${g.id}">${esc(g.titulo)}</h3><ul class="fi-docs">${g.tipos.map(fila).join('')}</ul>`).join('')}${generados.length ? `<p class="small mt"><strong>Generados por el sistema:</strong> ${generados.map((d) => `<button class="link" data-action="ver-doc" data-id="${esc(d.id)}">${esc(d.nombre)}</button>${candado(d)}`).join(' · ')}</p>` : ''}` });
   }
 
   /* ---------- DNI: visor flip 3D y cruce con lo que cargó el broker ---------- */
-  function cruceVivo(st, f) {
-    const lec = V.lecturasDe(f);
-    const frente = lec.dni_frente || lec.dni;
-    if (!(frente || lec.dni_dorso)) return f.cruceDni || null;
-    const base = st.edit && st.editId === f.id ? Object.assign({}, f, st.edit) : f;
-    return V.cruceDni(base, frente, lec.dni_dorso, h.hoy());
+  const CAMPOS_FRENTE = ['dni', 'apellido', 'nombre', 'nacimiento', 'sexo', 'nacionalidad', 'vencimiento'];
+  /** El broker no recibe la lectura cruda del DNI: se rearma con lo leído que trae el cruce. */
+  function lecturaDesdeCruce(c, lado) {
+    if (!c || !c[lado] || !Array.isArray(c.items)) return null;
+    const o = {};
+    c.items.filter((x) => x.leido && (lado === 'frente' ? CAMPOS_FRENTE.includes(x.campo) : x.campo === 'cuil')).forEach((x) => { o[x.campo] = x.leido; });
+    return Object.keys(o).length ? o : null;
   }
-  function caraDni(st, d, lado, c) {
+  /**
+   * Un lado del DNI del titular: lo que está por adjuntarse (en espera, ya leído por la IA) o lo guardado.
+   * `fc` es el formulario del broker ({ edit, previos }); null en las vistas de solo lectura.
+   */
+  function ladoDni(fc, f, tipo) {
+    const previo = ((fc && fc.previos) || []).filter((p) => p.tipo === tipo).slice(-1)[0];
+    if (previo) return { doc: previo, previo: true, lectura: previo.lectura || null };
+    if (!f) return { doc: null, previo: false, lectura: null };
+    const d = V.docsDe(f, tipo)[0] || (tipo === 'dni_frente' ? V.docsDe(f, 'dni')[0] : null);
+    if (!d) return { doc: null, previo: false, lectura: null };
+    const lado = tipo === 'dni_dorso' ? 'dorso' : 'frente';
+    const lec = V.lecturasDe(f);
+    return { doc: d, previo: false, lectura: d.lectura || (lado === 'frente' ? lec.dni_frente || lec.dni : lec.dni_dorso) || lecturaDesdeCruce(f.cruceDni, lado) };
+  }
+  /** Cruce en vivo: lo leído del DNI contra lo que está escrito ahora en el formulario. */
+  function cruceVivo(fc, f) {
+    const fr = ladoDni(fc, f, 'dni_frente');
+    const ds = ladoDni(fc, f, 'dni_dorso');
+    const base = Object.assign({}, f || {}, (fc && fc.edit) || {});
+    const lec = (l, tipo) => {
+      if (l.lectura) return l.lectura;
+      // Demostración sin IA: lectura simulada con los datos de la Ficha
+      if (l.previo && l.doc.simulada && svc().lecturaSimulada) return svc().lecturaSimulada(base, tipo);
+      return null;
+    };
+    const frente = lec(fr, 'dni_frente');
+    const dorso = lec(ds, 'dni_dorso');
+    if (!frente && !dorso) return !fr.previo && !ds.previo && f ? f.cruceDni || null : null;
+    return V.cruceDni(base, frente, dorso, h.hoy());
+  }
+  function caraDni(st, l, lado, c) {
+    const d = l.doc;
     if (!d) return `<div class="fi-dni-vacio">${icon('id-card')}<strong>Falta el ${lado}</strong><span>Foto nítida, sin reflejos y con los cuatro bordes.</span></div>`;
-    const url = (st.urls || {})[d.id];
+    const url = l.previo ? d.url : (st.urls || {})[d.id];
     if (url && /^image\//.test(d.mime || '')) return `<img src="${esc(url)}" alt="DNI del titular · ${lado}" draggable="false">`;
-    if (url) return `<div class="fi-dni-vacio">${icon('file')}<strong>${esc(d.nombre)}</strong><span>Es un PDF: abrilo desde la lista de documentos.</span></div>`;
+    if (url || /pdf/.test(d.mime || '')) return `<div class="fi-dni-vacio">${icon('file')}<strong>${esc(d.nombre)}</strong><span>Es un PDF.</span><button class="btn btn-xs" type="button" data-action="${l.previo ? 'ver-previo' : 'ver-doc'}" data-id="${esc(d.id)}">${icon('eye', 'i-sm')} Abrir</button></div>`;
     // Ficha de ejemplo sin archivo: tarjeta con lo que se leyó del DNI
-    const lec = d.lectura || {};
+    const lec = l.lectura || {};
     const item = (k) => (((c && c.items) || []).find((x) => x.campo === k) || {}).leido;
     const v = (k) => esc(fechaVer(lec[k] || item(k) || '—'));
     if (lado === 'frente') {
@@ -122,30 +204,33 @@
     }
     return `<div class="fi-dni-ej is-dorso"><header><span>DNI · dorso</span><small>Ejemplo sin foto</small></header><dl><dt>CUIL</dt><dd class="mono">${v('cuil')}</dd><dt>Domicilio</dt><dd>${v('domicilio')}</dd></dl><span class="fi-dni-ej-codigo" aria-hidden="true"></span></div>`;
   }
-  function visorDni(st, f, { subir = false } = {}) {
-    const fr = V.docsDe(f, 'dni_frente')[0] || V.docsDe(f, 'dni')[0];
-    const ds = V.docsDe(f, 'dni_dorso')[0];
-    const c = cruceVivo(st, f);
-    const dorso = !!(st.dniDorso || {})[f.id];
-    const sube = st.subiendo && /^dni_/.test(st.subiendo.tipo) ? `<span class="fi-progreso"><span style="width:${Math.round(st.subiendo.pct * 100)}%"></span></span>` : '';
-    const cargar = (tipo, txt) => (subir ? `<label class="btn btn-xs">${icon('camera', 'i-sm')} ${txt}<input type="file" hidden accept="image/*,application/pdf" data-change="subir" data-tipo="${tipo}"></label>` : '');
+  /** Visor flip 3D. Con `subir`, cada lado se carga (o se cambia) desde acá y la IA lo lee al instante. */
+  function visorDni(st, f, fc, { subir = false } = {}) {
+    const fr = ladoDni(fc, f, 'dni_frente');
+    const ds = ladoDni(fc, f, 'dni_dorso');
+    const c = cruceVivo(fc, f);
+    const clave = f ? f.id : 'nueva';
+    const dorso = !!(st.dniDorso || {})[clave];
+    const sube = st.subiendo && /^dni_/.test(st.subiendo.tipo) ? progreso(st, st.subiendo.tipo) : '';
+    const cargar = (tipo, txt) => (subir ? `<label class="btn btn-xs">${icon('camera', 'i-sm')} ${txt}<input type="file" hidden accept="${esc(accept(tipo))}" data-change="previo-subir" data-tipo="${tipo}"></label>` : '');
+    const estado = (l) => `${estadoLectura(l.doc)}${l.previo ? ' <span class="fi-chip is-azul">nuevo</span>' : ''}`;
     return `<div class="fi-dni">
       <div class="fi-dni-escena">
-        <div class="fi-dni-carta${dorso ? ' is-dorso' : ''}" data-action="dni-girar" data-id="${esc(f.id)}" title="Tocá para girar el DNI">
+        <div class="fi-dni-carta${dorso ? ' is-dorso' : ''}" data-action="dni-girar" data-id="${esc(clave)}" title="Tocá para girar el DNI">
           <div class="fi-dni-cara is-frente">${caraDni(st, fr, 'frente', c)}</div>
           <div class="fi-dni-cara is-dorso">${caraDni(st, ds, 'dorso', c)}</div>
         </div>
       </div>
       <div class="fi-dni-controles">
-        <button class="btn btn-xs" data-action="dni-girar" data-id="${esc(f.id)}" aria-label="Girar el DNI para ver el ${dorso ? 'frente' : 'dorso'}">${icon('rotate', 'i-sm')} Girar</button>
-        <div class="fi-dni-lado"><span>Frente</span>${estadoLectura(fr)}${cargar('dni_frente', fr ? 'Cambiar' : 'Subir el frente')}</div>
-        <div class="fi-dni-lado"><span>Dorso</span>${estadoLectura(ds)}${cargar('dni_dorso', ds ? 'Cambiar' : 'Subir el dorso')}</div>
+        <button class="btn btn-xs" data-action="dni-girar" data-id="${esc(clave)}" aria-label="Girar el DNI para ver el ${dorso ? 'frente' : 'dorso'}">${icon('rotate', 'i-sm')} Girar</button>
+        <div class="fi-dni-lado"><span>Frente</span>${estado(fr)}${cargar('dni_frente', fr.doc ? 'Cambiar' : 'Subir el frente')}</div>
+        <div class="fi-dni-lado"><span>Dorso</span>${estado(ds)}${cargar('dni_dorso', ds.doc ? 'Cambiar' : 'Subir el dorso')}</div>
         ${sube}
       </div>
     </div>`;
   }
   function tablaCruce(c, { broker }) {
-    if (!c || c.estado === 'sin_lectura') return `<p class="small muted mt-sm">${icon('sparkles', 'i-sm')} Al subir el frente y el dorso, la IA lee el DNI y lo compara con lo que ${broker ? 'cargaste' : 'cargó el broker'}.</p>`;
+    if (!c || c.estado === 'sin_lectura') return `<p class="small muted mt-sm fi-linea">${icon('sparkles', 'i-sm')} Al subir el frente y el dorso, la IA lee el DNI y lo compara con lo que ${broker ? 'cargaste' : 'cargó el broker'}.</p>`;
     const ICONO = { ok: 'check-circle', difiere: 'alert', sin_dato: 'info', sin_cargar: 'info' };
     const NOTA = { ok: 'Coincide', difiere: 'No coincide', sin_dato: 'No se leyó', sin_cargar: 'Sin cargar' };
     return `${c.discrepancias ? `<div class="fi-alerta is-amarillo mt-sm">${icon('alert', 'i-sm')}<div><strong>${c.discrepancias === 1 ? 'Hay 1 diferencia' : `Hay ${c.discrepancias} diferencias`} entre el DNI y lo que ${broker ? 'cargaste' : 'cargó el broker'}.</strong> ${broker ? 'Corregí los datos o subí una foto más nítida antes de enviarla.' : 'Revisalo antes de aprobar el Estado 1.'}</div></div>` : `<div class="fi-alerta is-verde mt-sm">${icon('check-circle', 'i-sm')}<div>El DNI leído coincide con lo cargado.</div></div>`}
@@ -157,102 +242,156 @@
      ==================================================================== */
   const vacia = () => ({
     unidad: 'care', modalidad: 'hibrido', planId: '',
-    titular: { nombre: '', apellido: '', dni: '', cuit: '', nacimiento: '', edad: '', nacionalidad: 'Argentina', sexo: '', email: '', celular: '', domicilio: '', localidad: '' },
+    titular: { nombre: '', apellido: '', dni: '', cuit: '', nacimiento: '', edad: '', nacionalidad: 'Argentina', sexo: '', email: '', celular: '', domicilio: '', localidad: '', provincia: '', codigoPostal: '', pais: V.PAIS_DEFECTO },
     familiares: [], laboral: { cuitEmpleador: '', razonSocialEmpleador: '', aportePerCapita: '', obraSocialActual: '' },
-    ddjj: { completada: false, observaciones: '', personas: { titular: { respuestas: {} } } }, medioPago: 'Débito automático', arca: { autogestion: false, clave: '' }
+    ddjj: { completada: false, observaciones: '', personas: { titular: { respuestas: {} } } }, medioPago: 'Débito automático'
   });
+  /** Lo editable de una Ficha guardada (sin la DDJJ firmada ni la Clave Fiscal). La edad siempre sale de la fecha de nacimiento. */
   function copia(f) {
-    const x = JSON.parse(JSON.stringify({ unidad: f.unidad || 'care', modalidad: f.modalidad, planId: f.planId, titular: f.titular, familiares: f.familiares || [], laboral: f.laboral || {}, ddjj: f.ddjj || {}, medioPago: f.medioPago || '' }));
+    const x = JSON.parse(JSON.stringify({ unidad: f.unidad || 'care', modalidad: f.modalidad, planId: f.planId, titular: f.titular || {}, familiares: f.familiares || [], laboral: f.laboral || {}, ddjj: f.ddjj || {}, medioPago: f.medioPago || '' }));
     delete x.ddjj.afiliado;
     x.ddjj.personas = x.ddjj.personas || {};
-    x.titular.edad = x.titular.edad == null ? '' : String(x.titular.edad);
-    x.arca = { autogestion: !!(f.arca && f.arca.autogestion), clave: '' };
+    const t = x.titular;
+    ['nombre', 'apellido', 'dni', 'cuit', 'nacimiento', 'sexo', 'email', 'celular', 'domicilio', 'localidad', 'provincia', 'codigoPostal'].forEach((k) => { if (t[k] == null) t[k] = ''; });
+    if (!t.pais) t.pais = V.PAIS_DEFECTO;
+    t.edad = V.edadGuardada(t.nacimiento, h.hoy());
+    x.familiares.forEach((p) => { p.nacimiento = p.nacimiento || ''; p.edad = V.edadGuardada(p.nacimiento, h.hoy()); });
+    ['cuitEmpleador', 'razonSocialEmpleador', 'aportePerCapita', 'obraSocialActual'].forEach((k) => { if (x.laboral[k] == null) x.laboral[k] = ''; });
     return x;
   }
   const idCampo = (ruta) => `fi-${ruta.replace(/\./g, '-')}`;
   const valor = (o, ruta) => ruta.split('.').reduce((a, k) => (a == null ? '' : a[k]), o);
+  const opcionesDe = (o) => o.opciones.map((x) => (typeof x === 'string' ? { value: x, label: x } : x));
+  const emailMal = (v) => !!String(v || '').trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(v).trim());
+  /** Un campo del formulario. Con `o.ro` (sección bloqueada) se muestra el valor, sin control para tocar. */
   function campo(st, ruta, etiqueta, o = {}) {
     const v = valor(st.edit, ruta);
+    const vacio = v == null || v === '';
+    if (o.ro) {
+      const op = o.opciones && !o.mostrar ? opcionesDe(o).find((x) => String(x.value) === String(v)) : null;
+      const txt = o.mostrar ? o.mostrar(v) : op ? (op.value === '' ? '' : op.label) : vacio ? '' : String(v);
+      return `<div class="field is-ro${o.ancho ? ' fi-ancho' : ''}"><span class="label">${esc(etiqueta)}</span><span class="fi-valor${txt ? '' : ' is-vacio'}">${txt ? esc(txt) : '—'}</span>${o.mal && o.ayuda ? `<span class="hint neg">${o.ayuda}</span>` : ''}</div>`;
+    }
     const attrs = `id="${idCampo(ruta)}" data-change="campo" data-ruta="${ruta}"${o.attrs ? ` ${o.attrs}` : ''}`;
     const control = o.opciones
-      ? `<select class="input" ${attrs}>${o.opciones.map((x) => (typeof x === 'string' ? { value: x, label: x } : x)).map((x) => `<option value="${esc(x.value)}"${String(v) === String(x.value) ? ' selected' : ''}>${esc(x.label)}</option>`).join('')}</select>`
-      : `<input class="input" ${attrs} type="${o.tipo || 'text'}" value="${esc(v == null ? '' : v)}"${o.placeholder ? ` placeholder="${esc(o.placeholder)}"` : ''}${o.inputmode ? ` inputmode="${o.inputmode}"` : ''}${o.mal ? ' aria-invalid="true"' : ''}>`;
+      ? `<select class="input" ${attrs}>${opcionesDe(o).map((x) => `<option value="${esc(x.value)}"${String(v) === String(x.value) ? ' selected' : ''}>${esc(x.label)}</option>`).join('')}</select>`
+      : `<input class="input" ${attrs} type="${o.tipo || 'text'}" value="${esc(vacio ? '' : v)}"${o.placeholder ? ` placeholder="${esc(o.placeholder)}"` : ''}${o.inputmode ? ` inputmode="${o.inputmode}"` : ''}${o.auto ? ` autocomplete="${o.auto}"` : ''}${o.lista ? ` list="${o.lista}"` : ''}${o.mal ? ' aria-invalid="true"' : ''}>`;
     return `<label class="field${o.ancho ? ' fi-ancho' : ''}"><span class="label">${esc(etiqueta)}</span>${control}${o.ayuda ? `<span class="hint${o.mal ? ' neg' : ''}">${o.ayuda}</span>` : ''}</label>`;
+  }
+  const edadTexto = (e) => (e === '' || e == null ? '' : `${e} ${Number(e) === 1 ? 'año' : 'años'}`);
+  /** La edad no se tipea: sale de la fecha de nacimiento (solo lectura) y se actualiza mientras se escribe la fecha. */
+  function campoEdad(nac, id, { hint = true } = {}) {
+    const e = V.edadGuardada(nac, h.hoy());
+    return `<div class="field is-ro fi-edad"><span class="label">Edad</span><output class="fi-valor${e === '' ? ' is-vacio' : ''}" id="${id}" aria-live="polite">${e === '' ? '—' : esc(edadTexto(e))}</output>${hint ? '<span class="hint">Se calcula sola con la fecha de nacimiento.</span>' : ''}</div>`;
   }
   const planesDe = (x) => datos.all('planes').filter((p) => p.activo !== false && p.modalidad === x.modalidad && (!p.unidad || p.unidad === x.unidad));
   function autoPlan(x) { const ps = planesDe(x); if (!ps.some((p) => p.id === x.planId)) x.planId = ps.length === 1 ? ps[0].id : ''; }
-  /** La Ficha tal como quedaría al guardar (para validar en vivo, sin mandar la clave). */
-  function fusion(st, f) {
-    const e = st.edit;
-    const prev = (f && f.arca) || {};
-    const conClave = !e.arca.autogestion && ((prev.tieneClave && !prev.autogestion) || (!!e.arca.clave && !V.validarClaveArca(e.arca.clave)));
-    return Object.assign({}, f || { documentos: [] }, e, { arca: V.usaArca(e) ? { autogestion: !!e.arca.autogestion, tieneClave: conClave } : null });
+
+  /* ---------- Secciones: en carga, todo en solo lectura; cada una se corrige con su lápiz ---------- */
+  const SECCIONES = { unidad: 'Unidad de negocio y plan', titular: 'Datos del titular', dni: 'DNI del titular · frente y dorso', laboral: 'Datos laborales', grupo: 'Grupo familiar', ddjj: 'Pre-auditoría de la DDJJ de salud', docs: 'Documentación' };
+  /** ¿Se puede corregir? En carga, todo. Observada: el DNI y los documentos siempre; los datos, si volvió de los Estados 1 a 3; la unidad y el plan, nunca. */
+  function seccionEditable(f, s) {
+    if (!f || f.estado === 'borrador') return true;
+    if (f.estado !== 'observada' || s === 'unidad') return false;
+    return s === 'dni' || s === 'docs' || V.brokerEditaDatos(f);
+  }
+  /** En la Ficha nueva todo está abierto; en una guardada, solo la sección del lápiz. */
+  const editable = (st, f, s) => !f || st.seccion === s;
+  /** El formulario y lo que está en espera de adjuntarse (lo que ve el DNI y la documentación). */
+  const formCtx = (st) => ({ edit: st.edit, previos: st.previos || [] });
+  function seccion(st, f, s, { n, ic, sub = '', cuerpo, acciones = '' }) {
+    const enEdicion = !!f && st.seccion === s;
+    let cabecera = acciones;
+    if (enEdicion) cabecera = `${acciones}<span class="fi-chip is-azul">${icon('edit', 'i-sm')} Editando</span>`;
+    else if (f && seccionEditable(f, s)) cabecera = `<button class="btn btn-xs fi-lapiz" data-action="seccion-editar" data-s="${s}"${st.seccion ? ' disabled title="Primero guardá o cancelá la sección que estás editando"' : ''} aria-label="Editar: ${esc(SECCIONES[s])}">${icon('edit', 'i-sm')} Editar</button>`;
+    else if (f) cabecera = `<span class="fi-sec-fija">${icon('lock', 'i-sm')} No se cambia en esta etapa</span>`;
+    const pie = enEdicion ? `<div class="fi-seccion-pie"><button class="btn btn-sm" data-action="seccion-cancelar"${st.guardando ? ' disabled' : ''}>${icon('x', 'i-sm')} Cancelar</button><button class="btn btn-sm btn-primary" data-action="seccion-guardar"${st.guardando || st.subiendo ? ' disabled' : ''}>${icon('check', 'i-sm')} ${st.guardando ? 'Guardando…' : 'Guardar cambios'}</button></div>` : '';
+    return `<div class="fi-seccion ${enEdicion ? 'is-editando' : f ? 'is-lectura' : 'is-nueva'}" id="fi-sec-${s}">${h.tarjeta({ titulo: `${n}. ${SECCIONES[s]}`, ic, sub, acciones: cabecera, cuerpo: cuerpo + pie })}</div>`;
   }
 
-  function seccionUnidad(st, n) {
+  function seccionUnidad(st, f, n) {
     const e = st.edit;
+    const ed = editable(st, f, 'unidad');
     const un = V.unidadDe(e);
     const m = V.modalidadDe(e);
     const planes = planesDe(e);
     const cot = V.cotizar(datos.db, e);
     const pl = V.plantillaContrato(e, datos.db);
-    return h.tarjeta({ titulo: `${n}. Unidad de negocio y plan`, ic: 'shield', cuerpo: `
+    const plan = datos.all('planes').find((p) => p.id === e.planId);
+    const eleccion = ed ? `
       <div class="fi-unidades" role="radiogroup" aria-label="Unidad de negocio">${Object.values(V.UNIDADES).map((u) => `<label class="fi-unidad${e.unidad === u.id ? ' is-on' : ''}"><input type="radio" name="fi-unidad" value="${u.id}" data-change="unidad"${e.unidad === u.id ? ' checked' : ''}><strong>${esc(u.nombre)}</strong><small>${u.modalidades.map((x) => esc(x === 'pmo' ? 'Contrato PMO' : V.MODALIDADES[x].corto)).join(' · ')}</small></label>`).join('')}</div>
       <div class="fi-modalidades${un.modalidades.length === 1 ? ' is-una' : ''}" role="radiogroup" aria-label="Plan de ${esc(un.nombre)}">${un.modalidades.map((id) => V.MODALIDADES[id]).map((x) => `<label class="fi-modalidad${e.modalidad === x.id ? ' is-on' : ''}"><input type="radio" name="fi-mod" value="${x.id}" data-change="modalidad"${e.modalidad === x.id ? ' checked' : ''}><strong>${esc(x.id === 'pmo' ? `Contrato PMO · ${un.nombre}` : x.corto)}</strong><span>${esc(x.descripcion)}</span><small>${esc(x.registro)} · ${[x.llamada ? 'Auditoría telefónica' : 'Sin llamada', x.contrato ? 'Contrato y DDJJ' : 'Sin contrato comercial', x.traspaso ? 'QR de ARCA' : 'Sin QR'].join(' · ')}</small></label>`).join('')}</div>
-      <div class="grid grid-2 mt">${campo(st, 'planId', 'Plan', { opciones: [{ value: '', label: planes.length ? 'Elegí el plan' : 'No hay planes cargados para esta opción' }].concat(planes.map((p) => ({ value: p.id, label: p.nombre }))) })}${m.bolsillo ? campo(st, 'medioPago', 'Medio de pago de la cuota', { opciones: ['Débito automático', 'Tarjeta de crédito', 'Transferencia'] }) : ''}</div>
-      <p class="fi-recorrido">${icon('arrow-right', 'i-sm')} <span><strong>Recorrido:</strong> Estado 1 · Administración → ${esc(V.nombreEnrutamiento(e))} → Auditoría Médica → ${m.traspaso ? 'QR de ARCA y cierre' : 'cierre (sin QR)'}<br><strong>Contrato:</strong> ${pl ? esc(pl.titulo) : 'sin contrato comercial (solo aportes)'}</span></p>
-      <div class="fi-cotizacion">${cot.detalle.map((d) => `<div><span>${esc(d.vinculo)} · ${esc(d.nombre || '—')}${d.edad != null ? ` · ${d.edad} años` : ''}</span><strong>${plata(d.precio)}</strong></div>`).join('')}
+      <div class="grid grid-2 mt">${campo(st, 'planId', 'Plan', { opciones: [{ value: '', label: planes.length ? 'Elegí el plan' : 'No hay planes cargados para esta opción' }].concat(planes.map((p) => ({ value: p.id, label: p.nombre }))) })}${m.bolsillo ? campo(st, 'medioPago', 'Medio de pago de la cuota', { opciones: ['Débito automático', 'Tarjeta de crédito', 'Transferencia'] }) : ''}</div>`
+      : `<dl class="fi-eleccion"><div><dt>Unidad de negocio</dt><dd>${esc(un.nombre)}</dd></div><div><dt>Plan</dt><dd>${esc(m.id === 'pmo' ? `Contrato PMO · ${un.nombre}` : m.corto)}<span class="sub-line">${esc(m.registro)} · ${plan ? esc(plan.nombre) : '<span class="neg">sin plan elegido</span>'}</span></dd></div>${m.bolsillo ? `<div><dt>Medio de pago</dt><dd>${esc(e.medioPago || '—')}</dd></div>` : ''}</dl>`;
+    return seccion(st, f, 'unidad', { n, ic: 'shield', cuerpo: `${eleccion}
+      <p class="fi-recorrido">${icon('arrow-right', 'i-sm')} <span><strong>Recorrido:</strong> Estado 1 · Administración → ${esc(V.nombreEnrutamiento(e))} → Auditoría Médica → ${m.traspaso ? 'Clave Fiscal (la pide Administración) y QR de ARCA → cierre' : 'cierre (sin QR)'}<br><strong>Contrato:</strong> ${pl ? esc(pl.titulo) : 'sin contrato comercial (solo aportes)'}</span></p>
+      <div class="fi-cotizacion">${cot.detalle.map((d) => `<div><span>${esc(d.vinculo)} · ${esc(d.nombre || '—')}${d.edad != null && d.edad !== '' ? ` · ${d.edad} años` : ''}</span><strong>${plata(d.precio)}</strong></div>`).join('')}
         <div class="fi-cot-total"><span>Valor del plan (${cap(cot.capitas)})</span><strong>${plata(cot.precio)}</strong></div>
         ${m.aportes ? `<div><span>Aportes de ley (RENAS)</span><strong>− ${plata(cot.aportes)}</strong></div>` : ''}
         <div class="fi-cot-bolsillo"><span>Cuota de bolsillo</span><strong>${plata(cot.bolsillo)}</strong></div>
-        ${cot.avisos.map((a) => `<p class="small muted">${icon('info', 'i-sm')} ${esc(a)}</p>`).join('')}</div>` });
+        ${cot.avisos.map((a) => `<p class="small muted fi-linea">${icon('info', 'i-sm')} ${esc(a)}</p>`).join('')}</div>` });
   }
-  function seccionTitular(st, n) {
+  function seccionTitular(st, f, n) {
     const t = st.edit.titular;
+    const ro = !editable(st, f, 'titular');
+    const hoy = h.hoy();
     const cuitOk = !t.cuit || V.cuitValido(t.cuit);
     const cuitDni = t.cuit && t.dni && V.cuitValido(t.cuit) && V.dniDeCuit(t.cuit) !== V.dniNorm(t.dni);
-    const edadNac = t.nacimiento ? V.edadDe({ nacimiento: t.nacimiento }, h.hoy()) : null;
-    const edadMal = edadNac != null && t.edad !== '' && t.edad != null && Number(t.edad) !== edadNac;
-    return h.tarjeta({ titulo: `${n}. Datos del titular`, ic: 'user', cuerpo: `<div class="grid grid-2">
-      ${campo(st, 'titular.nombre', 'Nombre')}${campo(st, 'titular.apellido', 'Apellido')}
-      ${campo(st, 'titular.dni', 'DNI', { inputmode: 'numeric' })}
-      ${campo(st, 'titular.cuit', 'CUIL / CUIT personal', { inputmode: 'numeric', placeholder: '20-12345678-3', ayuda: !cuitOk ? 'El CUIL/CUIT no es válido.' : cuitDni ? 'El CUIL/CUIT no corresponde a este DNI.' : '', mal: !cuitOk || !!cuitDni })}
-      ${campo(st, 'titular.nacimiento', 'Fecha de nacimiento', { tipo: 'date' })}
-      ${campo(st, 'titular.edad', 'Edad', { tipo: 'number', inputmode: 'numeric', attrs: 'min="0" max="120"', ayuda: edadMal ? `No coincide con la fecha de nacimiento (${edadNac} años).` : edadNac != null ? 'Coincide con la fecha de nacimiento.' : 'Se completa sola con la fecha de nacimiento.', mal: edadMal })}
-      ${campo(st, 'titular.nacionalidad', 'Nacionalidad', { opciones: [{ value: '', label: 'Elegí' }].concat(V.NACIONALIDADES) })}
-      ${campo(st, 'titular.sexo', 'Sexo (como figura en el DNI)', { opciones: [{ value: '', label: '—' }, { value: 'F', label: 'Femenino' }, { value: 'M', label: 'Masculino' }, { value: 'X', label: 'X' }] })}
-      ${campo(st, 'titular.celular', 'Celular (WhatsApp del contrato y el QR)', { inputmode: 'tel' })}${campo(st, 'titular.email', 'Email', { tipo: 'email' })}
-      ${campo(st, 'titular.domicilio', 'Domicilio')}${campo(st, 'titular.localidad', 'Localidad')}</div>` });
+    const pn = t.nacimiento ? V.problemaNacimiento(t.nacimiento, 'del titular', hoy) : '';
+    const ar = V.esArgentina(t.pais);
+    const cpMal = !!String(t.codigoPostal || '').trim() && !V.cpValido(t.codigoPostal, t.pais);
+    const prov = ar
+      ? campo(st, 'titular.provincia', 'Provincia', { ro, opciones: [{ value: '', label: 'Elegí la provincia' }].concat(V.PROVINCIAS) })
+      : campo(st, 'titular.provincia', 'Provincia, estado o región', { ro, auto: 'address-level1' });
+    return seccion(st, f, 'titular', { n, ic: 'user', cuerpo: `<div class="grid grid-2">
+      ${campo(st, 'titular.nombre', 'Nombre', { ro, auto: 'given-name' })}${campo(st, 'titular.apellido', 'Apellido', { ro, auto: 'family-name' })}
+      ${campo(st, 'titular.dni', 'DNI', { ro, inputmode: 'numeric' })}
+      ${campo(st, 'titular.cuit', 'CUIL / CUIT personal', { ro, inputmode: 'numeric', placeholder: '20-12345678-3', mostrar: (v) => V.formatoCuit(v) || v || '', ayuda: !cuitOk ? 'El CUIL/CUIT no es válido.' : cuitDni ? 'El CUIL/CUIT no corresponde a este DNI.' : '', mal: !cuitOk || !!cuitDni })}
+      ${campo(st, 'titular.nacimiento', 'Fecha de nacimiento', { ro, tipo: 'date', attrs: `max="${hoy}" data-input="nacimiento" data-edad="fi-edad-titular"`, mostrar: (v) => (v ? h.fecha(v) : ''), ayuda: pn ? esc(pn) : '', mal: !!pn })}
+      ${campoEdad(t.nacimiento, 'fi-edad-titular', { hint: !ro })}
+      ${campo(st, 'titular.nacionalidad', 'Nacionalidad', { ro, opciones: [{ value: '', label: 'Elegí' }].concat(V.NACIONALIDADES) })}
+      ${campo(st, 'titular.sexo', 'Sexo (como figura en el DNI)', { ro, opciones: [{ value: '', label: '—' }, { value: 'F', label: 'Femenino' }, { value: 'M', label: 'Masculino' }, { value: 'X', label: 'X' }] })}
+      ${campo(st, 'titular.celular', 'Celular (WhatsApp del contrato y el QR)', { ro, inputmode: 'tel', auto: 'tel' })}${campo(st, 'titular.email', 'Email', { ro, tipo: 'email', auto: 'email', ayuda: emailMal(t.email) ? 'El email no es válido.' : '', mal: emailMal(t.email) })}</div>
+      <h3 class="fi-subtitulo">${icon('map-pin', 'i-sm')} Domicilio</h3>
+      <div class="grid grid-2">
+      ${campo(st, 'titular.domicilio', 'Domicilio (calle, número, piso y depto.)', { ro, auto: 'address-line1', ancho: true })}
+      ${campo(st, 'titular.localidad', 'Localidad', { ro, auto: 'address-level2' })}${prov}
+      ${campo(st, 'titular.codigoPostal', 'Código Postal', { ro, auto: 'postal-code', placeholder: ar ? '1414 o C1414AAB' : '', ayuda: cpMal ? (ar ? 'Tiene que ser de 4 números (1414) o el CPA de 8 caracteres (C1414AAB).' : 'Revisá el código postal.') : '', mal: cpMal })}
+      ${campo(st, 'titular.pais', 'País', { ro, lista: 'fi-paises', auto: 'country-name' })}</div>
+      ${ro ? '' : `<datalist id="fi-paises">${V.PAISES.map((p) => `<option value="${esc(p)}">`).join('')}</datalist>`}` });
   }
   function seccionDni(st, f, n) {
-    return h.tarjeta({ titulo: `${n}. DNI del titular · frente y dorso`, ic: 'id-card', sub: 'Tocá el DNI para girarlo. La IA lo lee y avisa si algo no coincide con lo que cargaste.', cuerpo: f ? `${visorDni(st, f, { subir: true })}${tablaCruce(cruceVivo(st, f), { broker: true })}` : `<div class="fi-dni-espera">${icon('id-card')}<p>Guardá el borrador para subir el frente y el dorso del DNI.</p></div>` });
+    const fc = formCtx(st);
+    const ed = editable(st, f, 'dni');
+    const leyendo = ['dni_frente', 'dni_dorso'].some((t) => { const l = ladoDni(fc, f, t); return !!l.doc && l.doc.estadoLectura === 'pendiente'; });
+    return seccion(st, f, 'dni', { n, ic: 'id-card', sub: ed ? 'Subí el frente y el dorso: la IA lee el DNI al instante y avisa si algo no coincide con lo que cargaste. Tocá el DNI para girarlo.' : 'Tocá el DNI para girarlo.', cuerpo: `${visorDni(st, f, fc, { subir: ed })}${leyendo ? `<p class="small muted mt-sm"><span class="fi-girando" aria-hidden="true"></span> La IA está leyendo el DNI…</p>` : ''}${tablaCruce(cruceVivo(fc, f), { broker: true })}` });
   }
-  function seccionArca(st, f, n) {
-    const a = st.edit.arca;
-    const prev = (f && f.arca) || {};
-    const guardada = prev.tieneClave && !prev.autogestion;
-    const err = a.clave ? V.validarClaveArca(a.clave) : '';
-    return h.tarjeta({ titulo: `${n}. Clave Fiscal de ARCA`, ic: 'lock', sub: 'Para el traspaso de aportes y el QR de ARCA.', cuerpo: `
-      <label class="check fi-autogestion"><input type="checkbox" data-change="arca-auto"${a.autogestion ? ' checked' : ''}><span><strong>Autogestión realizada por el afiliado</strong><br><span class="small muted">El afiliado hace la gestión en ARCA con su propia clave.</span></span></label>
-      ${a.autogestion ? `<div class="fi-alerta is-gris mt-sm">${icon('info', 'i-sm')}<div>No se pide ni se guarda la Clave Fiscal, y al afiliado <strong>no</strong> se le envía el aviso de cambio de clave junto con el QR.</div></div>` : `
-        ${guardada ? `<div class="fi-alerta is-verde mt-sm">${icon('lock', 'i-sm')}<div>Clave guardada cifrada (AES-256)${prev.guardadaEn ? ` el ${fechaHora(prev.guardadaEn)}` : ''}. Escribí otra solo si querés reemplazarla.</div></div>` : ''}
-        <label class="field mt-sm"><span class="label">Clave Fiscal ARCA${guardada ? ' (nueva, opcional)' : ''}</span><span class="fi-clave"><input class="input" id="fi-arca-clave" type="${st.verClave ? 'text' : 'password'}" autocomplete="off" spellcheck="false" data-change="arca-clave" value="${esc(a.clave || '')}"${err ? ' aria-invalid="true"' : ''}><button class="btn btn-sm btn-ghost" type="button" data-action="arca-ver" aria-label="${st.verClave ? 'Ocultar' : 'Mostrar'} la clave">${icon('eye', 'i-sm')}</button></span>${err ? `<span class="hint neg">${esc(err)}</span>` : ''}</label>
-        <p class="small muted">${icon('shield', 'i-sm')} Se guarda cifrada con AES-256. Solo Administración la puede ver (queda registrado quién y para qué) y se destruye cuando se envía el QR de ARCA, junto con el aviso al afiliado de que ya puede cambiarla.</p>`}` });
-  }
-  function seccionLaboral(st, n) {
+  function seccionLaboral(st, f, n) {
     const l = st.edit.laboral;
-    return h.tarjeta({ titulo: `${n}. Datos laborales`, ic: 'briefcase', cuerpo: `<div class="grid grid-2">${campo(st, 'laboral.cuitEmpleador', 'CUIT del empleador', { inputmode: 'numeric', ayuda: l.cuitEmpleador && !V.cuitValido(l.cuitEmpleador) ? 'El CUIT no es válido.' : '', mal: !!(l.cuitEmpleador && !V.cuitValido(l.cuitEmpleador)) })}${campo(st, 'laboral.razonSocialEmpleador', 'Razón social del empleador')}${campo(st, 'laboral.aportePerCapita', 'Aporte per cápita ($)', { tipo: 'number', ayuda: 'Por integrante. Auditoría lo cruza con la sábana de aportes.' })}${campo(st, 'laboral.obraSocialActual', 'Obra social actual')}</div>` });
+    const ro = !editable(st, f, 'laboral');
+    const mal = !!(l.cuitEmpleador && !V.cuitValido(l.cuitEmpleador));
+    return seccion(st, f, 'laboral', { n, ic: 'briefcase', cuerpo: `<div class="grid grid-2">${campo(st, 'laboral.cuitEmpleador', 'CUIT del empleador', { ro, inputmode: 'numeric', mostrar: (v) => V.formatoCuit(v) || v || '', ayuda: mal ? 'El CUIT no es válido.' : '', mal })}${campo(st, 'laboral.razonSocialEmpleador', 'Razón social del empleador', { ro })}${campo(st, 'laboral.aportePerCapita', 'Aporte per cápita ($)', { ro, tipo: 'number', mostrar: (v) => (v === '' || v == null ? '' : plata(v)), ayuda: ro ? '' : 'Por integrante. Auditoría lo cruza con la sábana de aportes.' })}${campo(st, 'laboral.obraSocialActual', 'Obra social actual', { ro })}</div>` });
   }
-  function seccionGrupo(st, n) {
+  function seccionGrupo(st, f, n) {
     const fam = st.edit.familiares;
-    return h.tarjeta({ titulo: `${n}. Grupo familiar`, ic: 'users', acciones: `<button class="btn btn-xs" data-action="familiar-agregar">${icon('plus', 'i-sm')} Familiar</button>`, cuerpo: `
+    const ed = editable(st, f, 'grupo');
+    const hoy = h.hoy();
+    const filas = ed
+      ? fam.map((x, i) => {
+        const pf = x.nacimiento ? V.problemaNacimiento(x.nacimiento, `del familiar ${i + 1}`, hoy) : '';
+        return `<div class="fi-familiar">${campo(st, `familiares.${i}.vinculo`, 'Vínculo', { opciones: V.VINCULOS })}${campo(st, `familiares.${i}.nombre`, 'Nombre')}${campo(st, `familiares.${i}.apellido`, 'Apellido')}${campo(st, `familiares.${i}.dni`, 'DNI', { inputmode: 'numeric' })}${campo(st, `familiares.${i}.nacimiento`, 'Fecha de nacimiento', { tipo: 'date', attrs: `max="${hoy}" data-input="nacimiento" data-edad="fi-edad-fam-${i}"`, ayuda: pf ? esc(pf) : '', mal: !!pf })}${campoEdad(x.nacimiento, `fi-edad-fam-${i}`, { hint: false })}<button class="btn btn-xs btn-ghost fi-quitar" data-action="familiar-quitar" data-i="${i}" aria-label="Quitar a ${esc(nombre(x) || `familiar ${i + 1}`)}">${icon('x', 'i-sm')}</button></div>`;
+      }).join('')
+      : fam.length ? `<ul class="fi-familiares-ro">${fam.map((x) => { const e = V.edadGuardada(x.nacimiento, hoy); return `<li><span class="fi-chip is-gris">${esc(x.vinculo || 'Familiar')}</span><strong>${esc(nombre(x) || 'Sin nombre')}</strong><span class="muted small">DNI ${esc(x.dni || '—')} · ${x.nacimiento ? `nació el ${esc(h.fecha(x.nacimiento))}` : '<span class="neg">sin fecha de nacimiento</span>'}${e === '' ? '' : ` · ${esc(edadTexto(e))}`}</span></li>`; }).join('')}</ul>` : '<p class="small muted">Sin familiares: solo el titular.</p>';
+    return seccion(st, f, 'grupo', { n, ic: 'users', acciones: ed ? `<button class="btn btn-xs" data-action="familiar-agregar">${icon('plus', 'i-sm')} Familiar</button>` : '', cuerpo: `
       <p class="fi-nota-grupo">${icon('info', 'i-sm')} Completar solo datos de familiares. El titular siempre suma 1 automáticamente.</p>
-      ${fam.map((x, i) => `<div class="fi-familiar">${campo(st, `familiares.${i}.vinculo`, 'Vínculo', { opciones: V.VINCULOS })}${campo(st, `familiares.${i}.nombre`, 'Nombre')}${campo(st, `familiares.${i}.apellido`, 'Apellido')}${campo(st, `familiares.${i}.dni`, 'DNI', { inputmode: 'numeric' })}${campo(st, `familiares.${i}.edad`, 'Edad', { tipo: 'number', inputmode: 'numeric', attrs: 'min="0" max="120"' })}<button class="btn btn-xs btn-ghost" data-action="familiar-quitar" data-i="${i}" aria-label="Quitar a ${esc(nombre(x) || `familiar ${i + 1}`)}">${icon('x', 'i-sm')}</button></div>`).join('')}
-      <p class="fi-capitas"><strong>${cap(1 + fam.length)}</strong> · titular (1)${fam.length ? ` + ${fam.length} ${fam.length === 1 ? 'familiar' : 'familiares'}` : ''}</p>` });
+      ${filas}
+      <p class="fi-capitas"><strong>${cap(1 + fam.length)}</strong> · titular (1)${fam.length ? ` + ${fam.length} ${fam.length === 1 ? 'familiar' : 'familiares'}` : ''}</p>
+      ${fam.length ? `<p class="small muted fi-linea">${icon('paperclip', 'i-sm')} Con familiares a cargo, las partidas (nacimiento, matrimonio o convivencia) son obligatorias para enviarla: acreditan el vínculo. El DNI de los familiares es opcional: suele pedirse después del QR, para la credencial.</p>` : ''}` });
   }
   /** Pre-auditoría de salud: un formulario Sí/No por integrante, que se arma solo con el grupo cargado. */
-  function seccionDdjj(st, n) {
+  function seccionDdjj(st, f, n) {
     const e = st.edit;
+    const ed = editable(st, f, 'ddjj');
     const personas = V.personasDe(e);
     if (!personas.some((p) => p.clave === st.ddjjPersona)) st.ddjjPersona = 'titular';
     const total = V.PREGUNTAS_DDJJ.length;
@@ -261,39 +400,109 @@
     const p = personas.find((x) => x.clave === st.ddjjPersona);
     const r = resp(p);
     const est = V.estadoDdjj(e, { d: e.ddjj });
-    return h.tarjeta({ titulo: `${n}. Pre-auditoría de la DDJJ de salud`, ic: 'heart', sub: 'Un formulario por integrante. El afiliado lo revisa y lo firma con el contrato.', cuerpo: `
+    const preguntas = ed
+      ? `<ol class="fi-preguntas">${V.PREGUNTAS_DDJJ.map((q) => { const x = r[q.id]; const nm = `dj-${p.clave}-${q.id}`; return `<li class="fi-preg${x && x.si ? ' is-si' : ''}"><span class="fi-preg-txt">${esc(q.texto)}</span>
+          <span class="fi-sino" role="radiogroup" aria-label="${esc(q.corto)}"><label><input type="radio" name="${nm}" value="si" data-change="ddjj-resp" data-persona="${esc(p.clave)}" data-q="${q.id}"${x && x.si === true ? ' checked' : ''}><span>Sí</span></label><label><input type="radio" name="${nm}" value="no" data-change="ddjj-resp" data-persona="${esc(p.clave)}" data-q="${q.id}"${x && x.si === false ? ' checked' : ''}><span>No</span></label></span>
+          ${x && x.si ? `<input class="input fi-preg-det" id="${nm}-det" data-change="ddjj-det" data-persona="${esc(p.clave)}" data-q="${q.id}" placeholder="Detalle: diagnóstico, desde cuándo, tratamiento" value="${esc(x.detalle || '')}">` : ''}</li>`; }).join('')}</ol>`
+      : `<ol class="fi-preguntas is-ro">${V.PREGUNTAS_DDJJ.map((q) => { const x = r[q.id]; const marca = x && typeof x.si === 'boolean' ? (x.si ? '<span class="fi-chip is-amarillo">Sí</span>' : '<span class="fi-chip is-gris">No</span>') : '<span class="fi-chip is-rojo">Sin responder</span>'; return `<li class="fi-preg${x && x.si ? ' is-si' : ''}"><span class="fi-preg-txt">${esc(q.texto)}${x && x.si && x.detalle ? `<span class="sub-line">${esc(x.detalle)}</span>` : ''}</span>${marca}</li>`; }).join('')}</ol>`;
+    const cierre = ed
+      ? `<label class="field mt"><span class="label">Otras declaraciones / Observaciones</span><textarea class="input" id="fi-ddjj-obs" rows="2" data-change="ddjj-obs" placeholder="Opcional en la pre-auditoría. El afiliado lo completa al firmar.">${esc(e.ddjj.observaciones || '')}</textarea></label>
+      <label class="check mt-sm"><input type="checkbox" data-change="ddjj-completa"${e.ddjj.completada ? ' checked' : ''}><span>El titular revisó la pre-auditoría de salud de todo el grupo.</span></label>`
+      : `<dl class="kv mt"><dt>Otras declaraciones / Observaciones</dt><dd>${e.ddjj.observaciones ? esc(e.ddjj.observaciones) : '<span class="muted">—</span>'}</dd><dt>Revisión del titular</dt><dd>${e.ddjj.completada ? `${icon('check-circle', 'i-sm')} Revisó la pre-auditoría de todo el grupo.` : '<span class="neg">Falta confirmar que el titular la revisó.</span>'}</dd></dl>`;
+    return seccion(st, f, 'ddjj', { n, ic: 'heart', sub: 'Un formulario por integrante. El afiliado lo revisa y lo firma con el contrato.', cuerpo: `
       <div class="fi-ddjj-tabs" role="tablist" aria-label="Integrantes">${personas.map((x) => { const c = cuenta(x); return `<button class="fi-ddjj-tab${x.clave === p.clave ? ' is-on' : ''}" role="tab" aria-selected="${x.clave === p.clave}" data-action="ddjj-persona" data-persona="${esc(x.clave)}"><span>${esc(x.vinculo)}</span><strong>${esc(nombre(x) || 'Sin nombre')}</strong><small class="${c.hechas === total ? 'is-ok' : ''}">${c.hechas}/${total}${c.si ? ` · ${c.si} «Sí»` : ''}</small></button>`; }).join('')}</div>
       <div class="fi-ddjj-panel" role="tabpanel">
-        <div class="fi-ddjj-cabecera"><span>${esc(p.vinculo)} · <strong>${esc(nombre(p) || 'Sin nombre')}</strong>${p.dni ? ` · DNI ${esc(p.dni)}` : ''}</span>${cuenta(p).hechas < total ? `<button class="btn btn-xs btn-ghost" data-action="ddjj-todo-no" data-persona="${esc(p.clave)}">Responder «No» en las que faltan</button>` : ''}</div>
-        <ol class="fi-preguntas">${V.PREGUNTAS_DDJJ.map((q) => { const x = r[q.id]; const nm = `dj-${p.clave}-${q.id}`; return `<li class="fi-preg${x && x.si ? ' is-si' : ''}"><span class="fi-preg-txt">${esc(q.texto)}</span>
-          <span class="fi-sino" role="radiogroup" aria-label="${esc(q.corto)}"><label><input type="radio" name="${nm}" value="si" data-change="ddjj-resp" data-persona="${esc(p.clave)}" data-q="${q.id}"${x && x.si === true ? ' checked' : ''}><span>Sí</span></label><label><input type="radio" name="${nm}" value="no" data-change="ddjj-resp" data-persona="${esc(p.clave)}" data-q="${q.id}"${x && x.si === false ? ' checked' : ''}><span>No</span></label></span>
-          ${x && x.si ? `<input class="input fi-preg-det" id="${nm}-det" data-change="ddjj-det" data-persona="${esc(p.clave)}" data-q="${q.id}" placeholder="Detalle: diagnóstico, desde cuándo, tratamiento" value="${esc(x.detalle || '')}">` : ''}</li>`; }).join('')}</ol>
+        <div class="fi-ddjj-cabecera"><span>${esc(p.vinculo)} · <strong>${esc(nombre(p) || 'Sin nombre')}</strong>${p.dni ? ` · DNI ${esc(p.dni)}` : ''}</span>${ed && cuenta(p).hechas < total ? `<button class="btn btn-xs btn-ghost" data-action="ddjj-todo-no" data-persona="${esc(p.clave)}">Responder «No» en las que faltan</button>` : ''}</div>
+        ${preguntas}
       </div>
-      <label class="field mt"><span class="label">Otras declaraciones / Observaciones</span><textarea class="input" id="fi-ddjj-obs" rows="2" data-change="ddjj-obs" placeholder="Opcional en la pre-auditoría. El afiliado lo completa al firmar.">${esc(e.ddjj.observaciones || '')}</textarea></label>
-      <label class="check mt-sm"><input type="checkbox" data-change="ddjj-completa"${e.ddjj.completada ? ' checked' : ''}><span>El titular revisó la pre-auditoría de salud de todo el grupo.</span></label>
-      ${est.completa ? '' : `<p class="small muted mt-sm">${icon('info', 'i-sm')} ${esc(est.faltan[0])}</p>`}
+      ${cierre}
+      ${est.completa ? '' : `<p class="small muted mt-sm fi-linea">${icon('info', 'i-sm')} ${esc(est.faltan[0])}</p>`}
       <p class="small muted">Las preexistencias no son motivo de rechazo (Ley 26.682). Ocultarlas, sí.</p>` });
   }
+  /** Archivos en espera que ya no corresponden a la Ficha (cambió el plan o ya no hay familiares): el servidor los rechazaría. */
+  const sobrantes = (st, f) => (st.previos || []).filter((p) => !V.subeBroker(Object.assign({}, f || {}, st.edit), p.tipo));
+  const avisoSobrantes = (ps) => ps.map((p) => `Quitá «${p.nombre}» (${(V.TIPOS_DOC[p.tipo] || {}).nombre || p.tipo}): ya no corresponde a esta Ficha.`);
+  /** La Ficha tal como quedaría al guardar (con lo que está en espera y sin lo que se quita): para validar en vivo. */
+  function virtual(st, f) {
+    const quitar = st.quitar || [];
+    const previos = st.previos || [];
+    const reemplazados = previos.filter((p) => UNICO_DOC.includes(p.tipo)).map((p) => p.tipo);
+    const docs = ((f && f.documentos) || []).filter((d) => !quitar.includes(d.id) && !(reemplazados.includes(d.tipo) && V.vigente(d)))
+      .concat(previos.map((p) => ({ id: p.id, tipo: p.tipo, nombre: p.nombre, mime: p.mime, tamano: p.tamano, sha256: p.sha256, enEspera: true })));
+    return Object.assign({}, f || { estado: 'borrador' }, st.edit, { documentos: docs });
+  }
+  /** Documentación de la carga: obligatoria y opcional / diferida. Lo que se sube queda en espera hasta guardar. */
+  function seccionDocs(st, f, n, nDni) {
+    const ed = editable(st, f, 'docs');
+    const fc = formCtx(st);
+    const v = virtual(st, f);
+    const quitar = st.quitar || [];
+    const docs = f ? (f.documentos || []).filter((d) => !d.eliminado && !d.interno && V.vigente(d)) : [];
+    const previos = (fc.previos || []).filter((p) => !TITULAR_DNI.includes(p.tipo));
+    const req = V.requeridos(v);
+    const dc = V.documentacion(v);
+    const extra = [...new Set(docs.map((d) => d.tipo).concat(previos.map((p) => p.tipo)))].filter((t) => V.TIPOS_DOC[t] && !V.TIPOS_DOC[t].generado && !TITULAR_DNI.includes(t) && !dc.obligatoria.includes(t) && !dc.opcional.includes(t));
+    const sobra = sobrantes(st, f);
+    const puedeSubir = (t) => ed && (f ? V.brokerPuedeSubir(Object.assign({}, f, st.edit), t) : V.subeBroker(st.edit, t));
+    const filaDni = () => {
+      const fr = ladoDni(fc, f, 'dni_frente');
+      const ds = ladoDni(fc, f, 'dni_dorso');
+      const ok = !!(fr.doc && ds.doc);
+      return `<li class="${ok ? 'is-ok' : 'is-falta'}"><div class="fi-doc-tipo">${icon(ok ? 'check-circle' : 'alert', 'i-sm')} <strong>DNI del titular (frente y dorso)</strong><span class="fi-doc-ayuda">Se sube en la sección ${nDni}, donde la IA lo lee.</span></div><div class="fi-doc-lista"><span class="small${ok ? '' : ' neg'}">Frente: ${fr.doc ? 'cargado' : 'falta'} · Dorso: ${ds.doc ? 'cargado' : 'falta'}</span></div><button class="btn btn-xs btn-ghost" data-action="ir-dni">${icon('id-card', 'i-sm')} Ir al DNI</button></li>`;
+    };
+    const fila = (tipo) => {
+      const T = V.TIPOS_DOC[tipo];
+      const ds = docs.filter((d) => d.tipo === tipo);
+      const ps = previos.filter((p) => p.tipo === tipo);
+      const reemplaza = UNICO_DOC.includes(tipo) && ps.length > 0;
+      const ok = ps.length > 0 || ds.some((d) => !quitar.includes(d.id));
+      const obligatoria = req.includes(tipo);
+      const filaDoc = (d) => {
+        const sale = quitar.includes(d.id) || reemplaza;
+        const puedeQuitar = ed && f && f.estado === 'borrador' && !d.generado && !V.esPermanente(d);
+        const notas = [tam(d), d.diferido ? 'agregado después del envío' : '', sale ? (reemplaza ? 'se reemplaza al guardar' : 'se quita al guardar') : ''].filter(Boolean).map(esc).join(' · ');
+        return `<span class="fi-doc${sale ? ' is-sale' : ''}"><button class="link" data-action="ver-doc" data-id="${esc(d.id)}">${esc(d.nombre)}</button> <span class="muted small">${notas}</span>${candado(d)}${puedeQuitar && !reemplaza ? ` <button class="btn btn-xs btn-ghost" data-action="doc-quitar" data-id="${esc(d.id)}" aria-pressed="${quitar.includes(d.id)}" aria-label="${quitar.includes(d.id) ? 'No quitar' : 'Quitar'} ${esc(d.nombre)}" title="${quitar.includes(d.id) ? 'Deshacer' : 'Quitar'}">${icon(quitar.includes(d.id) ? 'refresh' : 'x', 'i-sm')}</button>` : ''}</span>`;
+      };
+      const filaPrevio = (p) => `<span class="fi-doc is-nuevo"><button class="link" data-action="ver-previo" data-id="${esc(p.id)}">${esc(p.nombre)}</button> ${sobra.includes(p) ? '<span class="fi-chip is-rojo">ya no corresponde: quitalo</span>' : '<span class="fi-chip is-azul">nuevo</span>'} <span class="muted small">${esc(tam(p))}</span> <button class="btn btn-xs btn-ghost" data-action="previo-quitar" data-id="${esc(p.id)}" aria-label="Quitar ${esc(p.nombre)}" title="Quitar">${icon('x', 'i-sm')}</button></span>`;
+      return `<li class="${ok ? 'is-ok' : obligatoria ? 'is-falta' : ''}"><div class="fi-doc-tipo">${ok ? icon('check-circle', 'i-sm') : obligatoria ? icon('alert', 'i-sm') : icon(T.soloVideo ? 'play' : 'file', 'i-sm')} <strong>${esc(T.nombre)}</strong>${ayudaDoc(tipo)}</div>
+        <div class="fi-doc-lista">${ds.map(filaDoc).join('')}${ps.map(filaPrevio).join('')}${progreso(st, tipo)}${ds.length || ps.length ? '' : `<span class="small muted">${obligatoria ? 'Falta' : 'Sin cargar'}</span>`}</div>
+        ${puedeSubir(tipo) ? `<label class="btn btn-xs">${icon(T.soloVideo ? 'play' : 'upload', 'i-sm')} ${T.soloVideo ? 'Subir video' : 'Subir'}<input type="file" hidden accept="${esc(accept(tipo))}" data-change="previo-subir" data-tipo="${tipo}"></label>` : '<span></span>'}</li>`;
+    };
+    const grupo = (id, titulo, tipos, primero = '') => `<h3 class="fi-doc-grupo is-${id}">${esc(titulo)}</h3><ul class="fi-docs">${primero}${tipos.map(fila).join('')}</ul>`;
+    return seccion(st, f, 'docs', { n, ic: 'paperclip', sub: 'La obligatoria se pide para enviarla a Auditoría. La opcional / diferida no frena el envío.', cuerpo: `${grupo('obligatoria', V.GRUPOS_DOC.obligatoria, dc.obligatoria.filter((t) => !TITULAR_DNI.includes(t)), filaDni())}${grupo('opcional', V.GRUPOS_DOC.opcional, dc.opcional.concat(extra))}
+      <p class="small muted mt-sm fi-linea">${icon('play', 'i-sm')} Videollamada de respaldo: solo video (MP4, MOV, WEBM…), hasta 600 MB. No se aceptan audios de llamadas: las auditorías telefónicas las hacen nuestras auditoras.</p>${!f ? `<p class="small muted fi-linea">${icon('info', 'i-sm')} Lo que subas queda en espera y se adjunta cuando guardás el borrador o la enviás.</p>` : ''}` });
+  }
   function formulario(st, f) {
-    const e = st.edit;
-    const m = V.modalidadDe(e);
+    const m = V.modalidadDe(st.edit);
     let n = 0;
     const sec = () => ++n;
-    const problemas = f ? V.validarEnvio(datos.db, fusion(st, f)) : [];
+    const nU = sec();
+    const nT = sec();
+    const nD = sec();
+    const nL = m.aportes ? sec() : 0;
+    const nG = sec();
+    const nJ = sec();
+    const nDoc = sec();
+    const problemas = avisoSobrantes(sobrantes(st, f)).concat(V.validarEnvio(datos.db, virtual(st, f), h.hoy()));
+    const borrador = !!f && f.estado === 'borrador';
+    const obs = !!f && f.estado === 'observada';
+    const ocupado = !!(st.seccion || st.guardando || st.subiendo);
     return `<div class="fi-form">
       ${st.bloqueo ? `<div class="fi-alerta is-rojo">${icon('lock', 'i-sm')}<div>${esc(st.bloqueo)}</div></div>` : ''}
-      ${seccionUnidad(st, sec())}
-      ${seccionTitular(st, sec())}
-      ${seccionDni(st, f, sec())}
-      ${V.usaArca(e) ? seccionArca(st, f, sec()) : ''}
-      ${m.aportes ? seccionLaboral(st, sec()) : ''}
-      ${seccionGrupo(st, sec())}
-      ${seccionDdjj(st, sec())}
-      ${f ? documentos(st, f, { subir: (t) => !(V.TIPOS_DOC[t] || {}).interno, quitar: true, excluir: ['dni_frente', 'dni_dorso', 'dni'], titulo: `${sec()}. Documentación obligatoria` }) : `<div class="note">${icon('info', 'i-sm')}<div>Guardá el borrador para subir el DNI y la documentación.</div></div>`}
+      ${borrador ? `<div class="fi-alerta is-azul">${icon('eye', 'i-sm')}<div><strong>Revisá la Ficha antes de enviarla.</strong> Está en solo lectura para que nada se cambie sin querer: para corregir una sección, tocá «Editar» en su cabecera.</div></div>` : ''}
+      ${seccionUnidad(st, f, nU)}
+      ${seccionTitular(st, f, nT)}
+      ${seccionDni(st, f, nD)}
+      ${m.aportes ? seccionLaboral(st, f, nL) : ''}
+      ${seccionGrupo(st, f, nG)}
+      ${seccionDdjj(st, f, nJ)}
+      ${seccionDocs(st, f, nDoc, nD)}
+      ${m.traspaso ? `<div class="note">${icon('lock', 'i-sm')}<div><strong>La Clave Fiscal de ARCA no se pide ahora.</strong> Administración te la pide al final, cuando la Ficha ya tiene la aprobación del Médico Auditor: te llega el aviso al tablero y al chat.</div></div>` : ''}
       <div class="fi-barra">
-        ${f && problemas.length ? `<details class="fi-problemas"><summary>${problemas.length} ${problemas.length === 1 ? 'cosa falta' : 'cosas faltan'} para enviar</summary><ul>${problemas.map((p) => `<li>${esc(p)}</li>`).join('')}</ul></details>` : f ? `<span class="fi-listo">${icon('check-circle', 'i-sm')} Lista para enviar</span>` : '<span class="grow"></span>'}
-        <button class="btn" data-action="guardar">${icon('check', 'i-sm')} Guardar borrador</button>
-        ${f ? `<button class="btn btn-primary" data-action="enviar"${problemas.length ? ' disabled' : ''}>${icon('send', 'i-sm')} Enviar a Auditoría</button>` : ''}
+        ${problemas.length ? `<details class="fi-problemas"><summary>${problemas.length} ${problemas.length === 1 ? 'cosa falta' : 'cosas faltan'} para enviar</summary><ul>${problemas.map((p) => `<li>${esc(p)}</li>`).join('')}</ul></details>` : `<span class="fi-listo">${icon('check-circle', 'i-sm')} Lista para enviar</span>`}
+        ${st.seccion ? '<span class="small muted">Guardá o cancelá la sección que estás editando.</span>' : ''}
+        ${f ? '' : `<button class="btn" data-action="crear"${ocupado ? ' disabled' : ''}>${icon('check', 'i-sm')} ${st.guardando ? 'Guardando…' : 'Guardar borrador'}</button>`}
+        <button class="btn btn-primary" data-action="enviar"${problemas.length || ocupado ? ' disabled' : ''}>${icon('send', 'i-sm')} ${obs ? 'Reenviar a Auditoría' : 'Enviar a Auditoría'}</button>
       </div>
     </div>`;
   }
@@ -306,65 +515,101 @@
     const t = f.titular || {};
     const lab = f.laboral || {};
     const fam = f.familiares || [];
+    const hoy = h.hoy();
+    // La edad sale de la fecha de nacimiento (las Fichas viejas sin fecha muestran la que se guardó)
+    const edadP = (p) => { const e = V.edadGuardada(p.nacimiento, hoy); return e === '' && p.edad !== '' && p.edad != null ? Number(p.edad) : e; };
     return h.tarjeta({ titulo: 'Datos de la Ficha', ic: 'user', cuerpo: `<dl class="kv">
       <dt>Unidad y plan</dt><dd>${esc(V.planCorto(f))} · ${esc(m.registro)}${cot.plan && cot.plan !== V.planCorto(f) ? `<span class="sub-line">${esc(cot.plan)}</span>` : ''}</dd>
       <dt>Contrato</dt><dd>${pl ? esc(pl.titulo) : 'Sin contrato comercial (Plan Único)'}</dd>
-      <dt>Titular</dt><dd>${esc(nombre(t))}<span class="sub-line">DNI ${esc(t.dni || '—')} · CUIL/CUIT ${esc(V.formatoCuit(t.cuit) || '—')}</span><span class="sub-line">${t.nacimiento ? `${h.fecha(t.nacimiento)} · ` : ''}${t.edad !== '' && t.edad != null ? `${esc(t.edad)} años` : ''}${t.nacionalidad ? ` · ${esc(t.nacionalidad)}` : ''}</span></dd>
+      <dt>Titular</dt><dd>${esc(nombre(t))}<span class="sub-line">DNI ${esc(t.dni || '—')} · CUIL/CUIT ${esc(V.formatoCuit(t.cuit) || '—')}</span><span class="sub-line">${[t.nacimiento ? `Nació el ${h.fecha(t.nacimiento)}` : '', edadTexto(edadP(t)), t.nacionalidad].filter(Boolean).map(esc).join(' · ')}</span></dd>
+      <dt>Domicilio</dt><dd>${esc(V.domicilioTexto(t) || '—')}</dd>
       <dt>Contacto</dt><dd>${esc([t.celular, t.email].filter(Boolean).join(' · ') || '—')}</dd>
-      <dt>Grupo familiar</dt><dd>${cap(1 + fam.length)}${fam.map((x) => `<span class="sub-line">${esc(x.vinculo)}: ${esc(nombre(x))} · DNI ${esc(x.dni || '—')}${x.edad !== '' && x.edad != null ? ` · ${esc(x.edad)} años` : ''}</span>`).join('')}</dd>
+      <dt>Grupo familiar</dt><dd>${cap(1 + fam.length)}${fam.map((x) => `<span class="sub-line">${esc(x.vinculo)}: ${esc(nombre(x))} · DNI ${esc(x.dni || '—')}${x.nacimiento ? ` · nació el ${esc(h.fecha(x.nacimiento))}` : ''}${edadP(x) === '' ? '' : ` · ${esc(edadTexto(edadP(x)))}`}</span>`).join('')}</dd>
       ${m.aportes ? `<dt>Laborales</dt><dd>Empleador ${esc(V.formatoCuit(lab.cuitEmpleador) || '—')}${lab.razonSocialEmpleador ? ` · ${esc(lab.razonSocialEmpleador)}` : ''}<span class="sub-line">Aporte per cápita ${plata(lab.aportePerCapita)}${lab.obraSocialActual ? ` · viene de ${esc(lab.obraSocialActual)}` : ''}</span></dd>` : ''}
       <dt>Cotización</dt><dd>${plata(cot.precio)}${m.aportes ? ` − aportes ${plata(cot.aportes)}` : ''} = <strong>${plata(cot.bolsillo)}</strong> de bolsillo</dd>
-      ${V.usaArca(f) ? `<dt>ARCA</dt><dd>${arcaTexto(f, interno)}</dd>` : ''}</dl>` });
+      ${V.usaArca(f) ? `<dt>Clave Fiscal (ARCA)</dt><dd>${arcaTexto(f, interno)}</dd>` : ''}</dl>` });
   }
-  function arcaTexto(f) {
+  /** Dónde está la Clave Fiscal: se pide en el Estado 4, después de la aprobación del Médico Auditor (o el override). */
+  function arcaTexto(f, interno = !esBroker()) {
     const a = f.arca || {};
-    if (a.autogestion) return 'Autogestión realizada por el afiliado: sin Clave Fiscal y sin aviso de cambio de clave.';
-    if (a.tieneClave) return `Clave Fiscal guardada cifrada (AES-256)${a.guardadaEn ? ` el ${fechaHora(a.guardadaEn)}` : ''}. Con el QR se le avisa que la cambie.`;
-    if (a.purgadaEn) return `Clave Fiscal destruida el ${fechaHora(a.purgadaEn)}, al enviar el QR de ARCA.`;
-    return '<span class="neg">Falta la Clave Fiscal o marcar la autogestión.</span>';
+    const est = V.estadoArca(f);
+    const qrEn = a.qrEnviadoEn || (a.qr || {}).enviadoEn;
+    const cargada = a.cargadaEn || a.guardadaEn;
+    if (est === 'finalizada') return `QR de ARCA enviado${qrEn ? ` el ${fechaHora(qrEn)}` : ''}. ${a.autogestion ? 'Autogestión del afiliado: sin aviso de cambio de clave.' : `Clave Fiscal destruida${a.purgadaEn ? ` el ${fechaHora(a.purgadaEn)}` : ''} y aviso al afiliado de que ya puede cambiarla.`}`;
+    if (est === 'cargada') return a.autogestion ? `Autogestión realizada por el afiliado${cargada ? ` (informada el ${fechaHora(cargada)})` : ''}: sin Clave Fiscal y sin aviso de cambio de clave.` : `Clave Fiscal recibida${cargada ? ` el ${fechaHora(cargada)}` : ''} y guardada cifrada (AES-256). Se destruye al enviar el QR de ARCA.`;
+    if (est === 'solicitada') return `${interno ? 'Pedida al broker' : 'Administración te la pidió'}${a.solicitadaEn ? ` el ${fechaHora(a.solicitadaEn)}` : ''}: ${interno ? 'falta que la cargue o que informe la autogestión.' : 'cargala o informá la autogestión del afiliado.'}`;
+    return 'Todavía no se pide: Administración la solicita en el Estado 4, después de la aprobación del Médico Auditor.';
+  }
+  const CLAVE_AYUDA = 'Se guarda cifrada con AES-256. Solo Administración la puede ver y queda registrado quién y para qué.';
+  /** Estado 4: Administración pidió la Clave Fiscal. Recién ahora el broker la carga (cifrada) o informa la autogestión. */
+  function bloqueClave(st, f) {
+    if (st.claveDe !== f.id) Object.assign(st, { claveDe: f.id, claveArca: '', arcaAuto: false, verClave: false, enviandoClave: false });
+    const a = f.arca || {};
+    const err = st.claveArca ? V.validarClaveArca(st.claveArca) : '';
+    const listo = st.arcaAuto || (!!st.claveArca && !err);
+    return `<section class="pcard fi-clave-bloque" id="fi-clave"><header class="pcard-head"><div><h2 class="pcard-title">${icon('lock')} Clave Fiscal de ARCA</h2><p class="pcard-sub">Administración la pidió${a.solicitadaEn ? ` el ${fechaHora(a.solicitadaEn)}` : ''} para el traspaso de aportes y el QR de ARCA.</p></div></header><div class="pcard-body">
+      ${a.comentario ? `<p class="fi-mensaje-admin">${icon('message', 'i-sm')} <span><strong>Administración:</strong> ${esc(a.comentario)}</span></p>` : ''}
+      <label class="check fi-autogestion"><input type="checkbox" id="fi-arca-auto" data-change="arca-auto"${st.arcaAuto ? ' checked' : ''}><span><strong>Autogestión realizada por el afiliado</strong><br><span class="small muted">El afiliado hace la gestión en ARCA con su propia clave: no se pide la Clave Fiscal y no se le manda el aviso de cambio de clave.</span></span></label>
+      ${st.arcaAuto ? '' : `<label class="field mt-sm"><span class="label">Clave Fiscal ARCA del titular</span><span class="fi-clave"><input class="input" id="fi-clave-arca" type="${st.verClave ? 'text' : 'password'}" autocomplete="off" spellcheck="false" data-input="clave-arca" value="${esc(st.claveArca || '')}"${err ? ' aria-invalid="true"' : ''} aria-describedby="fi-clave-hint"><button class="btn btn-sm btn-ghost" type="button" data-action="clave-ver" aria-label="${st.verClave ? 'Ocultar' : 'Mostrar'} la clave">${icon('eye', 'i-sm')}</button></span><span class="hint${err ? ' neg' : ''}" id="fi-clave-hint">${esc(err || CLAVE_AYUDA)}</span></label>`}
+      <p class="small muted fi-linea">${icon('shield', 'i-sm')} Cuando se envía el QR de ARCA al afiliado, la clave se destruye${st.arcaAuto ? '' : ' y se le avisa que ya puede cambiarla'}.</p>
+      <div class="fi-acciones"><button class="btn btn-primary" id="fi-clave-enviar" data-action="clave-enviar"${listo && !st.enviandoClave ? '' : ' disabled'}>${icon('send', 'i-sm')} ${st.enviandoClave ? 'Enviando…' : 'Enviar a Administración'}</button></div>
+    </div></section>`;
   }
   function vistaBroker(st, f) {
     const tr = (f.transiciones || []).slice().reverse();
-    const obs = f.estado === 'observada';
+    const pideClave = f.estado === 'clave_fiscal' && V.estadoArca(f) === 'solicitada';
     return `${volver('Tablero de Estados')}
       ${h.pagina({ titulo: `${f.numero} · ${nombre(f.titular)}`, sub: `${esc(V.planCorto(f))} · ${chip(f)}${f.enviadaEn ? ` · enviada el ${fechaHora(f.enviadaEn)}` : ''}` })}
-      <p class="fi-solo-lectura">${icon('lock', 'i-sm')} Solo lectura: una vez enviada, la Ficha no se edita.${obs ? ' Podés subir lo que pidió Auditoría y reenviarla.' : ''}</p>
+      <p class="fi-solo-lectura">${icon('lock', 'i-sm')} Solo lectura: una vez enviada, la Ficha no se edita.${pideClave ? ' Administración te pidió la Clave Fiscal: completala abajo.' : ''}</p>
       ${stepper(f)}
       ${cajaMotivo(f, { broker: true })}
-      ${obs ? `<div class="fi-acciones mb"><button class="btn btn-primary" data-action="enviar">${icon('send', 'i-sm')} Reenviar a Auditoría</button></div>` : ''}
+      ${pideClave ? bloqueClave(st, f) : ''}
       ${f.comision ? `<div class="note mb">${icon('coins', 'i-sm')}<div>Comisión: <strong>${plata(f.comision.monto)}</strong> · ${esc({ a_liquidar: 'en la cola de liquidación', liquidada: 'liquidada', pagada: 'pagada' }[f.comision.estado] || f.comision.estado)}</div></div>` : ''}
       <div class="fi-columnas">
-        <div class="grid">${tarjetaDatos(f)}${h.tarjeta({ titulo: 'DNI del titular', ic: 'id-card', sub: 'Tocá el DNI para girarlo.', cuerpo: `${visorDni(st, f, { subir: obs })}${tablaCruce(cruceVivo(st, f), { broker: true })}` })}</div>
+        <div class="grid">${tarjetaDatos(f)}${h.tarjeta({ titulo: 'DNI del titular', ic: 'id-card', sub: 'Tocá el DNI para girarlo.', cuerpo: `${visorDni(st, f, null)}${tablaCruce(cruceVivo(null, f), { broker: true })}` })}</div>
         <div class="grid">${h.tarjeta({ titulo: 'Novedades', ic: 'bell', sub: 'También te llegan al chat con el equipo Comercial.', cuerpo: tr.length ? `<ol class="fi-registro">${tr.map((x) => `<li><span class="fi-registro-cuando">${fechaHora(x.en)}</span>${chipEstado(x.a, true)}</li>`).join('')}</ol>` : '<p class="muted small">—</p>' })}
-          ${documentos(st, f, { subir: (t) => obs && !(V.TIPOS_DOC[t] || {}).interno, excluir: ['dni_frente', 'dni_dorso', 'dni'] })}</div>
+          ${documentos(st, f, { subir: (t) => V.brokerPuedeSubir(f, t) })}</div>
       </div>`;
   }
   const FILTROS = [
     { id: '', nombre: 'Todas' },
     { id: 'carga', nombre: 'En carga', color: 'gris', es: (f) => f.estado === 'borrador' },
-    { id: 'curso', nombre: 'En curso', color: 'azul', es: (f) => estadoDe(f.estado).color === 'azul' },
+    { id: 'curso', nombre: 'En curso', color: 'azul', es: (f) => estadoDe(f.estado).color === 'azul' && f.estado !== 'clave_fiscal' },
+    { id: 'clave', nombre: 'Clave Fiscal', color: 'azul', es: (f) => f.estado === 'clave_fiscal' },
     { id: 'observada', nombre: 'Observadas', color: 'amarillo', es: (f) => f.estado === 'observada' },
     { id: 'aprobada', nombre: 'Aprobadas', color: 'verde', es: (f) => f.estado === 'aprobada' },
     { id: 'rechazada', nombre: 'Rechazadas', color: 'rojo', es: (f) => V.esRechazada(f) },
     { id: 'desistida', nombre: 'Desistidas', color: 'gris', es: (f) => f.estado === 'desistida' }
   ];
+  /** Buscador por DNI, CUIT o N.º (con o sin puntos y guiones, también el DNI de los familiares) o por nombre. */
+  function buscaFicha(q, f, ...extra) {
+    const t = String(q || '').trim();
+    if (!t) return true;
+    const d = t.replace(/\D/g, '');
+    if (d.length >= 3 && /^[\d\s.\-/]+$/.test(t)) return [(f.titular || {}).dni, (f.titular || {}).cuit, f.numero].concat((f.familiares || []).map((x) => x.dni)).some((x) => String(x || '').replace(/\D/g, '').includes(d));
+    return h.coincide(t, f.numero, nombre(f.titular), (f.titular || {}).dni, (f.titular || {}).cuit, ...extra);
+  }
   function tarjetaBroker(f, nueva) {
     const mb = V.motivoParaBroker(f);
     const color = estadoDe(f.estado).color;
+    const pideClave = f.estado === 'clave_fiscal' && V.estadoArca(f) === 'solicitada';
     return `<a class="pcard fi-tarjeta is-${color}${nueva ? ' is-nueva' : ''}" href="#fichas-${esc(f.id)}"><header><div><strong>${esc(nombre(f.titular) || 'Sin titular')}</strong><span class="sub-line">${esc(f.numero)} · DNI ${esc((f.titular || {}).dni || '—')}</span></div>${chip(f)}</header>
       <p class="muted small">${esc(V.planCorto(f))} · ${cap(V.personasDe(f).length)} · actualizada ${fechaHora(f.estadoDesde || f.creadoEn)}</p>
       ${mb ? `<p class="fi-tarjeta-motivo is-${color}">${icon('alert', 'i-sm')} <span><strong>${esc(mb.motivo)}</strong><br>${esc(mb.detalle)}</span></p>` : ''}
-      ${f.estado === 'borrador' ? `<p class="small fi-tarjeta-carga">${icon('edit', 'i-sm')} <span>En carga: completala y enviala a Auditoría.</span></p>` : stepper(f, { compacto: true })}</a>`;
+      ${pideClave ? `<p class="fi-tarjeta-accion">${icon('lock', 'i-sm')} <span><strong>Administración pidió la Clave Fiscal de ARCA.</strong><br>Entrá para cargarla o informar la autogestión del afiliado.</span></p>` : ''}
+      ${f.estado === 'borrador' ? `<p class="small fi-tarjeta-carga">${icon('edit', 'i-sm')} <span>En carga: revisala y enviala a Auditoría.</span></p>` : stepper(f, { compacto: true })}</a>`;
   }
   function tablero(st) {
     const todas = datos.all('fichas').slice().sort((a, b) => String(b.estadoDesde || b.creadoEn).localeCompare(String(a.estadoDesde || a.creadoEn)));
     const filtro = FILTROS.find((x) => x.id === (st.fb || '')) || FILTROS[0];
-    const l = todas.filter((f) => (!filtro.es || filtro.es(f)) && h.coincide(st.q || '', f.numero, nombre(f.titular), (f.titular || {}).dni, (f.titular || {}).cuit));
+    const l = todas.filter((f) => (!filtro.es || filtro.es(f)) && buscaFicha(st.q, f));
     const nueva = st.ultimoAviso && Date.now() - st.ultimoAviso.en < 10000 ? st.ultimoAviso.fichaId : null;
+    const esperan = todas.filter((f) => f.estado === 'observada' || (f.estado === 'clave_fiscal' && V.estadoArca(f) === 'solicitada'));
     return `${h.pagina({ titulo: 'Tablero de Estados', sub: 'Tus Fichas en tiempo real. Cada cambio de estado también te llega al chat con el equipo Comercial. Una vez enviada, la Ficha no se edita.', acciones: `<a class="btn btn-primary" href="#fichas-nueva">${icon('plus', 'i-sm')} Nueva Ficha</a>` })}
       ${h.avisoDemo()}
+      ${esperan.length ? `<div class="fi-pendientes">${icon('bell', 'i-sm')}<span><strong>${esperan.length === 1 ? '1 Ficha espera algo de vos' : `${esperan.length} Fichas esperan algo de vos`}:</strong> ${esperan.slice(0, 4).map((f) => `<a class="link" href="#fichas-${esc(f.id)}">${esc(f.numero)} · ${f.estado === 'observada' ? 'observada' : 'Clave Fiscal'}</a>`).join(' · ')}${esperan.length > 4 ? ' …' : ''}</span></div>` : ''}
       <div class="fi-contadores" role="group" aria-label="Filtrar por estado">${FILTROS.map((x) => `<button class="fi-contador${x.color ? ` is-${x.color}` : ''}${filtro.id === x.id ? ' is-on' : ''}" data-action="filtro" data-f="${x.id}" aria-pressed="${filtro.id === x.id}"><strong>${h.num(x.es ? todas.filter(x.es).length : todas.length)}</strong><span>${esc(x.nombre)}</span></button>`).join('')}</div>
-      <div class="toolbar">${h.buscador(st.q || '', 'Buscar por DNI, nombre o N.º de Ficha…')}<span class="fi-vivo" title="Se actualiza sola con cada aviso del bot">En vivo</span></div>
+      <div class="toolbar">${h.buscador(st.q || '', 'Buscar por DNI, CUIT, nombre o N.º de Ficha…')}<span class="fi-vivo" title="Se actualiza sola con cada aviso del bot">En vivo</span></div>
       ${l.length ? `<div class="fi-tarjetas">${l.map((f) => tarjetaBroker(f, f.id === nueva)).join('')}</div>` : ui.empty(todas.length ? 'No hay Fichas con ese filtro.' : 'Todavía no cargaste Fichas.', 'file')}`;
   }
 
@@ -376,7 +621,7 @@
     e1: { nombre: 'Estado 1 · Ingresada / Administración', es: (f) => ['enviada', 'en_auditoria', 'auditoria_medica'].includes(f.estado) },
     e2: { nombre: 'Estado 2 · Telefónica / contrato y DDJJ', es: (f) => ['auditoria_telefonica', 'firma_afiliado'].includes(f.estado) },
     e3: { nombre: 'Estado 3 · Auditoría Médica', es: (f) => ['firma_auditora', 'firma_medico'].includes(f.estado) },
-    e4: { nombre: 'Estado 4 · Administración: QR y cierre', es: (f) => ['traspaso', 'por_aprobar'].includes(f.estado) },
+    e4: { nombre: 'Estado 4 · Administración: Clave Fiscal, QR y cierre', es: (f) => ['traspaso', 'clave_fiscal', 'por_aprobar'].includes(f.estado) },
     observada: { nombre: 'Observadas', es: (f) => f.estado === 'observada' },
     aprobada: { nombre: 'Aprobadas', es: (f) => f.estado === 'aprobada' },
     rechazada: { nombre: 'Rechazadas', es: (f) => V.esRechazada(f) },
@@ -386,15 +631,16 @@
     const g = GRUPOS[st.grupo] ? st.grupo : esMedico() && !audita() ? 'e3' : 'abiertas';
     const todas = datos.all('fichas').filter((f) => f.estado !== 'borrador');
     const yo = (datos.usuario || {}).id;
-    const l = todas.filter((f) => GRUPOS[g].es(f) && (!st.unidad || f.unidad === st.unidad) && (!st.turno || f.turno === st.turno) && (!st.mias || (f.asignadaA && f.asignadaA.id === yo)) && (!st.soloDemoradas || (slaDe(f) || {}).vencida) && h.coincide(st.q || '', f.numero, nombre(f.titular), (f.titular || {}).dni, (f.titular || {}).cuit, f.broker && f.broker.nombre))
+    const l = todas.filter((f) => GRUPOS[g].es(f) && (!st.unidad || f.unidad === st.unidad) && (!st.turno || f.turno === st.turno) && (!st.mias || (f.asignadaA && f.asignadaA.id === yo)) && (!st.soloDemoradas || (slaDe(f) || {}).vencida) && buscaFicha(st.q, f, f.broker && f.broker.nombre))
       .sort((a, b) => String(a.estadoDesde || a.enviadaEn || a.creadoEn).localeCompare(String(b.estadoDesde || b.enviadaEn || b.creadoEn)));
     const n = (k) => todas.filter(GRUPOS[k].es).length;
     const dem = todas.filter((f) => (slaDe(f) || {}).vencida).length;
+    const e4 = todas.filter((f) => f.estado === 'traspaso');
     return `<div class="grid grid-kpi">
         ${ui.kpi({ label: 'Estado 1', value: h.num(n('e1')), hint: `${todas.filter((f) => f.estado === 'enviada').length} sin tomar · documentación y aportes`, ic: 'inbox' })}
         ${ui.kpi({ label: 'Estado 2', value: h.num(n('e2')), hint: `${todas.filter((f) => f.estado === 'auditoria_telefonica').length} en telefónica · ${todas.filter((f) => f.estado === 'firma_afiliado').length} esperan al afiliado`, ic: 'phone' })}
         ${ui.kpi({ label: 'Estado 3', value: h.num(n('e3')), hint: `${todas.filter((f) => f.estado === 'firma_medico').length} esperan al Médico Auditor`, ic: 'stethoscope' })}
-        ${ui.kpi({ label: 'Estado 4', value: h.num(n('e4')), hint: `${todas.filter((f) => f.estado === 'traspaso').length} esperan el QR de ARCA`, ic: 'check-circle' })}
+        ${ui.kpi({ label: 'Estado 4', value: h.num(n('e4')), hint: `${e4.filter((f) => V.estadoArca(f) === 'no_solicitada').length} sin pedir la clave · ${todas.filter((f) => f.estado === 'clave_fiscal').length} esperan al broker · ${e4.filter((f) => V.estadoArca(f) === 'cargada').length} listas para el QR`, ic: 'check-circle' })}
         ${ui.kpi({ label: 'Observadas', value: h.num(n('observada')), hint: 'Esperan al broker', ic: 'alert' })}
         ${ui.kpi({ label: 'Demoradas', value: h.num(dem), hint: 'Fuera del plazo (SLA)', ic: 'clock-alert', tone: dem ? 'magenta' : '' })}
       </div>
@@ -450,21 +696,22 @@
      Interno: la Ficha
      ==================================================================== */
   const ckDe = (st, f) => ((st.ck && st.ck.id === f.id) ? st.ck : (st.ck = { id: f.id }));
+  const nombreQuien = (x) => (!x ? '' : typeof x === 'string' ? x : x.nombre || x.usuario || '');
+  const yoNombre = () => (datos.usuario || {}).nombre || 'vos';
   function acciones(st, f) {
     const e = f.estado;
     const b = [];
     let titulo = estadoDe(e).nombre;
     let cuerpo = '';
     const m = V.modalidadDe(f);
+    const enLegajo = (txt) => `<p class="small muted mt-sm fi-linea">${icon('user-check', 'i-sm')} Queda en el legajo: ${txt}</p>`;
     if (['enviada', 'en_auditoria', 'auditoria_medica'].includes(e)) {
       titulo = 'Estado 1 · Administración de Auditoría';
       const ck = ckDe(st, f);
-      const items = [['documentos', 'Documentación completa y legible'], ['identidad', 'DNI y CUIL/CUIT verificados (cruce con el DNI leído)']]
-        .concat(m.aportes ? [['aportes', 'Aportes: CODEM, sábana, CDIL y certificación negativa']] : [])
-        .concat([['ddjj', 'Pre-auditoría de la DDJJ revisada'], ['predictamen', 'Pre-dictamen de la IA revisado']]);
+      const items = V.checklistIngreso(f);
       const todo = items.every(([k]) => ck[k]);
       cuerpo = `<p class="small">Control de documentación y aportes. Al aprobar pasa a <strong>${esc(estadoDe(V.siguiente(f)).nombre)}</strong> (${esc(m.corto)}: ${esc(V.nombreEnrutamiento(f))}).</p>
-        ${audita() ? `<div class="fi-checklist">${items.map(([k, t]) => `<label class="check"><input type="checkbox" data-change="check" data-k="${k}"${ck[k] ? ' checked' : ''}><span>${t}</span></label>`).join('')}</div>` : ''}`;
+        ${audita() ? `<div class="fi-checklist">${items.map(([k, t]) => `<label class="check"><input type="checkbox" data-change="check" data-k="${k}"${ck[k] ? ' checked' : ''}><span>${esc(t)}</span></label>`).join('')}</div>${enLegajo(`«Documentación aprobada por: ${esc(yoNombre())}», con fecha, hora y el hash de la Ficha.`)}` : ''}`;
       if (audita()) {
         if (e === 'enviada') b.push(boton('tomar', 'Tomarla', 'user-check'));
         b.push(boton('ingreso-aprobar', 'Aprobar Estado 1', 'check', 'btn-primary', todo ? '' : ' disabled title="Tildá todo el control"'));
@@ -472,16 +719,29 @@
     } else if (e === 'auditoria_telefonica') {
       titulo = 'Estado 2 · Auditoría telefónica';
       const g = (f.documentos || []).filter((d) => d.tipo === 'grabacion_auditoria' && !d.eliminado);
+      const videos = V.docsDe(f, 'consentimiento');
       // Lo que se va tildando queda en el estado de la pantalla: subir la grabación no lo borra
-      if (!st.tel || st.tel.id !== f.id) st.tel = { id: f.id, ck: {}, medio: 'telefono', dur: '', grab: '', notas: '' };
+      if (!st.tel || st.tel.id !== f.id) st.tel = { id: f.id, ck: {}, origen: 'interna', medio: 'telefono', dur: '', grab: '', video: '', notas: '' };
       const tl = st.tel;
+      if (!videos.length) tl.origen = 'interna';
       if (!g.some((d) => d.id === tl.grab)) tl.grab = g.length ? g[g.length - 1].id : '';
+      if (!videos.some((d) => d.id === tl.video)) tl.video = videos.length ? videos[videos.length - 1].id : '';
+      const delBroker = tl.origen === 'broker';
       const opc = (v, txt, sel) => `<option value="${esc(v)}"${v === sel ? ' selected' : ''}>${esc(txt)}</option>`;
-      cuerpo = `<p class="small">Llamada o videollamada grabada. ${m.contrato ? 'Si es conforme, sigue el contrato y la DDJJ.' : 'El Plan Único no lleva contrato comercial: si es conforme, pasa a Auditoría Médica.'} Guion obligatorio:</p>
-        <div class="fi-checklist">${[['identidad', 'Confirmó su identidad'], ['plan', 'Conoce el plan y la cobertura'], ['precio', 'Está de acuerdo con el precio y los aportes'], ['ddjj', 'Ratificó la DDJJ de salud'], ['traspaso', 'Sabe que se hace el traspaso de aportes'], ['grabacion', 'Consintió la grabación']].map(([k, t]) => `<label class="check"><input type="checkbox" id="tel-${k}" data-change="tel" data-k="${k}"${tl.ck[k] ? ' checked' : ''}><span>${t}</span></label>`).join('')}</div>
-        <div class="grid grid-2 mt"><label class="field"><span class="label">Medio</span><select class="input" id="tel-medio" data-change="tel" data-k="medio">${opc('telefono', 'Teléfono', tl.medio)}${opc('videollamada', 'Videollamada', tl.medio)}</select></label><label class="field"><span class="label">Duración (minutos)</span><input class="input" id="tel-dur" type="number" min="1" data-input="tel-dur" data-change="tel" data-k="dur" value="${esc(tl.dur)}"></label>
-        <label class="field"><span class="label">Grabación</span><select class="input" id="tel-grab" data-change="tel" data-k="grab">${g.length ? g.map((d) => opc(d.id, d.nombre, tl.grab)).join('') : '<option value="">Subí la grabación</option>'}</select></label><label class="field"><span class="label">Notas internas</span><input class="input" id="tel-notas" data-input="tel-notas" data-change="tel" data-k="notas" value="${esc(tl.notas)}"></label></div>
-        ${audita() ? `<p class="mt-sm"><label class="btn btn-xs">${icon('mic', 'i-sm')} Subir la grabación<input type="file" hidden accept="audio/*,video/*" data-change="subir" data-tipo="grabacion_auditoria"></label> <span class="small muted">Queda en el legajo: no se puede borrar ni reemplazar.</span></p>` : ''}`;
+      const quienBroker = (f.broker || {}).nombre || 'el broker';
+      cuerpo = `<p class="small">${m.contrato ? 'Si es conforme, sigue el contrato y la DDJJ.' : 'El Plan Único no lleva contrato comercial: si es conforme, pasa a Auditoría Médica.'}</p>
+        ${videos.length ? `<div class="fi-origen" role="radiogroup" aria-label="Cómo se valida">
+          <label class="check"><input type="radio" name="tel-origen" value="interna" data-change="tel-origen"${delBroker ? '' : ' checked'}><span><strong>Llamada de la auditora</strong><br><span class="small muted">La hace una auditora interna y sube la grabación.</span></span></label>
+          <label class="check"><input type="radio" name="tel-origen" value="broker" data-change="tel-origen"${delBroker ? ' checked' : ''}><span><strong>Videollamada aportada por el broker</strong><br><span class="small muted">${videos.length === 1 ? '1 video' : `${videos.length} videos`} de ${esc(quienBroker)}: la auditora lo mira y lo valida con el mismo guion.</span></span></label></div>` : ''}
+        <p class="small">Guion obligatorio:</p>
+        <div class="fi-checklist">${V.GUION_TELEFONICA.map(([k, t]) => `<label class="check"><input type="checkbox" id="tel-${k}" data-change="tel" data-k="${k}"${tl.ck[k] ? ' checked' : ''}><span>${esc(t)}</span></label>`).join('')}</div>
+        <div class="grid grid-2 mt">
+          ${delBroker ? `<label class="field"><span class="label">Videollamada del broker</span><select class="input" id="tel-video" data-change="tel" data-k="video">${videos.map((d) => opc(d.id, `${d.nombre}${d.subidoPor ? ` · ${d.subidoPor}` : ''}`, tl.video)).join('')}</select></label>` : `<label class="field"><span class="label">Medio</span><select class="input" id="tel-medio" data-change="tel" data-k="medio">${opc('telefono', 'Teléfono', tl.medio)}${opc('videollamada', 'Videollamada', tl.medio)}</select></label>`}
+          <label class="field"><span class="label">Duración (minutos)</span><input class="input" id="tel-dur" type="number" min="1" data-input="tel-dur" data-change="tel" data-k="dur" value="${esc(tl.dur)}"></label>
+          ${delBroker ? '' : `<label class="field"><span class="label">Grabación</span><select class="input" id="tel-grab" data-change="tel" data-k="grab">${g.length ? g.map((d) => opc(d.id, d.nombre, tl.grab)).join('') : '<option value="">Subí la grabación</option>'}</select></label>`}
+          <label class="field"><span class="label">Notas internas</span><input class="input" id="tel-notas" data-input="tel-notas" data-change="tel" data-k="notas" value="${esc(tl.notas)}"></label></div>
+        ${audita() && !delBroker ? `<p class="mt-sm"><label class="btn btn-xs">${icon('mic', 'i-sm')} Subir la grabación<input type="file" hidden accept="audio/*,video/*" data-change="subir" data-tipo="grabacion_auditoria"></label> <span class="small muted">Queda en el legajo: no se puede borrar ni reemplazar.</span></p>` : ''}
+        ${audita() ? enLegajo(delBroker ? `«Videollamada aportada por el broker (${esc(quienBroker)})», auditada por ${esc(yoNombre())}.` : `«Auditoría telefónica realizada por: ${esc(yoNombre())}».`) : ''}`;
       if (audita()) b.push(boton('telefonica-conforme', 'Conforme', 'check', 'btn-primary'), boton('telefonica-no', 'No conforme', 'alert'));
     } else if (e === 'firma_afiliado') {
       titulo = 'Estado 2 · Contrato y DDJJ del afiliado';
@@ -489,7 +749,7 @@
       const pl = V.plantillaContrato(f, datos.db);
       const t = f.titular || {};
       cuerpo = `<p class="small">Se envía <strong>${esc(pl ? pl.titulo : 'el contrato')}</strong> con la DDJJ de salud precompletada (fecha, nombre, apellido y DNI de todo el grupo) por WhatsApp${t.celular ? ` (${esc(t.celular)})` : ''} y email${t.email ? ` (${esc(t.email)})` : ''}. El afiliado responde Sí/No, completa «Otras declaraciones», firma y aclara; el hash con su IP, dispositivo y hora vuelve a esta Ficha.</p>
-        ${fa ? `<p>Enviado el ${fechaHora(fa.enviadoEn)}${(fa.canales || []).length ? ` por ${esc(fa.canales.join(' y '))}` : ''} · <strong>${esc({ enviada: 'enviado', vista: 'el afiliado lo abrió', firmada: 'firmado' }[fa.estado] || fa.estado)}</strong>${fa.vence ? ` · el enlace vence el ${fechaHora(fa.vence)}` : ''}</p>` : ''}
+        ${fa ? `<p>Enviado el ${fechaHora(fa.enviadoEn)}${(fa.canales || []).length ? ` por ${esc(V.canalesTexto(fa.canales))}` : ''} · <strong>${esc({ enviada: 'enviado', vista: 'el afiliado lo abrió', firmada: 'firmado' }[fa.estado] || fa.estado)}</strong>${fa.vence ? ` · el enlace vence el ${fechaHora(fa.vence)}` : ''}</p>` : ''}
         ${st.link && st.link.id === f.id ? `<div class="fi-link"><input class="input" readonly value="${esc(st.link.url)}" id="fi-link"><button class="btn btn-sm" data-action="copiar-link">${icon('copy', 'i-sm')} Copiar</button></div>` : ''}
         ${pl ? `<details class="fi-contrato"><summary>${icon('contract', 'i-sm')} Ver las ${pl.clausulas.length} cláusulas de la plantilla</summary><ol>${pl.clausulas.map((c) => `<li>${esc(c)}</li>`).join('')}</ol></details>` : ''}`;
       if (audita()) b.push(boton('enviar-firma', fa ? 'Reenviar el enlace' : 'Enviar contrato y DDJJ', 'send', fa ? '' : 'btn-primary'));
@@ -503,29 +763,47 @@
       const decl = V.patologiasDeclaradas(f);
       cuerpo = `<p class="small">Falta la aprobación con hash del Médico Auditor. ${decl.length ? `La DDJJ declara ${decl.length} ${decl.length === 1 ? 'antecedente' : 'antecedentes'}: revisalos en la tarjeta de la DDJJ.` : 'La DDJJ no declara preexistencias.'}</p>
         ${esMedico() ? `<div class="grid grid-2"><label class="field"><span class="label">Dictamen</span><select class="input" id="fi-dictamen"><option value="">Elegí</option><option value="apto">Apto</option><option value="apto_preexistencias">Apto con preexistencias</option></select></label><label class="field"><span class="label">Notas</span><input class="input" id="fi-notas-med"></label></div><p class="small muted">Las preexistencias no son motivo de rechazo (Ley 26.682, art. 10).</p>` : ''}
-        ${esAdminPrincipal() ? `<div class="fi-override">${icon('shield', 'i-sm')}<div><strong>Override gerencial</strong><span class="sub-line">Como Administrador Principal podés aprobarla en lugar del Médico Auditor (fuera de horario, ausencia, urgencia o caso simple). Se estampa un hash criptográfico a nombre de ${esc((datos.usuario || {}).nombre || 'quien firma')} y queda en la cadena de firmas.</span></div></div>` : ''}`;
+        ${esAdminPrincipal() ? `<div class="fi-override">${icon('shield', 'i-sm')}<div><strong>Override gerencial</strong><span class="sub-line">Como Administrador Principal podés aprobarla en lugar del Médico Auditor (fuera de horario, ausencia, urgencia o caso simple). Se estampa un hash criptográfico a nombre de ${esc(yoNombre())} y en el legajo queda «Aprobado por ${esc(yoNombre())} — Gerencia».</span></div></div>` : ''}`;
       if (esMedico()) b.push(boton('firmar-medico', 'Aprobar con mi firma (PIN)', 'stethoscope', 'btn-primary'));
       if (esAdminPrincipal()) b.push(boton('override', 'Override gerencial', 'shield', 'btn-primary'));
     } else if (e === 'traspaso') {
-      titulo = 'Estado 4 · QR de ARCA';
-      const msj = V.mensajeQrArca(f, { link: '‹enlace al QR›' });
-      cuerpo = `<p class="small">Con la aprobación ${f.override ? 'por override gerencial' : 'del Médico Auditor'}, la Ficha volvió a Administración. Cargá el QR de ARCA: se envía al afiliado por email y WhatsApp.</p>
-        <p class="small"><strong>ARCA:</strong> ${arcaTexto(f)}</p>
-        <div class="fi-mensaje"><span class="sub-line"><strong>Asunto:</strong> ${esc(msj.asunto)}</span><p>${esc(msj.texto).replace(/\n/g, '<br>')}</p>${msj.conAvisoClave ? '<span class="fi-chip is-amarillo">Con el aviso de cambio de Clave Fiscal</span>' : '<span class="fi-chip is-gris">Sin aviso de Clave Fiscal: autogestión del afiliado</span>'}</div>
-        ${audita() ? `<p class="mt-sm"><label class="btn btn-sm btn-primary">${icon('upload', 'i-sm')} Cargar el QR y enviarlo<input type="file" hidden accept="image/*,application/pdf" data-change="subir" data-tipo="qr_arca"></label></p>` : ''}`;
-      if (audita() && (f.arca || {}).tieneClave) b.push(boton('ver-clave', 'Ver Clave Fiscal', 'eye'));
+      const est = V.estadoArca(f);
+      const a = f.arca || {};
+      const aprobo = f.override ? 'Aprobada por override gerencial' : 'Aprobada por el Médico Auditor';
+      if (est === 'no_solicitada') {
+        titulo = 'Estado 4 · Solicitar la Clave Fiscal';
+        cuerpo = `<p class="small">${aprobo}: la Ficha volvió a Administración. Para el traspaso de aportes y el QR de ARCA hace falta la Clave Fiscal del titular. Al pedirla, el broker recibe el aviso en su tablero y en el chat, y recién ahí puede cargarla (cifrada con AES-256) o informar la autogestión del afiliado.</p>
+          ${audita() ? `<label class="field"><span class="label">Mensaje para el broker (opcional)</span><input class="input" id="fi-clave-coment" maxlength="300" placeholder="Ej.: la necesitamos para el traspaso de aportes"></label>` : ''}`;
+        if (audita()) b.push(boton('solicitar-clave', 'Solicitar Clave Fiscal', 'send', 'btn-primary'));
+      } else {
+        titulo = 'Estado 4 · QR de ARCA';
+        const msj = V.mensajeQrArca(f, { link: '‹enlace al QR›' });
+        cuerpo = `<p class="small"><strong>Clave Fiscal:</strong> ${arcaTexto(f, true)}${a.cargadaPor ? `<span class="sub-line">${a.autogestion ? 'Informada' : 'Cargada'} por el broker ${esc(nombreQuien(a.cargadaPor))}</span>` : ''}</p>
+          <p class="small">${aprobo}. Cargá el QR de ARCA: se envía al afiliado por email y WhatsApp.</p>
+          <div class="fi-mensaje"><span class="sub-line"><strong>Asunto:</strong> ${esc(msj.asunto)}</span><p>${esc(msj.texto).replace(/\n/g, '<br>')}</p>${msj.conAvisoClave ? '<span class="fi-chip is-amarillo">Con el aviso de cambio de Clave Fiscal</span>' : '<span class="fi-chip is-gris">Sin aviso de Clave Fiscal: autogestión del afiliado</span>'}</div>
+          ${audita() ? `<p class="mt-sm"><label class="btn btn-sm btn-primary">${icon('upload', 'i-sm')} Cargar el QR y enviarlo<input type="file" hidden accept="image/*,application/pdf" data-change="subir" data-tipo="qr_arca"></label></p>${enLegajo(`«QR de ARCA enviado por: ${esc(yoNombre())}»${a.autogestion ? '' : ' y la Clave Fiscal se destruye'}.`)}` : ''}`;
+        if (audita() && a.tieneClave) b.push(boton('ver-clave', 'Ver Clave Fiscal', 'eye'));
+        if (audita()) b.push(boton('solicitar-clave', 'Volver a pedirla', 'refresh', 'btn-ghost'));
+      }
+    } else if (e === 'clave_fiscal') {
+      titulo = 'Estado 4 · Clave Fiscal pedida al broker';
+      const a = f.arca || {};
+      cuerpo = `<p class="small fi-linea">${icon('clock', 'i-sm')} Pedida${a.solicitadaPor ? ` por ${esc(nombreQuien(a.solicitadaPor))}` : ''}${a.solicitadaEn ? ` el ${fechaHora(a.solicitadaEn)}` : ''}. Falta que el broker ${esc((f.broker || {}).nombre || '')} la cargue o informe la autogestión del afiliado: le llegó el aviso al tablero y al chat.</p>${a.comentario ? `<p class="small"><strong>Mensaje:</strong> ${esc(a.comentario)}</p>` : ''}<p class="small muted">Cuando la cargue, vuelve a esta bandeja para el QR de ARCA.</p>`;
     } else if (e === 'por_aprobar') {
       titulo = 'Estado 4 · Cierre definitivo';
       const q = (f.arca || {}).qr;
-      cuerpo = `${m.traspaso ? (q ? `<p class="small">${icon('check-circle', 'i-sm')} QR de ARCA enviado el ${fechaHora(q.enviadoEn)}${(q.canales || []).length ? ` por ${esc(q.canales.join(' y '))}` : ''} · ${q.conAvisoClave ? 'con' : 'sin'} aviso de cambio de Clave Fiscal.</p>` : '') : '<p class="small">Génesis Directo: no lleva QR de ARCA.</p>'}
-        <p class="small">Al cerrar: alta en el Padrón de Afiliados Activos, emisión en el Módulo de Credenciales y pase a la cola de Liquidación de Comisiones.</p>`;
+      cuerpo = `${m.traspaso ? (q ? `<p class="small fi-linea">${icon('check-circle', 'i-sm')} QR de ARCA enviado el ${fechaHora(q.enviadoEn)}${q.enviadoPor ? ` por ${esc(nombreQuien(q.enviadoPor))}` : ''}${(q.canales || []).length ? ` · ${esc(V.canalesTexto(q.canales))}` : ''} · ${q.conAvisoClave ? 'con' : 'sin'} aviso de cambio de Clave Fiscal.</p>` : '') : '<p class="small">Génesis Directo: no lleva QR de ARCA.</p>'}
+        <p class="small">Al cerrar: alta en el Padrón de Afiliados Activos, emisión en el Módulo de Credenciales y pase a la cola de Liquidación de Comisiones.</p>${audita() ? enLegajo(`«Cierre definitivo aprobado por: ${esc(yoNombre())}», con el hash de la Ficha.`) : ''}`;
       if (audita()) b.push(boton('aprobar', 'Cierre definitivo', 'check-circle', 'btn-primary'));
     } else if (e === 'aprobada') {
       const tg = f.triggers || {};
       const afi = f.afiliadoId ? datos.all('afiliados').find((a) => a.id === f.afiliadoId) : null;
       cuerpo = `<p class="small">Cerrada el ${fechaHora(f.aprobadaEn)}${f.aprobadaPor ? ` por ${esc(f.aprobadaPor.nombre)}` : ''}.</p><ul class="fi-triggers">${(tg.entregas || []).map((x) => `<li class="${x.estado === 'ok' ? 'is-ok' : 'is-error'}">${icon(x.estado === 'ok' ? 'check-circle' : 'alert', 'i-sm')} ${esc(DESTINOS[x.destino] || x.destino)}: ${esc(x.estado)}${x.resultado && x.resultado.numero ? ` · afiliado ${esc(x.resultado.numero)}` : ''}${x.resultado && x.resultado.emitidas != null ? ` · ${x.resultado.emitidas} credenciales` : ''}${x.resultado && x.resultado.monto != null ? ` · ${plata(x.resultado.monto)}` : ''}</li>`).join('')}</ul>${afi ? `<a class="link" href="#credenciales-${esc(afi.id)}">Ver las credenciales de ${esc(afi.numero)}</a>` : ''}`;
     } else if (e === 'observada') {
-      cuerpo = `${cajaMotivo(f, { broker: false })}<p class="small">Espera que el broker suba lo pedido y la reenvíe. Vuelve a: <strong>${esc(estadoDe(f.estadoAntesDeObservar || 'en_auditoria').nombre)}</strong>.</p>`;
+      // A dónde vuelve si la reenvía ahora: si el broker corrige datos, al Estado 1; si cambió algo firmado, a firmar de nuevo
+      let dr = { destino: f.estadoAntesDeObservar || 'en_auditoria', motivo: '' };
+      try { dr = V.destinoReenvio(datos.db, f); } catch (err) { /* sin firmas para verificar */ }
+      cuerpo = `${cajaMotivo(f, { broker: false })}<p class="small">Espera que el broker corrija lo pedido y la reenvíe. Vuelve a: <strong>${esc(estadoDe(dr.destino).nombre)}</strong>.${dr.motivo ? ` ${esc(dr.motivo)}` : ''}</p>`;
     } else if (V.esRechazada(f)) {
       const ln = datos.all('listaNegra').filter((x) => x.fichaId === f.id);
       cuerpo = `${cajaMotivo(f, { broker: false })}<p class="small"><strong>En la lista negra:</strong> ${ln.map((x) => `${x.tipo.toUpperCase()} ${esc(x.tipo === 'cuit' ? V.formatoCuit(x.valor) : x.valor)}`).join(' · ') || '—'}</p>`;
@@ -537,7 +815,8 @@
     if (abierta && e !== 'observada' && (audita() || esMedico())) b.push(boton('observar', 'Observar', 'alert', 'fi-btn-amarillo'));
     if (abierta && (audita() || esMedico())) b.push(boton('rechazar', 'Rechazar', 'lock', 'btn-danger'));
     if (abierta && audita()) b.push(boton('desistir', 'Desistida', 'x', 'btn-ghost'));
-    if (['firma_afiliado', 'firma_auditora', 'firma_medico', 'traspaso', 'por_aprobar'].includes(e) && audita() && V.firmasDe(datos.db, f.id).length) b.push(boton('reiniciar-firmas', 'Reiniciar firmas', 'refresh', 'btn-ghost'));
+    // Un override solo lo puede anular el Administrador Principal (el servidor también lo controla)
+    if (['firma_afiliado', 'firma_auditora', 'firma_medico', 'traspaso', 'clave_fiscal', 'por_aprobar'].includes(e) && audita() && V.firmasDe(datos.db, f.id).length && (!f.override || esAdminPrincipal())) b.push(boton('reiniciar-firmas', 'Reiniciar firmas', 'refresh', 'btn-ghost'));
     return h.tarjeta({ titulo, ic: 'sliders', cuerpo: `${cuerpo}${b.length ? `<div class="fi-acciones">${b.join('')}</div>` : ''}` });
   }
   function tarjetaPreDictamen(f) {
@@ -594,7 +873,20 @@
     const hist = (f.historial || []).concat((f.historialInterno || []).map((x) => Object.assign({ interno: true }, x))).sort((a, b) => String(b.en).localeCompare(String(a.en)));
     return h.tarjeta({ titulo: 'Historial', ic: 'list', cuerpo: hist.length ? `<ul class="fi-historial">${hist.map((x) => `<li><span class="muted small">${fechaHora(x.en)} · ${esc(x.por)}</span> ${esc(x.accion)}${x.detalle ? ` · <span class="small">${esc(x.detalle)}</span>` : ''}${x.interno ? ` ${ui.badge('interno', 'outline')}` : ''}</li>`).join('')}</ul>` : '<p class="muted small">—</p>' });
   }
-  const ESTADOS_SUBIDA = ['enviada', 'en_auditoria', 'auditoria_medica', 'observada', 'auditoria_telefonica', 'traspaso'];
+  /** Lo que el equipo puede sumar al legajo en esta etapa (lo mismo que controla el servidor). El QR va por su botón. */
+  function subeInterno(f, t) {
+    const T = V.TIPOS_DOC[t] || {};
+    if (!audita() || t === 'qr_arca' || T.generado) return false;
+    if (T.diferido) return !estadoDe(f.estado).final;
+    if (['traspaso', 'clave_fiscal'].includes(f.estado)) return t === 'comprobante_traspaso';
+    return ['enviada', 'en_auditoria', 'auditoria_medica', 'observada', 'auditoria_telefonica'].includes(f.estado);
+  }
+  /** Quién hizo cada paso del legajo: nombre y apellido, fecha, hora y hash (y lo que falta). */
+  function trazabilidadCard(f) {
+    const filas = V.trazabilidad(datos.db, f);
+    const corto = (x) => (x ? `${x.slice(0, 10)}…${x.slice(-6)}` : '');
+    return h.tarjeta({ titulo: 'Trazabilidad del legajo', ic: 'user-check', sub: 'Cada paso con el nombre y apellido de quien lo hizo, la fecha, la hora y el hash.', cuerpo: `<ol class="fi-traza">${filas.map((x) => `<li class="is-${esc(x.tono || 'gris')}${x.pendiente ? ' is-pendiente' : ''}"><span class="fi-traza-etapa">${esc(x.etapa)}</span><strong class="fi-traza-texto">${esc(x.texto)}</strong>${x.detalle ? `<span class="sub-line">${esc(x.detalle)}</span>` : ''}${x.en ? `<span class="sub-line">${icon('clock', 'i-sm')} ${fechaHora(x.en)}</span>` : ''}${x.hash ? `<span class="sub-line mono" title="${esc(x.hash)}">${esc(x.hashTipo || 'Hash')}: ${esc(corto(x.hash))}</span>` : ''}</li>`).join('')}</ol>` });
+  }
   function fichaInterna(st, f) {
     const s = slaDe(f);
     return `${volver('Bandeja')}
@@ -603,8 +895,8 @@
       ${stepper(f)}
       <div class="fi-columnas">
         <div class="grid">${acciones(st, f)}${tarjetaPreDictamen(f)}${tarjetaDdjj(f)}${tarjetaDatos(f, { interno: true })}</div>
-        <div class="grid">${cadenaFirmas(st, f)}${h.tarjeta({ titulo: 'DNI del titular', ic: 'id-card', sub: 'Tocá el DNI para girarlo.', cuerpo: `${visorDni(st, f)}${tablaCruce(cruceVivo(st, f), { broker: false })}` })}
-          ${documentos(st, f, { interno: true, titulo: 'Legajo y documentación', subir: (t) => audita() && t !== 'qr_arca' && ESTADOS_SUBIDA.includes(f.estado) })}
+        <div class="grid">${trazabilidadCard(f)}${cadenaFirmas(st, f)}${h.tarjeta({ titulo: 'DNI del titular', ic: 'id-card', sub: 'Tocá el DNI para girarlo.', cuerpo: `${visorDni(st, f, null)}${tablaCruce(cruceVivo(null, f), { broker: false })}` })}
+          ${documentos(st, f, { interno: true, titulo: 'Legajo y documentación', subir: (t) => subeInterno(f, t) })}
           ${registroAuditoria(f)}${historial(f)}</div>
       </div>`;
   }
@@ -705,10 +997,16 @@
       onSubmit: async (v) => { if (v.pin !== v.pin2) { ui.toast('Los PIN no coinciden.', 'warn'); return false; } try { const r = await SALUD.firmaServicio.crearClave(v.pin, v.matricula || ''); ui.toast(`Firma creada · huella ${r.huella}. Volvé a tocar el botón para firmar.`); } catch (e) { ui.toast(e.message, 'warn'); return false; } return undefined; } });
     return false;
   }
-  function avisoQr(q) {
-    ui.modal({ title: 'QR de ARCA enviado', size: 'narrow', submitLabel: 'Listo', onSubmit: () => undefined,
-      sub: (q.canales || []).length ? `Por ${esc(q.canales.join(' y '))}.` : 'La Ficha no tiene celular ni email: mandale el enlace a mano.',
-      body: `${q.asunto ? `<p class="small"><strong>Asunto:</strong> ${esc(q.asunto)}</p>` : ''}${q.texto ? `<div class="fi-mensaje"><p>${esc(q.texto).replace(/\n/g, '<br>')}</p></div>` : ''}<p class="mt-sm">${q.conAvisoClave ? '<span class="fi-chip is-amarillo">Incluye el aviso de cambio de Clave Fiscal</span> La Clave Fiscal guardada se destruyó.' : '<span class="fi-chip is-gris">Sin aviso de Clave Fiscal</span> El afiliado hizo la autogestión.'}</p><p class="small muted">La Ficha pasó a «Cierre definitivo».</p>` });
+  /** Resultado del envío del QR. Si no salió por ningún canal, se dice por qué y se muestra el enlace para mandarlo a mano. */
+  function avisoQr(q, f) {
+    const t = (f && f.titular) || {};
+    const salio = (q.canales || []).length > 0;
+    const sub = salio ? `Por ${esc(V.canalesTexto(q.canales))}.`
+      : t.celular || t.email ? 'No salió por WhatsApp ni por email (la mensajería no está configurada o falló): mandale el enlace a mano.'
+        : 'La Ficha no tiene celular ni email: mandale el enlace a mano.';
+    ui.modal({ title: salio ? 'QR de ARCA enviado' : 'QR de ARCA listo para mandar', size: 'narrow', cancelLabel: 'Listo', sub,
+      onAction: { copiar: async () => { const i = document.getElementById('fi-qr-link'); try { await navigator.clipboard.writeText(i.value); ui.toast('Enlace copiado.'); } catch (e) { i.select(); } } },
+      body: `${!salio && q.link ? `<div class="fi-link"><input class="input mono" readonly id="fi-qr-link" aria-label="Enlace del QR de ARCA" value="${esc(q.link)}"><button class="btn btn-sm" type="button" data-maction="copiar">${icon('copy', 'i-sm')} Copiar</button></div><p class="small muted mt-sm">El enlace vence en 30 días.</p>` : ''}${q.asunto ? `<p class="small"><strong>Asunto:</strong> ${esc(q.asunto)}</p>` : ''}${q.texto ? `<div class="fi-mensaje"><p>${esc(q.texto).replace(/\n/g, '<br>')}</p></div>` : ''}<p class="mt-sm">${q.conAvisoClave ? '<span class="fi-chip is-amarillo">Incluye el aviso de cambio de Clave Fiscal</span> La Clave Fiscal guardada se destruyó.' : '<span class="fi-chip is-gris">Sin aviso de Clave Fiscal</span> El afiliado hizo la autogestión.'}</p><p class="small muted">La Ficha pasó a «Cierre definitivo».</p>` });
   }
   function mostrarClave(clave) {
     ui.modal({ title: 'Clave Fiscal de ARCA', size: 'narrow', noFooter: true,
@@ -725,7 +1023,7 @@
       sub: rojo ? 'Rojo · cierre definitivo. El CUIT del titular y el DNI de todo el grupo pasan a la lista negra y no se pueden volver a cargar.' : 'Amarillo · el broker sube lo que falta y la reenvía; vuelve al mismo paso.',
       body: `${ui.form([{ name: 'motivoId', label: 'Motivo', type: 'select', required: true, span: 2, options: [{ value: '', label: 'Elegí el motivo de la lista' }].concat(lista.map((m) => ({ value: m.id, label: m.texto }))), hint: esAdminPrincipal() ? 'Editás la lista en la pestaña Motivos.' : 'La lista la edita el Administrador Principal.' }, { name: 'comentario', label: 'Comentarios / detalle adicional (opcional)', type: 'textarea', span: 2, hint: `Si lo dejás vacío, el broker ve el motivo y: «${esc(V.AVISO_SIN_COMENTARIO)}»` }].concat(rojo ? [{ name: 'confirmar', label: 'Para confirmar, escribí RECHAZAR', required: true, span: 2, attrs: 'autocomplete="off"' }] : []))}
         ${rojo ? `<div class="fi-alerta is-rojo mt-sm">${icon('lock', 'i-sm')}<div><strong>Pasan a la lista negra:</strong> ${ids.map((i) => `${i.tipo.toUpperCase()} ${esc(i.tipo === 'cuit' ? V.formatoCuit(i.valor) : i.valor)} <span class="muted">(${esc(i.de)})</span>`).join(' · ')}</div></div>` : ''}
-        <p class="small muted mt-sm">${icon('message', 'i-sm')} El broker recibe el aviso en su chat privado: Afiliado, CUIT, Nuevo Estado y Motivo / Detalle.</p>`,
+        <p class="small muted mt-sm fi-linea">${icon('message', 'i-sm')} El broker recibe el aviso en su chat privado: Afiliado, CUIT, Nuevo Estado y Motivo / Detalle.</p>`,
       submitLabel: rojo ? 'Rechazar' : 'Observar', danger: rojo,
       onSubmit: (v) => { if (!v.motivoId) { ui.toast('Elegí un motivo de la lista.', 'warn'); return false; } return accion(ctx, rojo ? 'rechazar' : 'observar', v, rojo ? 'Rechazada: el CUIT y los DNI quedaron en la lista negra.' : 'Observada: el broker recibió el aviso.'); }
     });
@@ -737,10 +1035,11 @@
     try { await svc().editarMotivo(id, Object.assign({ texto: m.texto, activo: m.activo !== false, orden: m.orden }, cambios)); } catch (e) { ui.toast(e.message, 'warn'); }
   }
 
-  /* ---------- Tiempo real y carga de fotos ---------- */
+  /* ---------- Tiempo real, fotos y archivos en espera ---------- */
   let ctxVivo = null;
   let escuchando = false;
   let sondeo = null;
+  let sondeoPrevios = null;
   function escuchar(ctx) {
     ctxVivo = ctx;
     if (escuchando) return;
@@ -762,6 +1061,32 @@
       svc().urlDoc(f.id, d.id).then((u) => { if (u) { st.urls[d.id] = u; ctx.render(); } }).catch(() => {});
     }));
   }
+  const liberar = (p) => { if (p && p.url) { try { URL.revokeObjectURL(p.url); } catch (e) { /* ya liberada */ } } };
+  /** Lo subido que no se guardó (se canceló o se pasó a otra Ficha): se libera y el servidor lo borra. */
+  function descartarPrevios(st) {
+    (st.previos || []).forEach((p) => { liberar(p); svc().quitarPrevio(p.id).catch(() => {}); });
+    st.previos = [];
+  }
+  /** Con el servidor, la IA lee el DNI en espera en segundo plano: se consulta hasta que termina. */
+  function sondearPrevios(ctx) {
+    clearTimeout(sondeoPrevios);
+    const st = ctx.state;
+    if (datos.modo !== 'servidor' || !(st.previos || []).some((p) => p.estadoLectura === 'pendiente')) return;
+    const hash = root.location.hash;
+    sondeoPrevios = setTimeout(async () => {
+      let cambio = false;
+      for (const p of (st.previos || []).filter((x) => x.estadoLectura === 'pendiente')) {
+        p.intentos = (p.intentos || 0) + 1;
+        try {
+          const r = await svc().previo(p.id);
+          if (r && r.estadoLectura !== 'pendiente') { Object.assign(p, { estadoLectura: r.estadoLectura || 'sin_ia', lectura: r.lectura || null }); cambio = true; }
+        } catch (e) { /* sin conexión: se reintenta */ }
+        if (p.estadoLectura === 'pendiente' && p.intentos > 90) { p.estadoLectura = 'error'; cambio = true; }
+      }
+      if (root.location.hash !== hash) return;
+      if (cambio) ctx.render(); else sondearPrevios(ctx);
+    }, 2000);
+  }
 
   /* ---------- Vista ---------- */
   SALUD.vistas.fichas = {
@@ -771,17 +1096,23 @@
       const st = ctx.state;
       const sub = ctx.sub || '';
       if (esBroker()) {
+        // La Clave Fiscal escrita y sin enviar no queda en memoria al salir de esa Ficha
+        if (st.claveDe && st.claveDe !== sub) Object.assign(st, { claveDe: null, claveArca: '', arcaAuto: false, verClave: false });
+        const reset = (formDe, edit) => { descartarPrevios(st); Object.assign(st, { formDe, edit, seccion: null, quitar: [], previos: [], bloqueo: '', ddjjPersona: 'titular', guardando: false }); };
         if (sub === 'nueva') {
-          if (!st.edit || st.editId) Object.assign(st, { edit: vacia(), editId: null, bloqueo: '', ddjjPersona: 'titular' });
+          if (st.formDe !== 'nueva' || !st.edit) reset('nueva', vacia());
           autoPlan(st.edit);
-          return `${volver('Tablero de Estados')}${h.pagina({ titulo: 'Nueva Ficha', sub: 'Completá los datos y guardá el borrador para subir el DNI y la documentación.' })}${formulario(st, null)}`;
+          return `${volver('Tablero de Estados')}${h.pagina({ titulo: 'Nueva Ficha', sub: 'Completá los datos y subí el DNI y la documentación desde acá: la IA lee el DNI al instante. Guardala como borrador o enviala a Auditoría.' })}${formulario(st, null)}`;
         }
         if (sub) {
           const f = fichaPorId(sub);
           if (!f) return `${h.pagina({ titulo: 'Ficha no encontrada' })}<a class="btn btn-sm" href="#fichas">Volver</a>`;
-          if (f.estado === 'borrador') {
-            if (st.editId !== f.id) Object.assign(st, { edit: copia(f), editId: f.id, bloqueo: '', ddjjPersona: 'titular' });
-            return `${volver('Tablero de Estados')}${h.pagina({ titulo: `${f.numero} · borrador`, sub: 'Cuando esté completa, enviala a Auditoría. Después ya no se puede editar.' })}${formulario(st, f)}`;
+          if (f.estado === 'borrador' || f.estado === 'observada') {
+            if (st.formDe !== f.id) reset(f.id, copia(f));
+            // Sin una sección abierta, se muestra siempre lo último guardado (también si llegó un aviso)
+            if (!st.seccion) st.edit = copia(f);
+            const obs = f.estado === 'observada';
+            return `${volver('Tablero de Estados')}${h.pagina({ titulo: `${f.numero} · ${nombre(f.titular) || 'en carga'}`, sub: obs ? `${chip(f)} · corregí lo que pidió Auditoría y reenviala.` : `${chip(f)} · en solo lectura: tocá «Editar» en la sección que quieras corregir. Una vez enviada, ya no se edita.` })}${obs ? `${stepper(f)}${cajaMotivo(f, { broker: true })}<p class="fi-solo-lectura">${icon('info', 'i-sm')} ${V.brokerEditaDatos(f) ? 'Podés corregir los datos, el DNI y la documentación con el lápiz de cada sección (la unidad y el plan no se cambian).' : 'Volvió de una etapa avanzada: solo podés corregir el DNI y la documentación.'}</p>` : ''}${formulario(st, f)}`;
           }
           return vistaBroker(st, f);
         }
@@ -804,7 +1135,8 @@
       const f = ctx.sub && !TABS.includes(ctx.sub) ? fichaPorId(ctx.sub) : null;
       if (f) cargarFotos(ctx, f);
       if (st.foco) { const x = document.getElementById(st.foco); st.foco = null; if (x) x.focus(); }
-      // Con el servidor, la lectura del DNI es asíncrona: se consulta hasta que termina
+      // Con el servidor, la lectura del DNI es asíncrona: se consulta hasta que termina (lo guardado y lo que está en espera)
+      if (esBroker()) sondearPrevios(ctx);
       clearTimeout(sondeo);
       if (f && datos.modo === 'servidor' && (f.documentos || []).some((d) => d.estadoLectura === 'pendiente')) {
         sondeo = setTimeout(async () => { try { await datos.recargar(); } catch (e) { /* sin conexión */ } if (root.location.hash === `#fichas-${f.id}`) ctx.render(); }, 3000);
@@ -816,34 +1148,64 @@
     acciones: {
       /* Broker */
       filtro: (el, e, ctx) => { ctx.state.fb = el.dataset.f; ctx.render(); },
-      guardar: async (el, e, ctx) => { await guardar(ctx, { aviso: true }); },
+      crear: (el, e, ctx) => crear(ctx, { enviar: false }),
       enviar: async (el, e, ctx) => {
         const st = ctx.state;
-        const id = st.editId || ctx.sub;
-        const f = fichaPorId(id);
-        if (!f) return;
+        if (ctx.sub === 'nueva') return crear(ctx, { enviar: true });
+        const f = fichaPorId(ctx.sub);
+        if (!f) return undefined;
+        if (st.seccion) { ui.toast('Primero guardá o cancelá la sección que estás editando.', 'warn'); return undefined; }
+        const re = f.estado === 'observada';
+        if (!(await ui.confirm({ title: re ? 'Reenviar a Auditoría' : 'Enviar a Auditoría', message: re ? 'Vuelve a Auditoría con lo que corregiste.' : 'Una vez enviada no se puede editar. Si Auditoría la observa, vas a poder corregir lo que pida.', confirmLabel: re ? 'Reenviar' : 'Enviar' }))) return undefined;
         try {
-          if (f.estado === 'borrador' && st.editId === id && !(await guardar(ctx, { aviso: false }))) return;
-          const re = f.estado === 'observada';
-          if (!(await ui.confirm({ title: re ? 'Reenviar a Auditoría' : 'Enviar a Auditoría', message: re ? 'Vuelve al paso en el que estaba.' : 'Una vez enviada no se puede editar. Si Auditoría la observa, solo vas a poder agregar documentos.', confirmLabel: re ? 'Reenviar' : 'Enviar' }))) return;
-          await svc().enviar(id);
-          Object.assign(st, { edit: null, editId: null });
+          await svc().enviar(f.id);
+          Object.assign(st, { formDe: null, edit: null, seccion: null, previos: [], quitar: [] });
           ui.toast(re ? 'Reenviada a Auditoría.' : 'Enviada a Auditoría. Seguila en el tablero.');
-          ctx.render();
+          root.location.hash = '#fichas';
         } catch (err) { ui.toast(err.message, 'warn'); }
+        return undefined;
       },
+      'seccion-editar': (el, e, ctx) => {
+        const st = ctx.state;
+        const f = fichaPorId(ctx.sub);
+        const s = el.dataset.s;
+        if (!f || st.seccion || !seccionEditable(f, s)) return;
+        Object.assign(st, { seccion: s, edit: copia(f), quitar: [], previos: [], bloqueo: '' });
+        st.foco = { titular: idCampo('titular.nombre'), laboral: idCampo('laboral.cuitEmpleador'), grupo: (f.familiares || []).length ? idCampo('familiares.0.nombre') : '', unidad: idCampo('planId') }[s] || '';
+        ctx.render();
+      },
+      'seccion-cancelar': (el, e, ctx) => {
+        const st = ctx.state;
+        const f = fichaPorId(ctx.sub);
+        descartarPrevios(st);
+        Object.assign(st, { seccion: null, quitar: [], bloqueo: '', edit: f ? copia(f) : st.edit });
+        ctx.render();
+      },
+      'seccion-guardar': (el, e, ctx) => guardarSeccion(ctx),
+      'ir-dni': () => { const x = document.getElementById('fi-sec-dni'); if (x) x.scrollIntoView({ behavior: 'smooth', block: 'start' }); },
       'familiar-agregar': (el, e, ctx) => {
         const st = ctx.state;
         const n = st.edit.familiares.length + 1;
         const id = `fam${Date.now().toString(36)}`;
-        st.edit.familiares.push({ id, vinculo: n === 1 ? 'Cónyuge' : 'Hijo/a', nombre: '', apellido: st.edit.titular.apellido || '', dni: '', edad: '' });
+        st.edit.familiares.push({ id, vinculo: n === 1 ? 'Cónyuge' : 'Hijo/a', nombre: '', apellido: st.edit.titular.apellido || '', dni: '', nacimiento: '', edad: '' });
         st.edit.ddjj.personas[id] = { respuestas: {} };
         st.foco = idCampo(`familiares.${n - 1}.nombre`);
         ctx.render();
       },
       'familiar-quitar': (el, e, ctx) => { const st = ctx.state; const [x] = st.edit.familiares.splice(Number(el.dataset.i), 1); if (x) delete st.edit.ddjj.personas[x.id]; ctx.render(); },
-      'quitar-doc': async (el, e, ctx) => { try { await svc().quitarDoc(ctx.state.editId || ctx.sub, el.dataset.id); ctx.render(); } catch (err) { ui.toast(err.message, 'warn'); } },
-      'ver-doc': async (el, e, ctx) => { const u = await svc().urlDoc(ctx.state.editId || ctx.sub, el.dataset.id); if (u) window.open(u, '_blank', 'noopener'); else ui.toast('En la demostración, este documento de ejemplo no tiene archivo.', 'warn'); },
+      // En carga se marca para quitar y se quita al guardar (lo del legajo y lo generado, nunca)
+      'doc-quitar': (el, e, ctx) => { const st = ctx.state; const id = el.dataset.id; const q = st.quitar || []; st.quitar = q.includes(id) ? q.filter((x) => x !== id) : q.concat([id]); ctx.render(); },
+      'previo-quitar': (el, e, ctx) => {
+        const st = ctx.state;
+        const p = (st.previos || []).find((x) => x.id === el.dataset.id);
+        if (!p) return;
+        st.previos = st.previos.filter((x) => x !== p);
+        liberar(p);
+        svc().quitarPrevio(p.id).catch(() => {});
+        ctx.render();
+      },
+      'ver-previo': (el, e, ctx) => { const p = (ctx.state.previos || []).find((x) => x.id === el.dataset.id); if (p && p.url) window.open(p.url, '_blank', 'noopener'); else ui.toast('Ese archivo todavía no se puede abrir.', 'warn'); },
+      'ver-doc': async (el, e, ctx) => { const u = await svc().urlDoc(ctx.sub, el.dataset.id); if (u) window.open(u, '_blank', 'noopener'); else ui.toast('En la demostración, este documento de ejemplo no tiene archivo.', 'warn'); },
       'dni-girar': (el, e, ctx) => {
         const st = ctx.state;
         const id = el.dataset.id;
@@ -851,7 +1213,28 @@
         // Sin repintar, para que se vea el giro
         document.querySelectorAll('.fi-dni-carta').forEach((c) => { if (c.dataset.id === id) c.classList.toggle('is-dorso', st.dniDorso[id]); });
       },
-      'arca-ver': (el, e, ctx) => { ctx.state.verClave = !ctx.state.verClave; ctx.render(); },
+      'clave-ver': (el, e, ctx) => { const st = ctx.state; const i = document.getElementById('fi-clave-arca'); if (i) st.claveArca = i.value; st.verClave = !st.verClave; st.foco = 'fi-clave-arca'; ctx.render(); },
+      'clave-enviar': async (el, e, ctx) => {
+        const st = ctx.state;
+        const f = fichaPorId(ctx.sub);
+        if (!f || st.enviandoClave) return undefined;
+        const auto = !!st.arcaAuto;
+        const i = document.getElementById('fi-clave-arca');
+        const clave = auto ? '' : (i ? i.value : st.claveArca || '');
+        const err = auto ? '' : V.validarClaveArca(clave);
+        if (err) { ui.toast(err, 'warn'); return undefined; }
+        if (!(await ui.confirm({ title: 'Enviar a Administración', message: auto ? 'Informás que el afiliado hizo la gestión en ARCA con su propia clave. No se le va a mandar el aviso de cambio de Clave Fiscal.' : 'La Clave Fiscal viaja una sola vez y se guarda cifrada (AES-256). Se destruye cuando se envía el QR de ARCA.', confirmLabel: 'Enviar' }))) return undefined;
+        st.enviandoClave = true;
+        ctx.render();
+        try {
+          await svc().claveFiscal(f.id, auto ? { autogestion: true } : { clave });
+          Object.assign(st, { claveDe: null, claveArca: '', arcaAuto: false, verClave: false });
+          ui.toast(auto ? 'Autogestión informada: Administración sigue con el QR de ARCA.' : 'Clave Fiscal enviada cifrada: Administración sigue con el QR de ARCA.');
+        } catch (er) { ui.toast(er.message, 'warn'); }
+        st.enviandoClave = false;
+        ctx.render();
+        return undefined;
+      },
       'ddjj-persona': (el, e, ctx) => { ctx.state.ddjjPersona = el.dataset.persona; ctx.render(); },
       'ddjj-todo-no': (el, e, ctx) => {
         const dj = ctx.state.edit.ddjj;
@@ -863,16 +1246,31 @@
       /* Interno */
       tomar: (el, e, ctx) => accion(ctx, 'tomar', {}, 'La tomaste.'),
       predictamen: (el, e, ctx) => accion(ctx, 'predictamen', {}, 'Pre-dictamen actualizado.'),
-      'ingreso-aprobar': (el, e, ctx) => { const ck = Object.assign({}, ctx.state.ck); delete ck.id; return accion(ctx, 'fase1', { resultado: 'aprobar', checklist: ck }, 'Estado 1 aprobado.'); },
+      'ingreso-aprobar': (el, e, ctx) => { const ck = Object.assign({}, ctx.state.ck); delete ck.id; return accion(ctx, 'fase1', { resultado: 'aprobar', checklist: ck }, `Estado 1 aprobado: «Documentación aprobada por: ${yoNombre()}».`); },
       observar: (el, e, ctx) => modalMotivo(ctx, 'observada'),
       rechazar: (el, e, ctx) => modalMotivo(ctx, 'rechazada'),
       desistir: (el, e, ctx) => ui.modal({ title: 'Marcar como desistida', size: 'narrow', body: ui.form([{ name: 'motivo', label: 'Motivo', required: true }]), onSubmit: (v) => accion(ctx, 'desistir', v, 'Desistida.') }),
-      'telefonica-conforme': (el, e, ctx) => accion(ctx, 'telefonica', datosTelefonica('conforme'), 'Auditoría telefónica conforme.'),
+      'telefonica-conforme': (el, e, ctx) => accion(ctx, 'telefonica', datosTelefonica(ctx.state, 'conforme'), 'Validación telefónica conforme.'),
       'telefonica-no': (el, e, ctx) => {
-        const b = datosTelefonica('no_conforme');
+        const b = datosTelefonica(ctx.state, 'no_conforme');
         ui.modal({ title: 'Auditoría telefónica no conforme', sub: `La Ficha queda Observada con el motivo «${esc((V.motivoPorCodigo(datos.db, 'telefonica_no_conforme') || {}).texto || 'Auditoría telefónica no conforme')}».`, size: 'narrow', body: ui.form([{ name: 'comentarioBroker', label: 'Comentario para el broker (opcional)', type: 'textarea', hint: `Si lo dejás vacío, ve: «${esc(V.AVISO_SIN_COMENTARIO)}»` }]), submitLabel: 'Registrar', onSubmit: (v) => accion(ctx, 'telefonica', Object.assign(b, v), 'Registrada como no conforme: el broker recibió el aviso.') });
       },
-      'enviar-firma': async (el, e, ctx) => { try { const r = await svc().accion(ctx.sub, 'enviar-firma'); if (r.link) ctx.state.link = { id: ctx.sub, url: r.link }; ui.toast(r.demo ? 'Listo para firmar (demostración).' : (r.canales || []).length ? `Enviado por ${r.canales.join(' y ')}.` : 'Enlace generado: copialo y mandalo al afiliado.'); ctx.render(); } catch (err) { ui.toast(err.message, 'warn'); } },
+      // Estado 4: Administración pide la Clave Fiscal al broker (aviso al tablero y al chat)
+      'solicitar-clave': (el, e, ctx) => {
+        const f = fichaPorId(ctx.sub);
+        if (!f) return undefined;
+        if (V.estadoArca(f) === 'no_solicitada') {
+          const comentario = (document.getElementById('fi-clave-coment') || {}).value || '';
+          return accion(ctx, 'solicitar-clave', { comentario }, 'Clave Fiscal solicitada: el broker recibió el aviso en su tablero y en el chat.');
+        }
+        const conClave = !!(f.arca && f.arca.tieneClave);
+        ui.modal({ title: 'Volver a pedir la Clave Fiscal', size: 'narrow', danger: conClave, submitLabel: 'Pedirla de nuevo',
+          sub: conClave ? 'La clave guardada se destruye ahora (queda registrado) y el broker tiene que cargarla otra vez.' : 'El broker recibe el aviso y tiene que cargarla o volver a informar la autogestión.',
+          body: ui.form([{ name: 'comentario', label: 'Motivo para el broker', required: true, type: 'textarea', placeholder: 'Ej.: la clave no funcionó en ARCA' }]),
+          onSubmit: (v) => accion(ctx, 'solicitar-clave', { comentario: v.comentario }, 'Clave Fiscal pedida de nuevo: el broker recibió el aviso.') });
+        return undefined;
+      },
+      'enviar-firma': async (el, e, ctx) => { try { const r = await svc().accion(ctx.sub, 'enviar-firma'); if (r.link) ctx.state.link = { id: ctx.sub, url: r.link }; ui.toast(r.demo ? 'Listo para firmar (demostración).' : (r.canales || []).length ? `Enviado por ${V.canalesTexto(r.canales)}.` : 'Enlace generado: copialo y mandalo al afiliado.'); ctx.render(); } catch (err) { ui.toast(err.message, 'warn'); } },
       'copiar-link': async () => { const i = document.getElementById('fi-link'); try { await navigator.clipboard.writeText(i.value); ui.toast('Enlace copiado.'); } catch (err) { i.select(); } },
       'firma-demo': (el, e, ctx) => {
         const f = fichaPorId(ctx.sub);
@@ -951,15 +1349,24 @@
     },
     cambios: {
       tel: (el, e, ctx) => { const t = ctx.state.tel; if (!t) return; if (el.type === 'checkbox') t.ck[el.dataset.k] = el.checked; else t[el.dataset.k] = el.value; },
+      'tel-origen': (el, e, ctx) => { const t = ctx.state.tel; if (!t) return; t.origen = el.value === 'broker' ? 'broker' : 'interna'; ctx.render(); },
       campo: (el, e, ctx) => {
         const st = ctx.state;
-        const ruta = el.dataset.ruta.split('.');
+        if (!st.edit) return;
+        const r = el.dataset.ruta;
+        const ruta = r.split('.');
         let o = st.edit;
         ruta.slice(0, -1).forEach((k) => { if (o[k] == null) o[k] = {}; o = o[k]; });
         o[ruta[ruta.length - 1]] = el.value;
-        // La edad sale de la fecha de nacimiento (si después la cambian a mano, se marca la diferencia)
-        if (el.dataset.ruta === 'titular.nacimiento' && /^\d{4}-\d{2}-\d{2}$/.test(el.value)) st.edit.titular.edad = String(V.edadDe({ nacimiento: el.value }, h.hoy()));
-        if (/^(titular\.(dni|cuit)|familiares\.\d+\.dni)$/.test(el.dataset.ruta)) verificarIdentidad(ctx);
+        // La edad no se tipea: sale de la fecha de nacimiento
+        if (/^(titular|familiares\.\d+)\.nacimiento$/.test(r)) o.edad = V.edadGuardada(el.value, h.hoy());
+        if (r === 'titular.pais') {
+          const t = st.edit.titular;
+          if (!String(el.value || '').trim()) t.pais = V.PAIS_DEFECTO;
+          // En la Argentina, la provincia sale de la lista
+          if (V.esArgentina(t.pais) && t.provincia && !V.PROVINCIAS.includes(t.provincia)) t.provincia = '';
+        }
+        if (/^(titular\.(dni|cuit)|familiares\.\d+\.dni)$/.test(r)) verificarIdentidad(ctx);
         ctx.render();
       },
       unidad: (el, e, ctx) => {
@@ -984,22 +1391,52 @@
       'ddjj-det': (el, e, ctx) => { const p = ctx.state.edit.ddjj.personas[el.dataset.persona]; if (p && p.respuestas && p.respuestas[el.dataset.q]) p.respuestas[el.dataset.q].detalle = el.value; ctx.render(); },
       'ddjj-obs': (el, e, ctx) => { ctx.state.edit.ddjj.observaciones = el.value; },
       'ddjj-completa': (el, e, ctx) => { ctx.state.edit.ddjj.completada = el.checked; ctx.render(); },
-      'arca-auto': (el, e, ctx) => { const a = ctx.state.edit.arca; a.autogestion = el.checked; if (el.checked) a.clave = ''; ctx.render(); },
-      'arca-clave': (el, e, ctx) => { ctx.state.edit.arca.clave = el.value; ctx.render(); },
+      'arca-auto': (el, e, ctx) => { const st = ctx.state; st.arcaAuto = el.checked; if (el.checked) Object.assign(st, { claveArca: '', verClave: false }); ctx.render(); },
+      /** Subida directa: el legajo del equipo y, después del envío, lo diferido del broker. */
       subir: async (el, e, ctx) => {
         const st = ctx.state;
         const archivo = el.files && el.files[0];
         if (!archivo) return;
-        const id = st.editId || ctx.sub;
+        el.value = '';
         const tipo = el.dataset.tipo;
+        const mal = await controlVideo(tipo, archivo);
+        if (mal) { ui.toast(mal, 'warn'); return; }
+        const id = ctx.sub;
         st.subiendo = { tipo, pct: 0 };
         ctx.render();
         let ultimo = 0;
         try {
           const r = await svc().subir(id, tipo, archivo, (p) => { if (p - ultimo > 0.05 || p === 1) { ultimo = p; st.subiendo = { tipo, pct: p }; ctx.render(); } });
           ui.toast(`${V.TIPOS_DOC[tipo].nombre}: subido.`);
-          if (/^dni_/.test(tipo)) st.dniDorso = Object.assign({}, st.dniDorso, { [id]: tipo === 'dni_dorso' });
-          if (r && r.qr) avisoQr(r.qr);
+          if (r && r.qr) avisoQr(r.qr, fichaPorId(id));
+        } catch (err) { ui.toast(err.message, 'warn'); }
+        st.subiendo = null;
+        ctx.render();
+      },
+      /** Formulario del broker: el archivo queda en espera (el DNI, ya leído por la IA) y se adjunta al guardar. */
+      'previo-subir': async (el, e, ctx) => {
+        const st = ctx.state;
+        const archivo = el.files && el.files[0];
+        if (!archivo) return;
+        el.value = '';
+        const tipo = el.dataset.tipo;
+        const mal = await controlVideo(tipo, archivo);
+        if (mal) { ui.toast(mal, 'warn'); return; }
+        const de = st.formDe;
+        const sec = st.seccion;
+        st.subiendo = { tipo, pct: 0 };
+        ctx.render();
+        let ultimo = 0;
+        try {
+          const p = await svc().subirPrevio(tipo, archivo, (x) => { if (x - ultimo > 0.05 || x === 1) { ultimo = x; st.subiendo = { tipo, pct: x }; ctx.render(); } });
+          if (st.formDe !== de || st.seccion !== sec) { svc().quitarPrevio(p.id).catch(() => {}); st.subiendo = null; return; }
+          p.url = URL.createObjectURL(archivo);
+          // DNI, CODEM, CDIL y certificación negativa: el nuevo reemplaza al que estaba en espera
+          const antes = (st.previos || []).filter((x) => UNICO_DOC.includes(tipo) && x.tipo === tipo);
+          antes.forEach((x) => { liberar(x); svc().quitarPrevio(x.id).catch(() => {}); });
+          st.previos = (st.previos || []).filter((x) => !antes.includes(x)).concat([p]);
+          if (/^dni_/.test(tipo)) st.dniDorso = Object.assign({}, st.dniDorso, { [de]: tipo === 'dni_dorso' });
+          ui.toast(`${V.TIPOS_DOC[tipo].nombre}: listo.${p.estadoLectura === 'pendiente' ? ' La IA lo está leyendo…' : ''}${de === 'nueva' || st.seccion ? ' Se adjunta al guardar.' : ''}`);
         } catch (err) { ui.toast(err.message, 'warn'); }
         st.subiendo = null;
         ctx.render();
@@ -1017,40 +1454,126 @@
       buscar: (el, e, ctx) => { ctx.state.q = el.value; ctx.render(); },
       // Una entrada por campo: la demora del despachador es por nombre y no se pisan entre sí
       'tel-dur': (el, e, ctx) => { if (ctx.state.tel) ctx.state.tel.dur = el.value; },
-      'tel-notas': (el, e, ctx) => { if (ctx.state.tel) ctx.state.tel.notas = el.value; }
+      'tel-notas': (el, e, ctx) => { if (ctx.state.tel) ctx.state.tel.notas = el.value; },
+      // La edad se actualiza mientras se escribe la fecha de nacimiento (sin repintar el formulario)
+      nacimiento: (el) => {
+        const o = document.getElementById(el.dataset.edad || '');
+        if (!o) return;
+        const ed = V.edadGuardada(el.value, h.hoy());
+        o.textContent = ed === '' ? '—' : edadTexto(ed);
+        o.classList.toggle('is-vacio', ed === '');
+      },
+      // La Clave Fiscal no se repinta en cada tecla: se valida en el lugar
+      'clave-arca': (el, e, ctx) => {
+        const st = ctx.state;
+        st.claveArca = el.value;
+        const err = el.value ? V.validarClaveArca(el.value) : '';
+        const hint = document.getElementById('fi-clave-hint');
+        if (hint) { hint.textContent = err || CLAVE_AYUDA; hint.classList.toggle('neg', !!err); }
+        if (err) el.setAttribute('aria-invalid', 'true'); else el.removeAttribute('aria-invalid');
+        const b = document.getElementById('fi-clave-enviar');
+        if (b) b.disabled = !!st.enviandoClave || !(st.arcaAuto || (el.value && !err));
+      }
     }
   };
 
-  /** Guarda el borrador (crea la Ficha la primera vez). La clave de ARCA viaja una sola vez y se guarda cifrada. */
-  async function guardar(ctx, { aviso }) {
+  /** Nueva Ficha: crea el borrador con lo que está en espera (DNI y documentación) y, si se pidió, la envía a Auditoría. */
+  async function crear(ctx, { enviar }) {
     const st = ctx.state;
-    const e = st.edit;
-    const cuerpo = Object.assign({}, e, { arca: V.usaArca(e) ? { autogestion: !!e.arca.autogestion, clave: e.arca.autogestion ? '' : e.arca.clave || '' } : null });
+    if (st.guardando || st.subiendo) return undefined;
+    const sobra = sobrantes(st, null);
+    if (sobra.length) { ui.toast(avisoSobrantes(sobra)[0], 'warn'); return undefined; }
+    if (enviar && !(await ui.confirm({ title: 'Enviar a Auditoría', message: 'Se guarda y se envía. Una vez enviada no se puede editar: si Auditoría la observa, vas a poder corregir lo que pida.', confirmLabel: 'Enviar' }))) return undefined;
+    st.guardando = true;
+    ctx.render();
+    const previos = (st.previos || []).slice();
+    let f = null;
     try {
-      if (st.editId) {
-        await svc().guardar(st.editId, cuerpo);
-        e.arca.clave = '';
-        if (aviso) ui.toast('Borrador guardado.');
-        ctx.render();
-      } else {
-        const r = await svc().crear(cuerpo);
-        e.arca.clave = '';
-        st.editId = r.ficha.id;
-        ui.toast(`Ficha ${r.ficha.numero} creada. Ahora subí el DNI y la documentación.`);
-        root.location.hash = `#fichas-${r.ficha.id}`;
-      }
-      return true;
-    } catch (err) { ui.toast(err.message, 'warn'); return false; }
-  }
-  async function accion(ctx, nombreAccion, b, ok) {
-    try { await svc().accion(ctx.sub, nombreAccion, b); if (ok) ui.toast(ok); ctx.state.verificacion = null; if (nombreAccion === 'telefonica') ctx.state.tel = null; ctx.render(); } catch (err) { ui.toast(err.message, 'warn'); return false; }
+      const r = await svc().crear(Object.assign({}, st.edit, { previos: previos.map((p) => p.id) }));
+      f = r.ficha;
+    } catch (err) { st.guardando = false; ui.toast(err.message, 'warn'); ctx.render(); return undefined; }
+    // Las fotos en espera ya son documentos de la Ficha (mismo id): se siguen viendo sin volver a bajarlas
+    st.urls = st.urls || {};
+    previos.forEach((p) => { if (p.url) st.urls[p.id] = p.url; });
+    const dorso = (st.dniDorso || {}).nueva;
+    st.dniDorso = Object.assign({}, st.dniDorso, { [f.id]: !!dorso, nueva: false });
+    Object.assign(st, { formDe: f.id, edit: copia(f), previos: [], quitar: [], seccion: null, guardando: false });
+    if (!enviar) {
+      ui.toast(`Ficha ${f.numero} guardada en borrador. Queda en solo lectura: la corregís con el lápiz de cada sección.`);
+      root.location.hash = `#fichas-${f.id}`;
+      return undefined;
+    }
+    try {
+      await svc().enviar(f.id);
+      Object.assign(st, { formDe: null, edit: null });
+      ui.toast(`Ficha ${f.numero} enviada a Auditoría. Seguila en el tablero.`);
+      root.location.hash = '#fichas';
+    } catch (err) {
+      ui.toast(`Se guardó el borrador ${f.numero}, pero no se pudo enviar: ${err.message}`, 'warn');
+      root.location.hash = `#fichas-${f.id}`;
+    }
     return undefined;
   }
-  function datosTelefonica(resultado) {
+  /** Guarda la sección que se está editando y la vuelve a bloquear. */
+  async function guardarSeccion(ctx) {
+    const st = ctx.state;
+    const f = fichaPorId(ctx.sub);
+    const s = st.seccion;
+    if (!f || !s || st.guardando || st.subiendo) return undefined;
+    st.guardando = true;
+    ctx.render();
+    try {
+      if (s === 'dni' || s === 'docs') {
+        const sobra = sobrantes(st, f);
+        if (sobra.length) throw new Error(avisoSobrantes(sobra)[0]);
+        const previos = (st.previos || []).slice();
+        const quitar = s === 'docs' ? (st.quitar || []).slice() : [];
+        if (previos.length || quitar.length) {
+          await svc().adjuntar(f.id, { ids: previos.map((p) => p.id), quitar });
+          st.urls = st.urls || {};
+          previos.forEach((p) => { if (p.url) st.urls[p.id] = p.url; });
+        }
+      } else {
+        await svc().guardar(f.id, st.edit);
+      }
+    } catch (err) {
+      // Sigue editando: no se pierde lo cargado
+      st.guardando = false;
+      ui.toast(err.message, 'warn');
+      ctx.render();
+      return undefined;
+    }
+    const g = fichaPorId(f.id) || f;
+    Object.assign(st, { seccion: null, previos: [], quitar: [], guardando: false, bloqueo: '', edit: copia(g) });
+    ui.toast('Cambios guardados.');
+    ctx.render();
+    return undefined;
+  }
+  async function accion(ctx, nombreAccion, b, ok) {
+    const st = ctx.state;
+    let r;
+    try { r = await svc().accion(ctx.sub, nombreAccion, b); } catch (err) { ui.toast(err.message, 'warn'); return false; }
+    // El contrato y la DDJJ salen solos cuando la Ficha llega a esa etapa: un solo aviso
+    const firma = r && r.firma && Array.isArray(r.firma.canales) ? r.firma : null;
+    if (firma) {
+      if (firma.link) st.link = { id: ctx.sub, url: firma.link };
+      const canales = firma.canales.filter((c) => typeof c === 'string');
+      const extra = firma.demo ? 'Contrato y DDJJ enviados al afiliado (en la demostración, la firma se simula).' : canales.length ? `Contrato y DDJJ enviados al afiliado por ${V.canalesTexto(canales)}.` : 'Contrato y DDJJ listos: copiá el link para el afiliado.';
+      ui.toast([ok, extra].filter(Boolean).join(' '));
+    } else if (ok) ui.toast(ok);
+    st.verificacion = null;
+    if (nombreAccion === 'telefonica') st.tel = null;
+    ctx.render();
+    return undefined;
+  }
+  /** Validación telefónica: la llamada de la auditora o la videollamada que aportó el broker. */
+  function datosTelefonica(st, resultado) {
     const ck = {};
-    ['identidad', 'plan', 'precio', 'ddjj', 'traspaso', 'grabacion'].forEach((k) => { ck[k] = !!(document.getElementById(`tel-${k}`) || {}).checked; });
+    V.GUION_TELEFONICA.forEach(([k]) => { ck[k] = !!(document.getElementById(`tel-${k}`) || {}).checked; });
     const v = (id) => (document.getElementById(id) || {}).value || '';
-    return { resultado, checklist: ck, medio: v('tel-medio'), duracionSeg: (Number(v('tel-dur')) || 0) * 60, grabacionId: v('tel-grab'), notas: v('tel-notas') };
+    const base = { resultado, checklist: ck, duracionSeg: (Number(v('tel-dur')) || 0) * 60, notas: v('tel-notas') };
+    if (st.tel && st.tel.origen === 'broker') return Object.assign(base, { origen: 'broker', videoId: v('tel-video') });
+    return Object.assign(base, { origen: 'interna', medio: v('tel-medio'), grabacionId: v('tel-grab') });
   }
   let espera = null;
   function verificarIdentidad(ctx) {

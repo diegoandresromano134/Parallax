@@ -159,7 +159,7 @@ UPDATE chat_integrantes SET leido_hasta = $seq WHERE conversacion_id = $1 AND us
 - **Recuerda la posición de cada usuario.** Se guarda como fracción del ancho y del alto de la pantalla, así sigue en el mismo lugar relativo si la ventana cambia de tamaño. «Volver la burbuja a su lugar» la devuelve a la esquina inferior derecha.
 - **Teclado.** Con la burbuja enfocada, las flechas la mueven 20 px; con Mayús, 80 px.
 - **El panel se abre hacia donde hay lugar.** Si la burbuja está en la mitad de abajo, el panel se abre arriba de ella; si está arriba, se abre abajo. Lo mismo a izquierda y derecha. Si no entra, se abre al costado. En el celular ocupa toda la pantalla.
-- **Avisos.** La burbuja muestra la cantidad de mensajes sin leer y el puntito de estado propio. Cuando hay mensajes nuevos late, y el título de la pestaña muestra «(3) …». Suena un aviso suave, salvo que la persona esté en «No molestar» o lo haya silenciado.
+- **Avisos.** La burbuja muestra la cantidad de mensajes sin leer y el puntito de estado propio. Cuando hay mensajes nuevos late, y el título de la pestaña muestra «(3) …». Suena un aviso suave, salvo que la persona esté en «No molestar» o lo haya silenciado. Los navegadores no dejan sonar nada hasta que la persona toca la página: el primer clic, toque o tecla habilita el sonido (`despertarAudio`). Hasta entonces avisan el latido, el contador y el «(3)» del título.
 
 ### La misma burbuja en React + Tailwind (Next.js)
 
@@ -278,22 +278,21 @@ export function BurbujaChat({ usuarioId, noLeidos, color, onAbrir }: {
 |---|---|---|
 | 🟢 Verde | `activo` | Tiene el sistema abierto y tuvo actividad en los últimos **10 minutos** |
 | 🟡 Amarillo | `ocupado` | Eligió **«No molestar»**. Manda mientras esté conectado, y además silencia sus avisos |
-| 🟡 Amarillo | `ausente` | Tiene el sistema abierto, pero sin actividad hace más de 10 minutos |
-| 🔴 Rojo | `inactivo` | Tiene el sistema abierto, pero sin actividad hace más de **60 minutos** |
+| 🔴 Rojo | `inactivo` | Tiene el sistema abierto, pero sin actividad hace más de **10 minutos**. Se ve «Inactivo · sin actividad hace 25 min» |
 | 🔴 Rojo | `desconectado` | No tiene ninguna pestaña abierta. Se guarda la hora para mostrar «visto hoy a las 09:40» |
 
-Los tiempos se cambian con `SALUD_CHAT_AUSENTE_MIN` y `SALUD_CHAT_INACTIVO_MIN`.
+Cada color dice una sola cosa. El amarillo aparece solo cuando la persona elige «No molestar»; la falta de actividad nunca se ve en amarillo, pasa directo a rojo.
+
+El tiempo se cambia con `SALUD_CHAT_INACTIVO_MIN` (10 por defecto). Si solo está definido `SALUD_CHAT_AUSENTE_MIN`, de la versión anterior, se usa ese valor.
 
 La regla está en **una sola función**, `calcularPresencia` en `js/core/chat.js`. La usan el servidor, la demostración y las pruebas:
 
 ```js
-function calcularPresencia({ conectado, manual, ultimaActividad, ahora, ausenteMs, inactivoMs }) {
+function calcularPresencia({ conectado, manual, ultimaActividad, ahora, inactivoMs }) {
   if (!conectado) return 'desconectado';
-  if (manual === 'ocupado') return 'ocupado';
+  if (manual === 'ocupado') return 'ocupado'; // amarillo: solo si la persona lo eligió
   const quieto = ahora - ultimaActividad;
-  if (quieto >= inactivoMs) return 'inactivo';
-  if (quieto >= ausenteMs) return 'ausente';
-  return 'activo';
+  return quieto >= inactivoMs ? 'inactivo' : 'activo';
 }
 ```
 
@@ -309,7 +308,7 @@ abre /api/chat/ws (cookie de sesión) ───▶  upgrade(): ¿mismo origen? �
                                            actualizarPresencia() → si cambió: difundir «presencia»
 clic / tecla / scroll (cada 20 s) ─────▶  actividad: actividad = ahora → recalcula
 elige «No molestar» ───────────────────▶  estado: manual = 'ocupado' (se guarda) → difunde
-                                           cada 15 s: recalcula a todos (activo → ausente → inactivo)
+                                           cada 15 s: recalcula a todos (activo → inactivo)
                                            cada 30 s: ping a cada pestaña; la que no responde,
                                            se corta. Sesión vencida o cerrada → se corta (4001)
 cierra la última pestaña ──────────────▶  desconectar(): espera 8 s de gracia (recargar no
@@ -343,7 +342,7 @@ Las partes clave:
 | `mensaje` | Mensaje nuevo, con el resumen del chat para esa persona |
 | `leido` · `escribiendo` · `borrado` | Tildes, «escribiendo…» y mensajes eliminados |
 | `conversacion` · `conversacion-eliminada` | Un grupo se creó o cambió, o la persona dejó de integrarlo |
-| `usuarios` | Cambió la lista de usuarios (alta, nombre, área, baja) |
+| `usuarios` | Cambió la lista de usuarios (alta, nombre, área, rol, baja) |
 | `error` | Algo no se pudo hacer (incluye el `tmp` para marcar el mensaje como no enviado) |
 
 ### API REST complementaria
@@ -376,26 +375,29 @@ Los brokers son usuarios externos, así que el chat los aísla por completo. Las
 - los grupos de trabajo;
 - a los otros brokers.
 
-Los mensajes del equipo le llegan firmados como «Equipo Comercial», nunca con el nombre de quien respondió (`autorParaBroker`). Nadie le puede escribir por privado y él tampoco puede escribirle a nadie (`puedenChatear`).
+Los mensajes del equipo le llegan firmados como «Equipo Comercial», nunca con el nombre de quien respondió (`autorParaBroker`). Nadie le puede escribir por privado y él tampoco puede escribirle a nadie (`puedenChatear`). Si lo intenta, la respuesta es siempre «Ese chat no está disponible.», exista o no la otra persona: el chat no sirve para averiguar qué usuarios hay.
 
 **El canal.**
 - Su id es `brk_<brokerId>` (`idCanalBroker`) y lo crea el servidor solo.
 - Lo integran el broker y el equipo Comercial activo: los usuarios `comercial` y `admin`.
 - Cuando cambian los usuarios, los integrantes se recalculan (`refrescarCanales`).
 - Un broker nunca integra un grupo: `aplicarGrupo` lo filtra.
+- Si un empleado pasa a ser broker, sale de sus grupos en cuanto se guarda el cambio (`sacarBrokersDeGrupos`; el servidor lo repite al arrancar). El grupo ve «Nombre ya no integra el grupo.» y a él se le quita el grupo sin que le llegue su nombre: a un broker nunca le llega el nombre de un grupo.
 
 **Qué ve el equipo Comercial.** Una pestaña «Brokers», con un chat separado por cada broker.
 
 **Bot de avisos.**
-- Cada cambio de estado de una Ficha llama a `chat.avisoFicha(brokerId, aviso)` desde `server/fichas.js`. Ese es el único camino para cambiar un estado (`mover`).
+- Cada cambio de estado de una Ficha llama a `chat.avisoFicha(brokerId, aviso)` desde `server/fichas.js`. En el uso diario, ese es el único camino para cambiar un estado (`mover`).
 - El aviso usa la plantilla fija:
   - Afiliado;
   - CUIT;
   - Nuevo Estado, con su color;
   - Motivo / Detalle, solo en Observada o Rechazada.
 - Viaja por el WebSocket como un mensaje de tipo `bot` con el payload de la Ficha. El widget lo muestra como una tarjeta de color con el botón «Ver Ficha».
-- Al broker le suma al contador rojo y suena.
+- Al broker le suma al contador rojo y suena siempre, aunque ya tenga otros avisos sin leer. Si está mirando el canal, suena igual y el aviso queda leído. Solo no suena si silenció los avisos.
 - Para el equipo es un registro: no le suma «sin leer» a quien estaba al día.
+
+**Excepción: restaurar un respaldo.** «Restaurar respaldo» (en Configuración, solo Dirección) y la carga de datos de demostración reemplazan la base entera, Fichas incluidas, sin pasar por `mover`. Si una Ficha vuelve con otro estado, el bot no avisa: el broker ve el estado nuevo en la Ficha, pero no le llega nada al chat. Después de restaurar, conviene que el equipo Comercial avise por el canal a los brokers con Fichas afectadas.
 
 El esquema SQL de las salas, con el trigger que impide que un broker integre otra sala, está en [modulo-comercial.md §1.10](modulo-comercial.md#110-salas-de-chat).
 
@@ -417,4 +419,5 @@ En la demostración, el chat simula el servidor dentro del navegador:
 
 - Trae grupos de ejemplo (Credenciales, Autorizaciones, Recepción, Auditoría) y compañeros ficticios con distintos estados, que van cambiando y a veces responden.
 - Se pueden abrir dos pestañas con roles distintos (por ejemplo Dirección y RR. HH.) y hablarse en tiempo real: las pestañas se comunican por `BroadcastChannel`.
+- El chat se guarda en `localStorage`. Con varias ventanas, Chrome puede entregar el aviso de `BroadcastChannel` antes de que la otra pestaña vea lo guardado. Por eso cada aviso lleva una foto de la conversación y de sus lecturas (`foto`, `conFoto`): el último mensaje y el contador de «sin leer» quedan al día igual. Además, cuando otra pestaña guarda (evento `storage`), se recalculan los resúmenes y el contador.
 - Los adjuntos quedan en el navegador (IndexedDB).

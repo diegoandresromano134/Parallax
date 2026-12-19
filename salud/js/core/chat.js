@@ -3,7 +3,8 @@
    ---------------------------------------------------------------------------
    Lo usan el servidor (server/chat.js), el widget del navegador (js/chat.js)
    y la demostración, para que las reglas sean exactamente las mismas:
-   · Presencia: 🟢 activo · 🟡 no molestar / ausente · 🔴 inactivo / desconectado.
+   · Presencia: 🟢 activo · 🟡 no molestar (solo si la persona lo elige) ·
+     🔴 inactivo (sin actividad) / desconectado.
    · Permisos: crear, editar y eliminar grupos es exclusivo del
      Administrador Principal (rol «admin», Dirección). En un grupo, cada
      integrante es «miembro» (lee y escribe) o «lector» (solo lee).
@@ -32,33 +33,31 @@
     porPagina: 50             // mensajes por página del historial
   };
   const TIEMPOS = {
-    ausenteMin: 10,           // sin actividad → 🟡 Ausente
-    inactivoMin: 60,          // sin actividad → 🔴 Inactivo (aunque tenga el sistema abierto)
+    inactivoMin: 10,          // sin actividad → 🔴 Inactivo (aunque tenga el sistema abierto)
     graciaSeg: 8              // recargar la página no cuenta como desconexión
   };
 
-  /* ---------- Presencia ---------- */
+  /* ---------- Presencia ----------
+     Cada color tiene un solo significado: 🟢 Activo, 🟡 No molestar (solo
+     cuando la persona lo elige) y 🔴 Inactivo (sin actividad, o sin ninguna
+     pestaña abierta: «Desconectado»). La inactividad nunca se ve amarilla. */
   const PRESENCIA = {
     activo: { color: 'verde', etiqueta: 'Activo', orden: 0 },
     ocupado: { color: 'amarillo', etiqueta: 'No molestar', orden: 1 },
-    ausente: { color: 'amarillo', etiqueta: 'Ausente', orden: 2 },
-    inactivo: { color: 'rojo', etiqueta: 'Inactivo', orden: 3 },
-    desconectado: { color: 'rojo', etiqueta: 'Desconectado', orden: 4 }
+    inactivo: { color: 'rojo', etiqueta: 'Inactivo', orden: 2 },
+    desconectado: { color: 'rojo', etiqueta: 'Desconectado', orden: 3 }
   };
 
   /**
    * Estado de presencia de una persona.
-   * @param {{conectado:boolean, manual:'auto'|'ocupado', ultimaActividad:number, ahora:number, ausenteMs?:number, inactivoMs?:number}} p
+   * @param {{conectado:boolean, manual:'auto'|'ocupado', ultimaActividad:number, ahora:number, inactivoMs?:number}} p
    */
   function calcularPresencia(p) {
     if (!p || !p.conectado) return 'desconectado';
-    const ausenteMs = p.ausenteMs || TIEMPOS.ausenteMin * 60000;
-    const inactivoMs = p.inactivoMs || TIEMPOS.inactivoMin * 60000;
     if (p.manual === 'ocupado') return 'ocupado'; // «No molestar» manda mientras esté conectado
+    const inactivoMs = p.inactivoMs || TIEMPOS.inactivoMin * 60000;
     const quieto = Math.max(0, (p.ahora || Date.now()) - (p.ultimaActividad || 0));
-    if (quieto >= inactivoMs) return 'inactivo';
-    if (quieto >= ausenteMs) return 'ausente';
-    return 'activo';
+    return quieto >= inactivoMs ? 'inactivo' : 'activo';
   }
   const colorDe = (estado) => (PRESENCIA[estado] || PRESENCIA.desconectado).color;
   const etiquetaDe = (estado) => (PRESENCIA[estado] || PRESENCIA.desconectado).etiqueta;

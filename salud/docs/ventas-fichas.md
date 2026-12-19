@@ -16,7 +16,8 @@ Además, la [sección 5](#5-ia-pre-dictamen-con-vision-y-consulta-normativa-rag)
 | Pieza | Archivo |
 |---|---|
 | Reglas: modalidades, cotizador, documentos, Lista Negra, embudo, pre-dictamen, documento canónico y cadena de firmas, comisión | `js/core/ventas.js` (compartido: servidor, panel y demostración) |
-| Middleware y API, subida de archivos pesados, lectura con IA, firmas, PDF, traspaso con QR, aprobación | `server/fichas.js` |
+| Middleware y API, subida de archivos pesados, archivos en espera, lectura con IA, firmas, PDF, Clave Fiscal y QR de ARCA, aprobación | `server/fichas.js` |
+| Solo video para el broker (pista de video del contenedor) | `js/core/medios.js` |
 | Eventos y webhooks (patrón *outbox*) | `server/eventos.js` |
 | RAG normativo: BM25 + embeddings opcionales + citas | `js/core/normativa.js`, `server/normativa.js`, `server/agente.js` (`responderConFuentes`) |
 | PDF (contrato, DDJJ, formulario de traspaso con QR) | `server/pdf.js` |
@@ -24,11 +25,11 @@ Además, la [sección 5](#5-ia-pre-dictamen-con-vision-y-consulta-normativa-rag)
 | Comisiones de brokers (Finanzas) | `js/vistas/comisiones.js` |
 | Firma pública del afiliado (celular) | `firma.html`, `js/firma-afiliado.js`, `css/firma.css` |
 | Servicio del panel (servidor o demostración) | `js/fichas-servicio.js` |
-| Pruebas | `test/fichas.test.js` |
+| Pruebas | `test/fichas.test.js`, `test/medios.test.js` |
 
 **Roles.**
 - **Broker**: carga y sigue solo sus Fichas. No ve el pre-dictamen, las notas internas, la grabación de la auditoría, la evidencia de la firma ni la Lista Negra.
-- **Auditoría**: audita por turno, envía a firma, firma con su clave, gestiona el traspaso y aprueba.
+- **Auditoría**: audita por turno, envía a firma y firma con su clave. En el Estado 4 es Administración: pide la Clave Fiscal al broker, envía el QR de ARCA y aprueba.
 - **Médico Auditor** (rol `medico`): da el dictamen de la DDJJ y la validación final con su hash.
 - **Comercial**: ve el embudo, sin cargar Fichas.
 - **Dirección** (`admin`): todo, más el reintento de webhooks.
@@ -57,8 +58,8 @@ normativa_documentos 1───n normativa_fragmentos (texto + embedding)
 ```sql
 CREATE TYPE modalidad    AS ENUM ('unico', 'hibrido', 'directo', 'pmo');   -- pmo: Celsius y MIC
 CREATE TYPE estado_ficha AS ENUM ('borrador', 'enviada', 'en_auditoria', 'auditoria_medica', 'observada',
-  'auditoria_telefonica', 'firma_afiliado', 'firma_auditora', 'firma_medico', 'traspaso',
-  'por_aprobar', 'aprobada', 'rechazada', 'desistida');
+  'auditoria_telefonica', 'firma_afiliado', 'firma_auditora', 'firma_medico', 'traspaso', 'clave_fiscal',
+  'por_aprobar', 'aprobada', 'rechazada', 'desistida');   -- auditoria_medica: heredado de datos viejos
 
 CREATE TABLE fichas (
   id                        text PRIMARY KEY,                  -- fic_…
@@ -229,7 +230,7 @@ Los estados, su color y el recorrido de cada plan están en [modulo-comercial.md
 - **Estado 1**: Ingresada / Administración de Auditoría.
 - **Estado 2**: auditoría telefónica y/o contrato con DDJJ, según el plan.
 - **Estado 3**: Auditoría Médica, con el sello de la auditora y el del Médico Auditor o el override.
-- **Estado 4**: Administración, con el QR de ARCA y el cierre.
+- **Estado 4**: Administración. En los planes con traspaso pide la Clave Fiscal al broker (`clave_fiscal`), envía el QR de ARCA y cierra.
 - **Observada** (amarillo) y **Rechazada** (rojo, con lista negra). El estado `no_aprobada` de los datos viejos se lee como `rechazada`.
 
 | | Único (Care) | Génesis Híbrido (Care) | Génesis Directo (Care) | PMO (Celsius y MIC) |
@@ -270,7 +271,8 @@ function siguiente(f) {
     if (i >= 0 && i < etapas.length - 1) return ESTADO_FIRMA[etapas[i + 1]];
     return m.traspaso ? 'traspaso' : 'por_aprobar';
   }
-  if (e === 'traspaso') return 'por_aprobar';
+  if (e === 'clave_fiscal') return 'traspaso';   // el broker cargó la Clave Fiscal o la autogestión
+  if (e === 'traspaso') return 'por_aprobar';    // se envió el QR de ARCA
   if (e === 'por_aprobar') return 'aprobada';
   return null;
 }
@@ -287,26 +289,32 @@ const exigir = (f, estados, msg) => {
 
 | Ruta (`/api/fichas/:id/…`) | Quién | Estado exigido | Qué controla además |
 |---|---|---|---|
-| `POST /api/fichas` | broker, admin | — | Lista Negra, límite de 60 por hora |
-| `PUT /:id` | el broker dueño | `borrador` | Lista Negra; **después de enviar no se edita** (409) |
-| `POST /:id/documentos?tipo=` | broker dueño / Auditoría | broker: `borrador`, `observada`. Auditoría: hasta `auditoria_telefonica`, y en `traspaso` solo la constancia | Audio o video de hasta 600 MB, PDF o foto de hasta 25 MB, sha256 mientras llega. El broker no sube la grabación de la auditoría |
-| `POST /:id/enviar` | broker dueño | `borrador`, `observada` | `validarEnvio()`: datos, CUIT (dígito verificador y que contenga el DNI), DDJJ, documentos que pide la modalidad, **Lista Negra**. Asigna el turno (mañana 7–14 h, tarde 14–21 h) y la auditora con menos carga |
+| `POST /api/fichas` | broker, admin | — | Lista Negra, límite de 60 por hora. Adjunta los archivos en espera (`previos`) |
+| `POST /api/fichas/previos?tipo=` | broker, admin | — | Las mismas reglas que un documento. Quedan a nombre de quien los subió, el DNI se lee enseguida y vencen a las 24 h |
+| `PUT /:id` | el broker dueño | `borrador`, `observada` (los datos, si volvió de los Estados 1 a 3) | Lista Negra. En una observada, la unidad y el plan no cambian. **Después de enviar no se edita** (409) |
+| `POST /:id/previos` | el broker dueño | `borrador`, `observada` | Adjunta los archivos en espera y quita los marcados (solo en carga y nunca lo del legajo) |
+| `POST /:id/documentos?tipo=` | broker dueño / Auditoría | broker: `borrador`, `observada` (después del envío, solo el DNI de los familiares). Auditoría: hasta `auditoria_telefonica`, y en `traspaso` o `clave_fiscal` solo la constancia. El QR, en `traspaso` con la Clave Fiscal recibida | La videollamada del broker, **solo video** (se mira el contenedor). La grabación de la auditoría, audio o video. Hasta 600 MB los videos y audios; PDF o foto, hasta 25 MB. sha256 mientras llega |
+| `POST /:id/enviar` | broker dueño | `borrador`, `observada` | `validarEnvio()`: datos, domicilio completo, CUIT (dígito verificador y que contenga el DNI), fecha de nacimiento de cada integrante, DDJJ, documentación obligatoria y **Lista Negra**. Asigna el turno (mañana 7–14 h, tarde 14–21 h) y la auditora con menos carga |
 | `POST /:id/tomar` | Auditoría | `enviada`, `en_auditoria` | — |
-| `POST /:id/fase1` `{resultado}` | Auditoría | `enviada`, `en_auditoria`, `auditoria_medica` | `aprobar`: sin faltantes, con el dictamen médico si la DDJJ declara algo, sin `LISTA_NEGRA`. También `observar` y `medico` |
-| `POST /:id/dictamen-medico` | Médico Auditor | `auditoria_medica` (o anterior) | Solo `apto` o `apto_preexistencias`: las preexistencias no son motivo de rechazo (Ley 26.682, art. 10) |
-| `POST /:id/telefonica` | Auditoría | `auditoria_telefonica` | Grabación subida y guion de 6 puntos. Si no es conforme, pasa a `observada` |
+| `POST /:id/fase1` `{resultado, checklist}` | Auditoría | `enviada`, `en_auditoria` (y el heredado `auditoria_medica`) | `aprobar`: sin faltantes, todo el control tildado (`checklistIngreso`) y sin `LISTA_NEGRA`. Guarda quién aprobó los papeles y la huella de la Ficha. También `observar` |
+| `POST /:id/telefonica` | Auditoría | `auditoria_telefonica` | Guion de 6 puntos con la grabación de la auditora, o la videollamada que aportó el broker (`origen: 'broker'`). Si no es conforme, pasa a `observada` |
 | `POST /:id/enviar-firma` | Auditoría | `firma_afiliado` | Genera el contrato y la DDJJ en PDF y el enlace de un solo uso (72 h) por WhatsApp y email |
-| `POST /:id/firmar` `{pin}` | auditora / Médico Auditor | `firma_auditora` / `firma_medico` | Que sea su etapa, su clave y su PIN |
-| `POST /:id/reiniciar-firmas` | Auditoría, Médico Auditor | estados de firma, `traspaso`, `por_aprobar` | Anula las firmas y vuelve a la primera etapa |
+| `POST /:id/firmar` `{pin, dictamen}` | auditora / Médico Auditor | `firma_auditora` / `firma_medico` | Que sea su etapa, su clave y su PIN. El médico firma con el dictamen: solo `apto` o `apto_preexistencias`, porque las preexistencias no son motivo de rechazo (Ley 26.682, art. 10) |
+| `POST /:id/override` `{motivoId, pin}` | Administrador Principal | `firma_medico` | Motivo de la lista cerrada; «caso simple» no, si la DDJJ declara preexistencias |
+| `POST /:id/reiniciar-firmas` | Auditoría, Médico Auditor | estados de firma, `traspaso`, `clave_fiscal`, `por_aprobar` | Anula las firmas y vuelve a la primera etapa |
+| `POST /:id/solicitar-clave` | Administración (Auditoría) | `traspaso`, en planes con traspaso | Que no se haya enviado el QR. Si había una clave, la destruye |
+| `POST /:id/clave-fiscal` | el broker dueño | `clave_fiscal` | Que Administración la haya pedido. La clave (8 a 64 caracteres, letras y números) se cifra con AES-256-GCM, o se informa la autogestión |
 | `POST /:id/traspaso` `{accion}` | Auditoría | `traspaso` | `generar` (formulario con QR), `presentado` (n.º de trámite), `aprobado`, `rechazado` (vuelve a `observada`) |
-| `POST /:id/aprobar` | Auditoría | `por_aprobar` | Lista Negra, **cadena de firmas válida**, traspaso aprobado si corresponde |
-| `POST /:id/no-aprobar` | Auditoría, Médico Auditor | cualquiera abierto | Motivo de 10 o más caracteres y confirmación escrita `NO APROBAR` |
+| `POST /:id/aprobar` | Auditoría | `por_aprobar` | Lista Negra, **cadena de firmas válida** y, si el plan tiene traspaso, el QR de ARCA enviado |
+| `POST /:id/observar` `{motivoId, comentario}` | Auditoría, Médico Auditor | cualquiera abierto | Motivo del catálogo, sin texto libre |
+| `POST /:id/rechazar` (o `no-aprobar`) | Auditoría, Médico Auditor | cualquiera abierto | Motivo del catálogo y confirmación escrita `RECHAZAR`. El CUIT y los DNIs van a la Lista Negra |
+| `POST /:id/desistir` | Auditoría | cualquiera abierto | — |
 | `GET /:id/verificar` | staff | — | Verificación de la cadena |
 | `POST /api/fichas/verificar` | broker (al escribir) | — | Responde solo `{ bloqueado, mensaje }`: no dice qué dato ni por qué |
 
 Además:
 - **Lo que recibe el broker** (`modelo.filtrar` y `fichaParaBroker`): sus Fichas, sin pre-dictamen, lecturas de la IA, historial interno, grabación de la auditoría ni evidencia de la firma. De las firmas recibe solo la etapa y la hora. La Lista Negra, la normativa y los eventos le llegan vacíos.
-- **Bitácora**: cada descarga de un documento, cada intento con datos de la Lista Negra y cada "No aprobada" quedan registrados con el usuario.
+- **Bitácora**: cada descarga de un documento, cada intento con datos de la Lista Negra, cada rechazo y cada consulta de la Clave Fiscal quedan registrados con el usuario.
 
 ### 2.3 Lista Negra: qué se bloquea y dónde
 
@@ -327,7 +335,7 @@ function enListaNegra(db, idents) {
 - al **guardar** el borrador;
 - **en vivo** mientras el broker escribe (`/api/fichas/verificar`);
 - al **enviar**;
-- en la **Fase 1**: el pre-dictamen la marca `LISTA_NEGRA` en rojo e impide aprobar;
+- en el **Estado 1**: el pre-dictamen la marca `LISTA_NEGRA` en rojo e impide aprobar;
 - en la **aprobación definitiva**, por si se agregó mientras tanto.
 
 **Cómo entra:** con "No aprobada". `entradasListaNegra()` agrega el CUIT del titular, su DNI, el DNI del CUIT y el DNI de todos los familiares. Cada entrada lleva el motivo, quién la cargó, la Ficha de origen y `permanente: true`. No hay ninguna ruta para quitar ni editar entradas: el endpoint genérico no escribe esa colección, y en SQL lo impiden el trigger y el `REVOKE`.
@@ -347,7 +355,7 @@ El broker nunca ve la Lista Negra ni el motivo. Solo recibe "Alguno de estos dat
 - cotización (precio, aportes, bolsillo, cápitas);
 - DDJJ de cada persona;
 - **sha256 de cada documento** de la carga (DNI, CODEM, sábana, consentimiento…);
-- resultado de la Fase 1, dictamen médico y resultado de la auditoría telefónica, con el sha256 de su grabación.
+- resultado del Estado 1, dictamen médico y resultado de la auditoría telefónica, con el sha256 de su grabación.
 
 Se serializa en **JSON canónico** (claves ordenadas, sin espacios) y su SHA-256 es el `hash_documento`. Si cambia cualquier dato o documento, el hash cambia y **todas las firmas quedan inválidas**. No entran en el hash lo que genera el sistema (contrato, DDJJ en PDF, formulario de traspaso) ni la evidencia de la firma: si entraran, la firma se invalidaría a sí misma.
 
@@ -422,12 +430,12 @@ Es **firma electrónica** (Ley 25.506, art. 5), con evidencia fuerte: código al
 
 ```
 POST /api/fichas/:id/aprobar
-  └─ exigir('por_aprobar') · Lista Negra · verificarCadena().valida · traspaso aprobado (Único/Híbrido)
+  └─ exigir('por_aprobar') · Lista Negra · verificarCadena().valida · QR de ARCA enviado (planes con traspaso)
   └─ estado = 'aprobada'
-  └─ eventos.emitir('ficha.aprobada', payload, { internos: ['padron', 'credenciales', 'contable'] })
+  └─ eventos.emitir('ficha.aprobada', payload, { internos: ['padron', 'credenciales', 'comisiones'] })
         ├─ interno:padron        → crea el afiliado (AF-0000xx) con su grupo familiar      ┐ en orden;
         ├─ interno:credenciales  → emite la credencial digital de todo el grupo             │ si uno falla,
-        ├─ interno:contable      → crea la comisión del broker (a_liquidar)                 ┘ los siguientes esperan
+        ├─ interno:comisiones    → crea la comisión del broker (a_liquidar)                 ┘ los siguientes esperan
         └─ https://… (SALUD_WEBHOOKS_URLS) → POST firmado, en segundo plano, con reintentos
 ```
 
@@ -452,7 +460,7 @@ const internos = {
     const r = o.credenciales.emitir({ usuario: 'sistema', nombre: 'Aprobación de Ficha' }, [f.afiliadoId]);  // ya emitida: no duplica
     return { emitidas: r.emitidas };
   },
-  contable: (ev) => {
+  comisiones: (ev) => {                       // «contable» es el nombre anterior (eventos viejos)
     const f = ficha(ev.payload.fichaId);
     const ya = L('comisiones').find((c) => c.fichaId === f.id);
     if (ya) return { comisionId: ya.id, ya: true };

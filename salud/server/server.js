@@ -244,6 +244,21 @@ setInterval(() => { const now = Date.now(); desafios.forEach((d, k) => { if (d.v
 const canalesPublicos = (u) => canalesDe(u).map((c) => ({ id: c.id, destino: mensajeria.enmascarar(c.id, c.destino) }));
 
 const attempts = new Map();
+/**
+ * IP del cliente: la del socket. X-Forwarded-For (que cualquiera puede inventar) se usa solo detrás de un
+ * proxy de confianza: SALUD_PROXY_CONFIABLE = «1» (un proxy delante, el último salto es el cliente) o la
+ * lista de IPs de los proxies (se recorre la cadena de derecha a izquierda salteando los conocidos).
+ */
+const PROXY_CONFIABLE = String(process.env.SALUD_PROXY_CONFIABLE || '').trim();
+const PROXIES = PROXY_CONFIABLE.split(',').map((x) => x.trim().replace(/^::ffff:/, '')).filter((x) => x && !/^(1|si|sí|true)$/i.test(x));
+function ipCliente(req) {
+  const directa = String((req.socket && req.socket.remoteAddress) || '').replace(/^::ffff:/, '');
+  const unSalto = /^(1|si|sí|true)$/i.test(PROXY_CONFIABLE);
+  if (!unSalto && !PROXIES.includes(directa)) return directa;
+  const cadena = String(req.headers['x-forwarded-for'] || '').split(',').map((x) => x.trim().replace(/^::ffff:/, '')).filter(Boolean);
+  for (let i = cadena.length - 1; i >= 0; i--) if (unSalto || !PROXIES.includes(cadena[i])) return cadena[i];
+  return directa;
+}
 function limited(key, max, windowMs) {
   const now = Date.now();
   const a = attempts.get(key);
@@ -370,7 +385,7 @@ const internosEventos = {};
 const eventos = crearEventos({ db: () => db, guardar: saveDb, registrar, uid, internos: internosEventos });
 const fichas = crearFichas({
   db: () => db, guardar: saveDb, registrar, uid, limitado: limited, dir: path.join(DATA_DIR, 'fichas'),
-  usuarios: () => users, mensajeria, whatsapp: whatsappFichas, agente, firmas, credenciales, eventos,
+  usuarios: () => users, mensajeria, whatsapp: whatsappFichas, agente, firmas, credenciales, eventos, ipCliente,
   empresa: () => (db.config || {}).empresa || {}, http: { json, fail, readJsonBody, SECURITY_HEADERS },
   // Bot de avisos: cada cambio de estado de una Ficha llega al chat privado de su broker (WebSocket)
   avisar: (aviso) => chat.avisoFicha(aviso.brokerId, aviso)
@@ -505,7 +520,7 @@ const conversando = new Set(); // una consulta a la vez por usuario
 async function handleApi(req, res, url) {
   const p = url.pathname.replace(/^\/api\//, '');
   const user = currentUser(req);
-  const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+  const ip = ipCliente(req);
 
   if (p === 'estado' && req.method === 'GET') {
     return json(res, 200, { servidor: true, usuario: publicUser(user), ia: agente.disponible(), empresa: (db.config.empresa || {}).nombre || '' });
@@ -928,9 +943,11 @@ async function handleApi(req, res, url) {
     if (email !== (u.email || '')) u.emailVerificado = false;
     if (celular !== (u.celular || '')) u.celularVerificado = false;
     const canalPreferido = b.canalPreferido === 'sms' && celular ? 'sms' : b.canalPreferido === 'email' && email ? 'email' : email ? 'email' : celular ? 'sms' : null;
+    const rolAntes = u.rol;
     Object.assign(u, { usuario, rol: b.rol, nombre: String(b.nombre || '').slice(0, 120), area: String(b.area || '').replace(/\s+/g, ' ').trim().slice(0, 60), turno: ['manana', 'tarde'].includes(b.turno) ? b.turno : '', email, celular, canalPreferido, activo: b.activo !== false });
     if (b.password) Object.assign(u, hashPassword(b.password));
-    if ((u.activo === false || b.password) && u.id !== user.id) { sessions.forEach((s, k) => { if (s.userId === u.id) sessions.delete(k); }); chat.desconectarUsuario(u.id); }
+    // Un cambio de rol corta la sesión y el chat: si no, seguiría viendo las pantallas (y los canales) del rol anterior
+    if ((u.activo === false || b.password || (!nuevo && rolAntes !== u.rol)) && u.id !== user.id) { sessions.forEach((s, k) => { if (s.userId === u.id) sessions.delete(k); }); chat.desconectarUsuario(u.id); }
     saveUsers();
     chat.usuariosCambiaron();
     registrar(user, nuevo ? 'alta de usuario' : 'modificación de usuario', { registro: `${usuario} · ${modelo.ROLES[b.rol].nombre}${b.password && !nuevo ? ' · contraseña restablecida' : ''}` });

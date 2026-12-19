@@ -1,15 +1,17 @@
 /* ==========================================================================
    Sistema de Gestión en Salud · Fichas: servicio del panel (Módulo Comercial)
    ---------------------------------------------------------------------------
-   SALUD.fichasServicio: carga del broker, documentos (con la lectura del DNI),
-   máquina de estados (1 a 4, Observada y Rechazada), motivos, override
-   gerencial, QR de ARCA, Clave Fiscal cifrada, SLA, eventos y normativa.
+   SALUD.fichasServicio: carga del broker (con archivos «en espera»: el DNI se
+   sube y la IA lo lee desde la Ficha nueva, sin guardar el borrador),
+   documentos, máquina de estados (1 a 4, Observada y Rechazada), motivos,
+   override gerencial, Clave Fiscal pedida en el Estado 4 (cifrada), QR de
+   ARCA, SLA, eventos y normativa.
    · Con el servidor: /api/fichas, /api/eventos y /api/normativa. El servidor
      hace cumplir todas las reglas y dispara el bot del chat del broker.
    · En la demostración: el mismo núcleo (SALUD.ventas) sobre la base del
-     navegador, con el mismo orden de pasos. Las firmas son HMAC «de
-     demostración», la Clave Fiscal se cifra con AES-256-GCM del navegador
-     (WebCrypto) y el aviso del bot llega por el chat de la demostración.
+     navegador, con las mismas reglas y el mismo orden de pasos. Las firmas son
+     HMAC «de demostración», la Clave Fiscal se cifra con AES-256-GCM del
+     navegador (WebCrypto) y el aviso del bot llega por el chat de la demostración.
    ========================================================================== */
 (function (root) {
   'use strict';
@@ -26,26 +28,33 @@
   const api = (ruta, opts) => datos.api(`/api/${ruta}`, opts);
   const enc = encodeURIComponent;
   async function conRecarga(p) { const r = await p; await datos.recargar(); return r; }
-  /** Subida con progreso (audios y videos pesados van directo, sin pasar por memoria del servidor). */
-  function subirServidor(id, tipo, archivo, onProgreso) {
+  /** Subida con progreso (los videos pesados van directo, sin pasar por la memoria del servidor). */
+  function subirXhr(url, archivo, onProgreso) {
     return new Promise((resolve, reject) => {
       const x = new XMLHttpRequest();
-      x.open('POST', `/api/fichas/${enc(id)}/documentos?tipo=${enc(tipo)}&nombre=${enc(archivo.name)}`);
+      x.open('POST', url);
       x.setRequestHeader('Content-Type', archivo.type || 'application/octet-stream');
       x.upload.onprogress = (e) => { if (e.lengthComputable && onProgreso) onProgreso(e.loaded / e.total); };
-      x.onload = () => { let d = {}; try { d = JSON.parse(x.responseText); } catch (e) { d = {}; } if (x.status >= 200 && x.status < 300) resolve(d); else reject(Object.assign(new Error(d.error || `Error ${x.status}`), { problemas: d.problemas })); };
+      x.onload = () => { let d = {}; try { d = JSON.parse(x.responseText); } catch (e) { d = {}; } if (x.status >= 200 && x.status < 300) resolve(d); else reject(Object.assign(new Error(d.error || `Error ${x.status}`), { status: x.status, problemas: d.problemas })); };
       x.onerror = () => reject(new Error('Se cortó la conexión mientras se subía el archivo.'));
       x.send(archivo);
-    }).then(async (r) => { await datos.recargar(); return r; });
+    });
   }
   const servidor = {
     demo: false,
     crear: (d) => conRecarga(api('fichas', { json: d })),
     guardar: (id, d) => conRecarga(api(`fichas/${enc(id)}`, { method: 'PUT', json: d })),
-    subir: subirServidor,
+    subir: (id, tipo, archivo, onProgreso) => conRecarga(subirXhr(`/api/fichas/${enc(id)}/documentos?tipo=${enc(tipo)}&nombre=${enc(archivo.name)}`, archivo, onProgreso)),
+    // Archivos «en espera»: el DNI se sube y la IA lo lee antes de guardar; se adjuntan al guardar
+    subirPrevio: (tipo, archivo, onProgreso) => subirXhr(`/api/fichas/previos?tipo=${enc(tipo)}&nombre=${enc(archivo.name)}`, archivo, onProgreso).then((r) => r.previo),
+    previo: (id) => api(`fichas/previos/${enc(id)}`).then((r) => r.previo),
+    quitarPrevio: (id) => api(`fichas/previos/${enc(id)}`, { method: 'DELETE' }),
+    adjuntar: (id, b) => conRecarga(api(`fichas/${enc(id)}/previos`, { json: b })),
     quitarDoc: (id, docId) => conRecarga(api(`fichas/${enc(id)}/documentos/${enc(docId)}`, { method: 'DELETE' })),
     urlDoc: async (id, docId) => `/api/fichas/${enc(id)}/documentos/${enc(docId)}`,
     enviar: (id) => conRecarga(api(`fichas/${enc(id)}/enviar`, { json: {} })),
+    // Estado 4: el broker carga la Clave Fiscal que pidió Administración (o informa la autogestión)
+    claveFiscal: (id, b) => conRecarga(api(`fichas/${enc(id)}/clave-fiscal`, { json: b })),
     verificarIdentidad: (b) => api('fichas/verificar', { json: b }),
     accion: (id, accion, b = {}) => conRecarga(api(`fichas/${enc(id)}/${accion}`, { json: b })),
     verificar: (id) => api(`fichas/${enc(id)}/verificar`),
@@ -70,14 +79,17 @@
   const u = () => datos.usuario || {};
   const yo = () => ({ id: u().id, nombre: u().nombre || u().usuario, usuario: u().usuario });
   const quien = () => ({ id: u().id, nombre: u().nombre || u().usuario, rol: datos.rol });
+  const SISTEMA = { id: 'sistema', nombre: 'Sistema', usuario: 'sistema' };
   const falla = (m, status, extra) => Object.assign(new Error(m), { status }, extra || {});
   const ficha = (id) => L('fichas').find((f) => f.id === id);
   const esBroker = () => !!(modelo.rolDe(datos.rol) || {}).broker;
   const audita = () => modelo.firmaAuditoria(datos.rol) || datos.rol === 'admin';
   const esMedico = () => modelo.firmaMedica(datos.rol);
   const esAdminPrincipal = () => modelo.firmaOverride(datos.rol);
-  const evento = (f, accion, detalle = '', interno = false) => { const e = { en: ahora(), por: u().nombre || u().usuario || 'sistema', accion, detalle: String(detalle || '').slice(0, 500) }; (interno ? (f.historialInterno = f.historialInterno || []) : (f.historial = f.historial || [])).push(e); };
-  const exigir = (f, estados, msg) => { if (!estados.includes(f.estado)) throw falla(msg || `La Ficha está en «${V.ESTADOS[f.estado].nombre}»: esa acción no corresponde ahora.`, 409); };
+  const propia = (f) => !!(f && f.broker && u().id && f.broker.id === u().id);
+  /** Novedad del historial con el nombre de quien la hizo (`interno`: solo la ve el equipo, nunca el broker). */
+  const evento = (f, accion, detalle = '', interno = false, por = null) => { const p = por || yo(); const e = { en: ahora(), por: p.nombre || p.usuario || 'sistema', porId: p.id || undefined, accion, detalle: String(detalle || '').slice(0, 500) }; (interno ? (f.historialInterno = f.historialInterno || []) : (f.historial = f.historial || [])).push(e); };
+  const exigir = (f, estados, msg) => { if (!f) throw falla('No existe esa Ficha.', 404); if (!estados.includes(f.estado)) throw falla(msg || `La Ficha está en «${V.ESTADOS[f.estado].nombre}»: esa acción no corresponde ahora.`, 409); };
   const recalcular = (f) => V.recalcular(db(), f, hoy());
   const listo = (r) => { datos.refrescar(); return r; };
   /** Bot de avisos: cada cambio de estado llega al chat privado del broker (y al tablero en vivo). */
@@ -87,7 +99,9 @@
     try { root.dispatchEvent(new CustomEvent('salud:aviso-ficha', { detail: aviso })); } catch (e) { /* navegador viejo */ }
   }
   const mover = (f, nuevo, detalle) => { const a = V.transicion(f, nuevo, quien(), { detalle }); avisar(a); return a; };
-  const UNICOS = ['dni_frente', 'dni_dorso', 'dni', 'codem', 'sabana', 'cdil', 'cert_negativa', 'qr_arca'];
+  // Igual que el servidor: una versión nueva de estos documentos deja la anterior en el legajo (no vigente)
+  const UNICOS = ['dni_frente', 'dni_dorso', 'dni', 'codem', 'cdil', 'cert_negativa', 'qr_arca'];
+  const reemplazar = (f, d) => f.documentos.forEach((x) => { if (x !== d && x.tipo === d.tipo && V.vigente(x)) Object.assign(x, { vigente: false, reemplazadoPor: d.id, reemplazadoEn: ahora() }); });
   const SELLO_DEMO = C.hex(C.sha256('sello:demostracion:fichas'));
   const verificarFirmaDemo = (fr) => (/HMAC/.test(fr.algoritmo || '') ? C.hex(C.hmacSha256(fr.claveDemo || '', fr.texto)) === fr.valor : null);
 
@@ -113,30 +127,32 @@
     const todo = new Uint8Array([...B64.de(x.datos), ...B64.de(x.tag)]);
     return new TextDecoder().decode(await root.crypto.subtle.decrypt({ name: 'AES-GCM', iv: B64.de(x.iv), additionalData: te.encode(aad) }, await maestraDemo(), todo));
   }
-  /** Igual que el servidor: con autogestión no se pide ni se guarda la clave; sin autogestión, se guarda cifrada. */
-  async function aplicarArca(f, a) {
-    if (!V.usaArca(f)) { f.arca = null; return; }
-    a = a || {};
-    const prev = f.arca || {};
-    const autogestion = !!a.autogestion;
-    const arca = Object.assign({}, prev, { autogestion, avisarCambioClave: !autogestion, clave: null, tieneClave: false });
-    if (!autogestion) {
-      const nueva = typeof a.clave === 'string' && a.clave !== '' ? a.clave : null;
-      if (nueva) {
-        const p = V.validarClaveArca(nueva);
-        if (p) throw falla(p, 400);
-        Object.assign(arca, { clave: await cifrarDemo(nueva, `arca:${f.id}`), guardadaEn: ahora(), guardadaPor: yo() });
-      } else if (prev.clave && !prev.autogestion) arca.clave = prev.clave;
-      arca.tieneClave = !!arca.clave;
-    } else { delete arca.guardadaEn; delete arca.guardadaPor; }
-    f.arca = arca;
+  /** Si había una Clave Fiscal guardada, se destruye (rechazo, desistimiento o QR enviado) y queda registrado. */
+  function purgarClave(f, motivo) {
+    if (!f.arca || !f.arca.clave) return false;
+    Object.assign(f.arca, { clave: null, tieneClave: false, purgadaEn: ahora() });
+    evento(f, 'Clave Fiscal destruida', motivo, true);
+    return true;
   }
-  /** Los mismos datos que acepta el servidor (nada más). */
+
+  /* Los mismos datos que acepta el servidor (nada más). La edad no se tipea: sale de la fecha de nacimiento. */
+  const limpio = (x, n) => String(x == null ? '' : x).replace(/\s+/g, ' ').trim().slice(0, n);
+  const limpiarPersona = (p = {}) => {
+    const nacimiento = V.fechaIsoValida(p.nacimiento) ? p.nacimiento : '';
+    return { nombre: String(p.nombre || '').trim().slice(0, 80), apellido: String(p.apellido || '').trim().slice(0, 80), dni: V.dniNorm(p.dni), nacimiento, edad: V.edadGuardada(nacimiento, hoy()), sexo: ['F', 'M', 'X'].includes(p.sexo) ? p.sexo : '' };
+  };
   function datosDe(b) {
-    const persona = (p = {}) => ({ nombre: String(p.nombre || '').trim().slice(0, 80), apellido: String(p.apellido || '').trim().slice(0, 80), dni: V.dniNorm(p.dni), nacimiento: /^\d{4}-\d{2}-\d{2}$/.test(p.nacimiento || '') ? p.nacimiento : '', edad: p.edad === '' || p.edad == null ? '' : Math.max(0, Math.min(120, Math.round(Number(p.edad) || 0))), sexo: ['F', 'M', 'X'].includes(p.sexo) ? p.sexo : '' });
     const bt = b.titular || {};
-    const t = Object.assign(persona(bt), { cuit: String(bt.cuit || '').replace(/\D/g, '').slice(0, 11), nacionalidad: String(bt.nacionalidad || '').trim().slice(0, 60), email: String(bt.email || '').trim().slice(0, 120), celular: String(bt.celular || '').trim().slice(0, 30), domicilio: String(bt.domicilio || '').trim().slice(0, 120), localidad: String(bt.localidad || '').trim().slice(0, 80) });
-    const familiares = (Array.isArray(b.familiares) ? b.familiares : []).slice(0, 12).map((x, i) => Object.assign(persona(x), { id: String(x.id || `fam${i + 1}`).replace(/[^\w-]/g, '').slice(0, 40) || `fam${i + 1}`, vinculo: V.VINCULOS.includes(x.vinculo) ? x.vinculo : 'Otro' }));
+    const pais = limpio(bt.pais, 60) || V.PAIS_DEFECTO;
+    const provincia = limpio(bt.provincia, 80);
+    const t = Object.assign(limpiarPersona(bt), {
+      cuit: String(bt.cuit || '').replace(/\D/g, '').slice(0, 11), nacionalidad: limpio(bt.nacionalidad, 60), email: limpio(bt.email, 120), celular: limpio(bt.celular, 30),
+      domicilio: limpio(bt.domicilio, 120), localidad: limpio(bt.localidad, 80),
+      // En la Argentina, la provincia sale de la lista oficial (lo que no coincide queda vacío y el envío lo pide)
+      provincia: V.esArgentina(pais) ? (V.PROVINCIAS.find((x) => x.toLowerCase() === provincia.toLowerCase()) || '') : provincia,
+      codigoPostal: limpio(bt.codigoPostal, 16).replace(/\s+/g, '').toUpperCase().slice(0, 12), pais
+    });
+    const familiares = (Array.isArray(b.familiares) ? b.familiares : []).slice(0, 12).map((x, i) => Object.assign(limpiarPersona(x), { id: String(x.id || `fam${i + 1}`).replace(/[^\w-]/g, '').slice(0, 40) || `fam${i + 1}`, vinculo: V.VINCULOS.includes(x.vinculo) ? x.vinculo : 'Otro' }));
     const lab = b.laboral || {};
     const unidad = V.UNIDADES[b.unidad] ? b.unidad : 'care';
     const mods = V.UNIDADES[unidad].modalidades;
@@ -144,8 +160,43 @@
     return {
       unidad, modalidad: mods.includes(b.modalidad) ? b.modalidad : mods[0], planId: String(b.planId || ''), titular: t, familiares,
       laboral: { cuitEmpleador: String(lab.cuitEmpleador || '').replace(/\D/g, '').slice(0, 11), razonSocialEmpleador: String(lab.razonSocialEmpleador || '').slice(0, 120), aportePerCapita: Math.max(0, Number(lab.aportePerCapita) || 0), obraSocialActual: String(lab.obraSocialActual || '').slice(0, 120) },
-      ddjj, medioPago: String(b.medioPago || '').slice(0, 60)
+      ddjj, medioPago: String(b.medioPago || '').slice(0, 60), notasBroker: String(b.notasBroker || '').slice(0, 1000)
     };
+  }
+
+  /* Archivos: las mismas reglas que el servidor */
+  const MB = 1024 * 1024;
+  const MIME_VIDEO = { mp4: 'video/mp4', webm: 'video/webm', mkv: 'video/x-matroska', avi: 'video/x-msvideo', ogg: 'video/ogg', flv: 'video/x-flv', mpg: 'video/mpeg', wmv: 'video/x-ms-wmv' };
+  const nombreArchivo = (archivo, tipo) => String(archivo.name || tipo).replace(/[\\/\r\n"]/g, '_').slice(0, 160);
+  /**
+   * La videollamada del broker: solo video (se mira el contenido, no la extensión; un audio no pasa);
+   * la grabación de la auditoría: audio o video; el resto: PDF o foto (y si la lee la IA, no HEIC).
+   * Devuelve el tipo final del archivo.
+   */
+  async function reglasDemo(tipo, archivo) {
+    const T = V.TIPOS_DOC[tipo];
+    const mime = String(archivo.type || 'application/octet-stream').split(';')[0].trim().toLowerCase();
+    if (T.soloVideo) {
+      if (/^audio\//.test(mime)) throw falla('Es un audio: el broker solo puede subir videollamadas grabadas. Las auditorías telefónicas las hacen nuestras auditoras.', 400);
+      if (!/^video\//.test(mime) && mime !== 'application/octet-stream') throw falla(`Subí la videollamada grabada (${SALUD.medios.FORMATOS_VIDEO}).`, 400);
+      if (archivo.size > 600 * MB) throw falla('El archivo supera el máximo de 600 MB.', 413);
+      const md = SALUD.medios;
+      let a;
+      try { a = await md.analizar(md.lectorBlob(archivo), archivo.size); } catch (e) { throw falla('No se pudo leer el archivo: probá de nuevo.', 400); }
+      const v = md.veredicto(a, mime);
+      if (!v.ok) throw falla(v.motivo, 400);
+      return mime === 'application/octet-stream' ? MIME_VIDEO[a.formato] || 'video/mp4' : mime;
+    }
+    if (T.multimedia) {
+      if (!/^(audio|video)\//.test(mime)) throw falla('Subí la grabación en audio o video.', 400);
+      if (archivo.size > 600 * MB) throw falla('El archivo supera el máximo de 600 MB.', 413);
+      return mime;
+    }
+    if (/^(audio|video)\//.test(mime)) throw falla(`${T.nombre}: subí un PDF o una foto, no un audio ni un video.`, 400);
+    if (!/^(application\/pdf|image\/(jpeg|png|webp|heic|heif))$/.test(mime)) throw falla('Subí un PDF o una foto (JPG, PNG, WEBP o HEIC).', 400);
+    if (T.ia && /^image\/hei[cf]$/.test(mime)) throw falla('La IA no lee fotos HEIC: subila en JPG o PNG (en el iPhone: Ajustes › Cámara › Formatos › «Más compatible»).', 400);
+    if (archivo.size > 25 * MB) throw falla('El archivo supera el máximo de 25 MB.', 413);
+    return mime;
   }
 
   /* Lectura de documentos en la demostración: en el simulador de claude.ai, Claude lee la foto del DNI; si no, se simula */
@@ -156,7 +207,7 @@
     const cap = V.personasDe(f).length;
     const F = SALUD.calculos.fechas;
     if (tipo === 'dni_frente') return { dni: Number(V.dniNorm(t.dni) || 0).toLocaleString('es-AR'), apellido: String(t.apellido || '').toUpperCase(), nombre: String(t.nombre || '').toUpperCase(), sexo: t.sexo || '', nacionalidad: String(t.nacionalidad || '').toUpperCase(), nacimiento: fechaAR(t.nacimiento), vencimiento: fechaAR(F.sumarDias(hoy(), 900)), ejemplar: 'B' };
-    if (tipo === 'dni_dorso') return { cuil: V.formatoCuit(t.cuit), domicilio: [t.domicilio, t.localidad].filter(Boolean).join(', '), lugar_nacimiento: '' };
+    if (tipo === 'dni_dorso') return { cuil: V.formatoCuit(t.cuit), domicilio: [t.domicilio, t.localidad, t.provincia].filter(Boolean).join(', '), lugar_nacimiento: '' };
     if (tipo === 'codem') return { cuil: t.cuit, nombre: `${t.nombre} ${t.apellido}`, obra_social_codigo: '', obra_social_nombre: lab.obraSocialActual, empleador_cuit: lab.cuitEmpleador, grupo_familiar: (f.familiares || []).map((x) => ({ nombre: x.nombre, dni: x.dni, cuil: '', parentesco: x.vinculo })) };
     if (tipo === 'sabana') return { cuil: t.cuit, empleador_cuit: lab.cuitEmpleador, periodos: [1, 2, 3, 4, 5, 6].map((k) => ({ periodo: F.sumarMeses(F.periodo(hoy()), -k), remuneracion: 0, aporte_os: (lab.aportePerCapita * cap) * 0.4, contribucion_os: (lab.aportePerCapita * cap) * 0.6 })) };
     if (tipo === 'ddjj') return { firmada: true, patologias: V.patologiasDeclaradas(f).map((x) => x.que.split(':')[0]) };
@@ -168,11 +219,15 @@
     dni_frente: 'La imagen es el FRENTE de un DNI argentino. Leé los datos tal como aparecen impresos. Respondé solo con un objeto JSON con estas claves (texto; vacío si no se lee): dni, apellido, nombre, sexo (F, M o X), nacionalidad, nacimiento (como aparece), vencimiento (como aparece), ejemplar.',
     dni_dorso: 'La imagen es el DORSO de un DNI argentino. Leé los datos tal como aparecen impresos. Respondé solo con un objeto JSON con estas claves (texto; vacío si no se lee): cuil, domicilio, lugar_nacimiento.'
   };
-  async function leerDocumento(f, tipo, archivo) {
+  /** Claude lee la foto del DNI (simulador de claude.ai); devuelve null si no puede. */
+  async function leerDniConIA(tipo, archivo) {
     const cl = datos.claude;
-    if (PEDIDO_DNI[tipo] && cl && datos.ia && datos.ia.imagenes && /^image\//.test(archivo.type)) {
-      try { const x = await cl.sample.json(PEDIDO_DNI[tipo], { images: [archivo] }); if (x && typeof x === 'object') return { lectura: x, estado: 'leido', conIA: true }; } catch (e) { /* sigue con la simulada */ }
-    }
+    if (!(PEDIDO_DNI[tipo] && cl && datos.ia && datos.ia.imagenes && archivo && /^image\//.test(archivo.type))) return null;
+    try { const x = await cl.sample.json(PEDIDO_DNI[tipo], { images: [archivo] }); return x && typeof x === 'object' ? x : null; } catch (e) { return null; }
+  }
+  async function leerDocumento(f, tipo, archivo) {
+    const ia = await leerDniConIA(tipo, archivo);
+    if (ia) return { lectura: ia, estado: 'leido', conIA: true };
     const x = lecturaSimulada(f, tipo);
     return { lectura: x, estado: x ? 'leido' : 'sin_ia', conIA: false };
   }
@@ -180,15 +235,64 @@
     if (root.crypto && root.crypto.subtle && archivo.size < 200 * 1024 * 1024) return Array.from(new Uint8Array(await root.crypto.subtle.digest('SHA-256', await archivo.arrayBuffer()))).map((b) => b.toString(16).padStart(2, '0')).join('');
     return C.hex(C.sha256(`${archivo.name}:${archivo.size}:${archivo.lastModified}`));
   }
+
+  /* Archivos «en espera» (Ficha nueva o sección que se edita): quedan en este navegador hasta guardar */
+  const previosDemo = new Map();
+  const previoPublico = (p) => ({ id: p.id, tipo: p.tipo, nombre: p.nombre, mime: p.mime, tamano: p.tamano, sha256: p.sha256, subidoEn: p.subidoEn, estadoLectura: p.estadoLectura || '', lectura: p.lectura || null, leidoConIA: !!p.leidoConIA, lecturaDemo: !!p.lecturaDemo, simulada: !!p.simulada });
+  /** Adjunta a la Ficha los archivos en espera (todos o ninguno: primero controla cada uno), como el servidor. */
+  async function adjuntarDemo(f, ids) {
+    const elegidos = [...new Set(Array.isArray(ids) ? ids.map(String) : [])].slice(0, 40).map((id) => {
+      const p = previosDemo.get(id);
+      if (!p || p.usuarioId !== u().id) throw falla('Uno de los archivos ya no está disponible: volvé a subirlo.', 400);
+      if (esBroker() && !V.brokerPuedeSubir(f, p.tipo)) throw falla(`${V.TIPOS_DOC[p.tipo].nombre}: no corresponde a esta Ficha o no se puede agregar en esta etapa.`, 409);
+      return p;
+    });
+    const nuevos = [];
+    for (const p of elegidos) {
+      previosDemo.delete(p.id);
+      const T = V.TIPOS_DOC[p.tipo];
+      const d = { id: p.id, tipo: p.tipo, nombre: p.nombre, mime: p.mime, tamano: p.tamano, sha256: p.sha256, subidoPor: u().nombre || u().usuario, subidoPorId: u().id, subidoEn: p.subidoEn, interno: false };
+      // Lo diferido que llega después del envío (DNI de los familiares) no cambia lo que se firmó
+      if (T.diferido && f.estado !== 'borrador') d.diferido = true;
+      try { await datos.archivosLocales.guardar(`ficha:${d.id}`, p.archivo); } catch (e) { d.soloMetadatos = true; }
+      if (T.ia) {
+        // Lo que leyó la IA se conserva; lo simulado se congela con los datos de la Ficha guardada
+        if (p.estadoLectura && !p.simulada) Object.assign(d, { lectura: p.lectura, estadoLectura: p.estadoLectura, leidoConIA: !!p.leidoConIA, lecturaDemo: !p.leidoConIA });
+        else { const x = lecturaSimulada(f, p.tipo); Object.assign(d, { lectura: x, estadoLectura: x ? 'leido' : 'sin_ia', leidoConIA: false, lecturaDemo: true }); }
+      }
+      f.documentos.push(d);
+      if (UNICOS.includes(d.tipo)) reemplazar(f, d);
+      if (V.esPermanente(d)) d.permanente = true;
+      evento(f, 'Documento subido', `${T.nombre}: ${d.nombre}`);
+      nuevos.push(d);
+    }
+    return nuevos;
+  }
+
+  /**
+   * Estado 2: el contrato y la DDJJ salen solos apenas la Ficha llega a la firma del afiliado (como en el
+   * servidor). No se reenvían si ya hay un envío vigente para el mismo contenido, salvo que Auditoría lo pida.
+   */
+  function contratoDemo(f, { por = SISTEMA, forzar = false } = {}) {
+    if (f.estado !== 'firma_afiliado') return null;
+    const fa = f.firmaAfiliado;
+    if (!forzar && fa && fa.estado !== 'firmada' && Date.parse(fa.vence) > Date.now() && fa.hashFicha === V.hashFicha(db(), f)) return null;
+    const t = f.titular;
+    const canales = [t.celular ? 'whatsapp' : '', t.email ? 'email' : ''].filter(Boolean);
+    f.firmaAfiliado = { estado: 'enviada', enviadoEn: ahora(), enviadoPor: { id: por.id, nombre: por.nombre, usuario: por.usuario }, hashFicha: V.hashFicha(db(), f), canales, demo: true, documentos: [], vence: new Date(Date.now() + 72 * 3600000).toISOString() };
+    evento(f, 'Contrato y DDJJ enviados al afiliado', `${V.canalesTexto(canales) || 'enlace generado'} (demostración)`, false, por);
+    return { link: null, canales, documentos: [], demo: true };
+  }
   /** Estado 4: QR de ARCA al afiliado; el aviso de cambio de Clave Fiscal va solo si NO hubo autogestión. */
   function enviarQr(f, d) {
     const t = f.titular || {};
     const link = `${location.origin}/api/qr-arca/demo-${d.id}`;
     const msj = V.mensajeQrArca(f, { link, empresa: V.unidadDe(f).nombre });
     const canales = [t.celular ? 'whatsapp' : '', t.email ? 'email' : ''].filter(Boolean);
-    f.arca = Object.assign(f.arca || { autogestion: false }, { qr: { docId: d.id, sha256: d.sha256, subidoEn: d.subidoEn, enviadoEn: ahora(), enviadoPor: yo(), canales, conAvisoClave: msj.conAvisoClave, demo: true, mensaje: msj.texto } });
-    if (f.arca.clave) { f.arca.clave = null; f.arca.tieneClave = false; f.arca.purgadaEn = ahora(); evento(f, 'Clave Fiscal destruida', 'Gestión en ARCA terminada', true); }
-    evento(f, 'QR de ARCA enviado al afiliado', `${canales.join(' y ') || 'sin contacto'} (demostración)${msj.conAvisoClave ? ' · con el aviso para cambiar la Clave Fiscal' : ' · autogestión: sin aviso de Clave Fiscal'}`);
+    f.arca = Object.assign(f.arca || { autogestion: false }, { estado: 'finalizada', qr: { docId: d.id, sha256: d.sha256, subidoEn: d.subidoEn, enviadoEn: ahora(), enviadoPor: yo(), canales, conAvisoClave: msj.conAvisoClave, demo: true, mensaje: msj.texto } });
+    // Seguridad: terminada la gestión en ARCA, la Clave Fiscal cifrada se destruye
+    purgarClave(f, 'Gestión en ARCA terminada: se envió el QR');
+    evento(f, 'QR de ARCA enviado al afiliado', `${V.canalesTexto(canales) || 'sin contacto'} (demostración)${msj.conAvisoClave ? ' · con el aviso para cambiar la Clave Fiscal' : ' · autogestión: sin aviso de Clave Fiscal'}`);
     mover(f, 'por_aprobar', `QR de ARCA enviado${msj.conAvisoClave ? ' con el aviso de la Clave Fiscal' : ''}`);
     return { link, canales, conAvisoClave: msj.conAvisoClave, asunto: msj.asunto, texto: msj.texto };
   }
@@ -221,43 +325,105 @@
       if (V.enListaNegra(db(), V.identificadores(d)).length) throw falla('Alguno de estos datos no puede afiliarse. Consultá con Auditoría.', 403);
       const n = L('fichas').reduce((m, f) => Math.max(m, Number(String(f.numero).replace(/\D/g, '')) || 0), 0) + 1;
       const f = Object.assign({ id: nuevoId('fic'), numero: `FI-${String(n).padStart(6, '0')}`, estado: 'borrador', broker: yo(), documentos: [], historial: [], historialInterno: [], transiciones: [], creadoEn: ahora(), estadoDesde: ahora() }, d);
-      await aplicarArca(f, b.arca);
       evento(f, 'Ficha creada');
+      // El DNI y la documentación que se subieron en espera pasan a ser de la Ficha
+      await adjuntarDemo(f, b.previos);
       L('fichas').push(f);
-      return listo({ ficha: f });
-    },
-    async guardar(id, b) {
-      const f = ficha(id);
-      if (!f) throw falla('No existe esa Ficha.', 404);
-      if (f.estado !== 'borrador') throw falla('Una vez enviada, la Ficha no se puede editar: seguila en el tablero.', 409);
-      const d = datosDe(b);
-      if (V.enListaNegra(db(), V.identificadores(d)).length) throw falla('Alguno de estos datos no puede afiliarse. Consultá con Auditoría.', 403);
-      Object.assign(f, d, { actualizadoEn: ahora() });
-      await aplicarArca(f, b.arca);
       recalcular(f);
       return listo({ ficha: f });
     },
+    /** Edición del broker: en carga, o si la observaron antes de la aprobación médica (sin cambiar el plan). */
+    async guardar(id, b) {
+      const f = ficha(id);
+      if (!f) throw falla('No existe esa Ficha.', 404);
+      if (!propia(f) && datos.rol !== 'admin') throw falla('Solo el broker que la cargó la edita.', 403);
+      if (!V.brokerEditaDatos(f)) throw falla(f.estado === 'observada' ? 'La observación es posterior a la aprobación médica: los datos ya no se cambian. Subí lo que pidió Auditoría y reenviala.' : 'Una vez enviada, la Ficha no se puede editar: seguila en el tablero.', 409);
+      const d = datosDe(b);
+      const observada = f.estado === 'observada';
+      if (observada) {
+        // El plan no cambia en una corrección; lo que firmó el afiliado se conserva
+        Object.assign(d, { unidad: f.unidad, modalidad: f.modalidad, planId: f.planId });
+        if (f.ddjj && f.ddjj.afiliado) d.ddjj.afiliado = f.ddjj.afiliado;
+      }
+      if (V.enListaNegra(db(), V.identificadores(d)).length) throw falla('Alguno de estos datos no puede afiliarse. Consultá con Auditoría.', 403);
+      const antes = V.huellaPartes(f);
+      Object.assign(f, d, { actualizadoEn: ahora() });
+      const despues = V.huellaPartes(f);
+      if (observada && (antes.datos !== despues.datos || antes.ddjj !== despues.ddjj)) {
+        V.marcarCorreccion(f, antes, { ahora: ahora(), por: quien() });
+        evento(f, 'Datos corregidos tras la observación', [antes.datos !== despues.datos ? 'datos' : '', antes.ddjj !== despues.ddjj ? 'pre-auditoría de la DDJJ' : ''].filter(Boolean).join(' y '));
+      }
+      recalcular(f);
+      return listo({ ficha: f });
+    },
+    // Archivos en espera: el DNI se sube (y se lee) desde la Ficha nueva, sin guardar el borrador
+    async subirPrevio(tipo, archivo, onProgreso) {
+      if (!(esBroker() || datos.rol === 'admin')) throw falla('Cargan Fichas los brokers.', 403);
+      const T = V.TIPOS_DOC[tipo];
+      if (!T || T.interno || T.generado || /^evidencia/.test(tipo)) throw falla('Tipo de documento inválido.', 400);
+      if ([...previosDemo.values()].filter((p) => p.usuarioId === u().id).length >= 60) throw falla('Tenés muchos archivos sin guardar: guardá la Ficha o quitá alguno.', 429);
+      const mime = await reglasDemo(tipo, archivo);
+      if (onProgreso) onProgreso(0.3);
+      const p = { id: nuevoId('fdo'), usuarioId: u().id, tipo, nombre: nombreArchivo(archivo, tipo), mime, tamano: archivo.size, sha256: await sha256Archivo(archivo), subidoEn: ahora(), archivo };
+      if (onProgreso) onProgreso(0.6);
+      if (/^dni_(frente|dorso)$/.test(tipo)) {
+        const ia = await leerDniConIA(tipo, archivo);
+        // Sin IA, la lectura se simula con los datos del formulario (y se congela al guardar)
+        Object.assign(p, ia ? { estadoLectura: 'leido', lectura: ia, leidoConIA: true } : { estadoLectura: 'leido', lectura: null, lecturaDemo: true, simulada: true });
+      }
+      previosDemo.set(p.id, p);
+      if (onProgreso) onProgreso(1);
+      return previoPublico(p);
+    },
+    async previo(id) { const p = previosDemo.get(id); if (!p || p.usuarioId !== u().id) throw falla('Ese archivo ya no está en espera.', 404); return previoPublico(p); },
+    async quitarPrevio(id) { const p = previosDemo.get(id); if (p && p.usuarioId === u().id) previosDemo.delete(id); return { ok: true }; },
+    lecturaSimulada: (f, tipo) => lecturaSimulada(f, tipo),
+    /** «Guardar cambios» de la sección DNI o Documentación: adjunta lo que está en espera y quita lo marcado. */
+    async adjuntar(id, b) {
+      const f = ficha(id);
+      if (!f) throw falla('No existe esa Ficha.', 404);
+      if (!propia(f) && datos.rol !== 'admin') throw falla('Solo el broker que la cargó la edita.', 403);
+      exigir(f, ['borrador', 'observada'], 'Una vez enviada, la Ficha no se puede editar: seguila en el tablero.');
+      const quitar = [...new Set(Array.isArray(b.quitar) ? b.quitar.map(String) : [])].slice(0, 40);
+      if (quitar.length && f.estado !== 'borrador') throw falla('Solo se quitan documentos mientras la Ficha está en carga.', 403);
+      const qs = quitar.map((x) => {
+        const d = f.documentos.find((y) => y.id === x && !y.eliminado);
+        if (!d || d.interno) throw falla('Documento no encontrado.', 404);
+        if (V.esPermanente(d) || d.generado || d.permanente) throw falla('Este documento forma parte del legajo de la Ficha: no se puede borrar ni reemplazar.', 403);
+        return d;
+      });
+      const nuevos = await adjuntarDemo(f, b.ids);
+      qs.forEach((d) => Object.assign(d, { eliminado: true, eliminadoEn: ahora(), eliminadoPor: yo() }));
+      recalcular(f);
+      return listo({ agregados: nuevos.length, quitados: qs.length, ficha: f });
+    },
     async subir(id, tipo, archivo, onProgreso) {
       const f = ficha(id);
+      if (!f) throw falla('No existe esa Ficha.', 404);
       const T = V.TIPOS_DOC[tipo];
-      if (!f || !T || T.generado) throw falla('Tipo de documento inválido.', 400);
+      if (!T || T.generado || /^evidencia/.test(tipo)) throw falla('Tipo de documento inválido.', 400);
       if (esBroker()) {
+        if (!propia(f)) throw falla('No es tu Ficha.', 403);
         if (T.interno) throw falla('Ese documento lo sube Auditoría.', 403);
-        exigir(f, ['borrador', 'observada'], 'Solo se suben documentos mientras se carga o si Auditoría la observó.');
+        if (!V.brokerPuedeSubir(f, tipo)) throw falla(!V.subeBroker(f, tipo) ? 'Ese documento no corresponde a esta Ficha.' : (V.ESTADOS[f.estado] || {}).final ? 'La Ficha ya está cerrada.' : 'Solo se suben documentos mientras se carga o si Auditoría la observó. Después del envío, solo el DNI de los familiares.', 409);
       } else if (!audita()) throw falla('Solo Auditoría y Administración agregan documentos a una Ficha enviada.', 403);
-      else if (tipo === 'qr_arca') exigir(f, ['traspaso'], 'El QR de ARCA se carga en la etapa 4, después de la aprobación médica.');
-      else if (!['borrador', 'enviada', 'en_auditoria', 'auditoria_medica', 'observada', 'auditoria_telefonica', 'traspaso'].includes(f.estado)) throw falla('En esta etapa no se agregan documentos: cambiarían lo que ya se firmó.', 409);
-      const multimedia = /^(audio|video)\//.test(archivo.type);
-      if (T.multimedia && !multimedia) throw falla('Subí un audio o un video.', 400);
-      if (!multimedia && !/^(application\/pdf|image\/)/.test(archivo.type)) throw falla('Subí un PDF o una foto (JPG, PNG, WEBP o HEIC).', 400);
-      if (archivo.size > (multimedia ? 600 : 25) * 1024 * 1024) throw falla(`El archivo supera el máximo de ${multimedia ? 600 : 25} MB.`, 400);
+      else if (tipo === 'qr_arca') {
+        exigir(f, ['traspaso'], 'El QR de ARCA se carga en el Estado 4, después de la aprobación médica.');
+        const ea = V.estadoArca(f);
+        if (ea !== 'cargada') throw falla(ea === 'solicitada' ? 'El broker todavía no cargó la Clave Fiscal ni informó la autogestión.' : 'Primero pedile la Clave Fiscal al broker: «Solicitar Clave Fiscal».', 409);
+        const v = V.verificarCadena(db(), f, verificarFirmaDemo);
+        if (!v.valida) throw falla(`La cadena de firmas no es válida${v.faltan.length ? ` (faltan: ${v.faltan.join(', ')})` : ''}: revisala antes de enviar el QR.`, 409);
+      } else if (T.diferido) { if ((V.ESTADOS[f.estado] || {}).final) throw falla('La Ficha ya está cerrada.', 409); }
+      else if (['traspaso', 'clave_fiscal'].includes(f.estado) ? tipo !== 'comprobante_traspaso' : !['borrador', 'enviada', 'en_auditoria', 'auditoria_medica', 'observada', 'auditoria_telefonica'].includes(f.estado)) throw falla('En esta etapa no se agregan documentos: cambiarían lo que ya se firmó.', 409);
+      const mime = await reglasDemo(tipo, archivo);
       if (onProgreso) onProgreso(0.25);
-      const d = { id: nuevoId('fdo'), tipo, nombre: archivo.name, mime: archivo.type, tamano: archivo.size, sha256: await sha256Archivo(archivo), subidoPor: u().nombre || u().usuario, subidoEn: ahora(), interno: !!T.interno };
+      const d = { id: nuevoId('fdo'), tipo, nombre: nombreArchivo(archivo, tipo), mime, tamano: archivo.size, sha256: await sha256Archivo(archivo), subidoPor: u().nombre || u().usuario, subidoPorId: u().id, subidoEn: ahora(), interno: !!T.interno };
+      if (T.diferido && f.estado !== 'borrador') d.diferido = true;
       try { await datos.archivosLocales.guardar(`ficha:${d.id}`, archivo); } catch (e) { d.soloMetadatos = true; }
       if (onProgreso) onProgreso(0.55);
-      if (T.ia) { const r = await leerDocumento(f, tipo, archivo); d.lectura = r.lectura; d.estadoLectura = r.estado; d.lecturaDemo = !r.conIA; d.leidoConIA = r.conIA; }
+      if (T.ia) { const r = await leerDocumento(f, tipo, archivo); Object.assign(d, { lectura: r.lectura, estadoLectura: r.estado, lecturaDemo: !r.conIA, leidoConIA: r.conIA }); }
       f.documentos.push(d);
-      if (UNICOS.includes(tipo)) f.documentos.forEach((x) => { if (x !== d && x.tipo === tipo && V.vigente(x)) Object.assign(x, { vigente: false, reemplazadoPor: d.id, reemplazadoEn: ahora() }); });
+      if (UNICOS.includes(tipo)) reemplazar(f, d);
       if (V.esPermanente(d)) d.permanente = true;
       evento(f, 'Documento subido', `${T.nombre}: ${d.nombre}`, d.interno);
       recalcular(f);
@@ -268,27 +434,61 @@
     async quitarDoc(id, docId) {
       const f = ficha(id);
       const d = f && f.documentos.find((x) => x.id === docId && !x.eliminado);
-      if (!d) throw falla('Documento no encontrado.', 404);
+      if (!d || (esBroker() && d.interno)) throw falla('Documento no encontrado.', 404);
       if (V.esPermanente(d) || d.generado || d.permanente) { evento(f, 'Intento de borrar un documento del legajo', d.nombre, true); throw falla('Este documento forma parte del legajo de la Ficha: no se puede borrar ni reemplazar.', 403); }
-      if (f.estado !== 'borrador') throw falla('Solo se quitan documentos mientras la Ficha está en carga.', 403);
-      d.eliminado = true;
+      if (!(propia(f) && f.estado === 'borrador')) throw falla('Solo se quitan documentos mientras la Ficha está en carga.', 403);
+      Object.assign(d, { eliminado: true, eliminadoEn: ahora(), eliminadoPor: yo() });
       recalcular(f);
       return listo({ ok: true });
     },
     async urlDoc(id, docId) { try { const b = await datos.archivosLocales.leer(`ficha:${docId}`); return b ? URL.createObjectURL(b) : null; } catch (e) { return null; } },
+    /** Envío a Auditoría (y reenvío después de una observación). */
     async enviar(id) {
       const f = ficha(id);
+      if (!f) throw falla('No existe esa Ficha.', 404);
+      if (!propia(f) && datos.rol !== 'admin') throw falla('Envía la Ficha el broker que la cargó.', 403);
       exigir(f, ['borrador', 'observada'], 'La Ficha ya está en Auditoría.');
       recalcular(f);
       const p = V.validarEnvio(db(), f, hoy());
       if (p.length) throw falla(p[0], 400, { problemas: p });
-      if (f.estado === 'observada') { avisar(V.reenviar(f, quien())); evento(f, 'Reenviada con lo pedido'); } else {
+      if (f.estado === 'observada') {
+        // Adónde vuelve: si corrigió datos, al Estado 1; si cambió lo firmado, a firmar de nuevo; si no, al mismo paso
+        const r = V.destinoReenvio(db(), f, verificarFirmaDemo);
+        if (r.anular) {
+          const n = V.anularFirmas(db(), f, yo(), ahora());
+          if (n) evento(f, 'Firmas anuladas por la corrección', `${n} firma(s): ${r.motivo}`, true);
+        }
+        if (r.destino === 'en_auditoria' && f.auditoria && f.auditoria.resultado) f.auditoria = { observacion: f.auditoria.observacion || '', anterior: { auditora: f.auditoria.auditora, aprobadaEn: f.auditoria.aprobadaEn, hashDocumento: f.auditoria.hashDocumento } };
+        avisar(V.reenviar(f, quien(), { destino: r.destino, detalle: r.motivo || 'Reenviada con lo pedido' }));
+        evento(f, 'Reenviada con lo pedido', r.motivo);
+        contratoDemo(f);
+      } else {
         const aud = [{ id: 'demo-auditor', nombre: datos.DEMO_USUARIOS.auditor.nombre, turno: V.turnoDe() }, { id: 'demo-aud-tarde', nombre: 'Lic. Romina Sosa', turno: V.turnoDe() === 'manana' ? 'tarde' : 'manana' }];
         const a = V.asignar(db(), aud, ahora());
         mover(f, 'enviada', 'Ingresada');
         Object.assign(f, { enviadaEn: ahora(), turno: a.turno, asignadaA: a.auditor });
-        evento(f, 'Ingresada: enviada a Administración de Auditoría', `Turno ${V.TURNOS[a.turno]}${a.auditor ? ` · ${a.auditor.nombre}` : ''}`);
+        evento(f, 'Ingresada: enviada a Administración de Auditoría', `Turno ${V.TURNOS[a.turno]}`);
+        evento(f, 'Asignada por turno', a.auditor ? a.auditor.nombre : 'sin auditora del turno', true);
       }
+      return listo({ ficha: f });
+    },
+    /** Estado 4: el broker carga la Clave Fiscal que pidió Administración (o informa la autogestión del afiliado). */
+    async claveFiscal(id, b) {
+      const f = ficha(id);
+      if (!f) throw falla('No existe esa Ficha.', 404);
+      if (!propia(f) && datos.rol !== 'admin') throw falla('La Clave Fiscal la carga el broker de la Ficha.', 403);
+      const autogestion = !!(b && b.autogestion === true);
+      let cifrada = null;
+      if (!autogestion) {
+        const problema = V.validarClaveArca(b && b.clave);
+        if (problema) throw falla(problema, 400);
+      }
+      // Primero el control de etapa (no se cifra nada si no corresponde)
+      if (f.estado !== 'clave_fiscal' || V.estadoArca(f) !== 'solicitada') throw falla('Administración todavía no pidió la Clave Fiscal de esta Ficha (o ya la recibió).', 409);
+      if (!autogestion) cifrada = await cifrarDemo(String(b.clave), `arca:${f.id}`);
+      const aviso = V.cargarClave(f, quien(), { autogestion, cifrada, ahora: ahora() });
+      evento(f, autogestion ? 'Autogestión informada por el broker' : 'Clave Fiscal cargada', autogestion ? 'Autogestión realizada por el afiliado: no se manda el aviso de cambio de clave' : 'Guardada cifrada (AES-256-GCM)');
+      avisar(aviso);
       return listo({ ficha: f });
     },
     async verificarIdentidad(b) { const bl = V.enListaNegra(db(), V.identificadores({ titular: { cuit: b.cuit, dni: b.dni }, familiares: (b.dnis || []).map((x) => ({ dni: x })) })); return { bloqueado: bl.length > 0, mensaje: bl.length ? 'Alguno de estos datos no puede afiliarse. Consultá con Auditoría.' : '' }; },
@@ -296,14 +496,18 @@
       const f = ficha(id);
       if (!f) throw falla('No existe esa Ficha.', 404);
       if (esBroker()) throw falla('Esta acción es interna.', 403);
+      let firma = null;
       if (accion === 'tomar') {
         if (!audita()) throw falla('Solo Auditoría toma Fichas.', 403);
         exigir(f, ['enviada', 'en_auditoria']);
         if (f.estado === 'enviada') mover(f, 'en_auditoria', 'Tomada por Administración de Auditoría');
         Object.assign(f, { asignadaA: { id: u().id, nombre: u().nombre }, tomadaEn: ahora() });
-        evento(f, 'Tomada por Auditoría');
-      } else if (accion === 'predictamen') recalcular(f);
-      else if (accion === 'fase1' || accion === 'ingreso') {
+        evento(f, 'Tomada por Auditoría', '', true);
+      } else if (accion === 'predictamen') {
+        if (!audita() && !esMedico()) throw falla('Solo Auditoría.', 403);
+        recalcular(f);
+      } else if (accion === 'fase1' || accion === 'ingreso') {
+        // Estado 1: control de documentación y aportes → enrutamiento según el plan
         if (!audita()) throw falla('El control de documentación y aportes es de Administración de Auditoría.', 403);
         exigir(f, ['enviada', 'en_auditoria', 'auditoria_medica']);
         recalcular(f);
@@ -311,21 +515,30 @@
         else if (b.resultado === 'aprobar') {
           if (V.faltantes(f).length) throw falla(`Faltan documentos: ${V.faltantes(f).map((t) => V.TIPOS_DOC[t].nombre).join(', ')}.`, 400);
           if (f.preDictamen.alertas.some((x) => x.codigo === 'LISTA_NEGRA')) throw falla('Hay datos en la lista negra.', 409);
-          f.auditoria = Object.assign(f.auditoria || {}, { checklist: b.checklist || {}, auditora: yo(), resultado: 'aprobada', aprobadaEn: ahora() });
+          const ck = b.checklist || {};
+          const control = V.checklistIngreso(f);
+          const falta = control.filter(([k]) => ck[k] !== true);
+          if (falta.length) throw falla(`Para aprobar, tildá todo el control: ${falta.map((x) => x[1]).join(' · ')}.`, 400);
           if (f.estado === 'enviada') mover(f, 'en_auditoria', 'Tomada por Administración de Auditoría');
+          // Quién aprobó los papeles, cuándo y la huella de la Ficha que aprobó (trazabilidad del legajo)
+          f.auditoria = Object.assign(f.auditoria || {}, { checklist: control.reduce((a, [k]) => Object.assign(a, { [k]: true }), {}), auditora: yo(), resultado: 'aprobada', aprobadaEn: ahora() });
+          delete f.auditoria.anterior;
+          f.auditoria.hashDocumento = V.hashFicha(db(), f);
           mover(f, V.siguiente(f), 'Documentación y aportes controlados');
-          evento(f, 'Estado 1 aprobado', `Pasa a: ${V.ESTADOS[f.estado].nombre}`);
+          evento(f, 'Estado 1 aprobado', `Documentación aprobada · pasa a: ${V.ESTADOS[f.estado].nombre}`);
+          firma = contratoDemo(f);
         } else throw falla('Resultado inválido.', 400);
       } else if (accion === 'observar') {
         if (!(audita() || esMedico())) throw falla('Observan una Ficha Auditoría o el Médico Auditor.', 403);
         avisar(V.observar(db(), f, quien(), { motivoId: b.motivoId, comentario: b.comentario }));
         evento(f, 'Observada', f.observacion.motivo);
-      } else if (accion === 'rechazar') {
+      } else if (accion === 'rechazar' || accion === 'no-aprobar') {
         if (!(audita() || esMedico())) throw falla('Solo Auditoría o el Médico Auditor rechazan una Ficha.', 403);
-        if (b.confirmar !== 'RECHAZAR') throw falla('Para confirmar, escribí RECHAZAR.', 400);
+        if (!['RECHAZAR', 'NO APROBAR'].includes(b.confirmar)) throw falla('Para confirmar, escribí RECHAZAR.', 400);
         const r = V.rechazar(db(), f, quien(), { motivoId: b.motivoId, comentario: b.comentario, nuevoId });
         L('listaNegra').push(...r.entradas);
         avisar(r.aviso);
+        purgarClave(f, 'Ficha rechazada');
         evento(f, 'Rechazada', f.rechazo.motivo);
         evento(f, 'Lista negra', `${r.entradas.length} identificadores: ${r.entradas.map((x) => `${x.tipo} ${x.valor}`).join(', ')}`, true);
         return listo({ listaNegra: r.entradas, ficha: f });
@@ -334,27 +547,35 @@
         if (V.ESTADOS[f.estado].final) throw falla('La Ficha ya está cerrada.', 409);
         mover(f, 'desistida', String(b.motivo || '').slice(0, 300));
         f.cerradaEn = ahora();
-        evento(f, 'Desistida', b.motivo || '');
+        purgarClave(f, 'Ficha desistida');
+        evento(f, 'Desistida', String(b.motivo || '').slice(0, 300));
       } else if (accion === 'telefonica') {
+        // Estado 2: la valida una auditora, con su llamada grabada o con la videollamada que aportó el broker
         if (!audita()) throw falla('La auditoría telefónica es de Auditoría.', 403);
         exigir(f, ['auditoria_telefonica']);
-        const g = f.documentos.find((d) => d.id === b.grabacionId && d.tipo === 'grabacion_auditoria' && !d.eliminado);
-        if (!g) throw falla('Subí la grabación de la llamada o videollamada.', 400);
         const ck = b.checklist || {};
-        const PREG = ['identidad', 'plan', 'precio', 'ddjj', 'traspaso', 'grabacion'];
+        const PREG = V.GUION_TELEFONICA.map((x) => x[0]);
         if (b.resultado === 'conforme' && !PREG.every((k) => ck[k] === true)) throw falla('Para que sea conforme, tienen que estar todos los puntos del guion confirmados.', 400);
-        f.telefonica = { medio: b.medio === 'videollamada' ? 'videollamada' : 'telefono', fecha: ahora(), duracionSeg: Number(b.duracionSeg) || null, checklist: PREG.reduce((a2, k) => Object.assign(a2, { [k]: ck[k] === true }), {}), resultado: b.resultado === 'conforme' ? 'conforme' : 'no_conforme', notas: String(b.notas || '').slice(0, 1500), grabacionId: g.id, grabacionSha256: g.sha256, auditora: yo(), en: ahora() };
-        if (f.telefonica.resultado === 'conforme') mover(f, V.siguiente(f), 'Auditoría telefónica conforme');
+        let origen;
+        if (b.origen === 'broker') {
+          const v = f.documentos.find((d) => d.id === b.videoId && d.tipo === 'consentimiento' && V.vigente(d));
+          if (!v) throw falla('Elegí la videollamada que aportó el broker.', 400);
+          origen = { origen: 'broker', medio: 'videollamada', videoId: v.id, videoSha256: v.sha256, aportadaPor: { id: v.subidoPorId || (f.broker || {}).id || null, nombre: v.subidoPor || (f.broker || {}).nombre || '' } };
+        } else {
+          const g = f.documentos.find((d) => d.id === b.grabacionId && d.tipo === 'grabacion_auditoria' && !d.eliminado);
+          if (!g) throw falla('Subí la grabación de la llamada o videollamada.', 400);
+          origen = { origen: 'interna', medio: b.medio === 'videollamada' ? 'videollamada' : 'telefono', grabacionId: g.id, grabacionSha256: g.sha256 };
+        }
+        f.telefonica = Object.assign(origen, { fecha: ahora(), duracionSeg: Number(b.duracionSeg) || null, checklist: PREG.reduce((a2, k) => Object.assign(a2, { [k]: ck[k] === true }), {}), resultado: b.resultado === 'conforme' ? 'conforme' : 'no_conforme', notas: String(b.notas || '').slice(0, 1500), auditora: yo(), en: ahora() });
+        if (f.telefonica.resultado === 'conforme') mover(f, V.siguiente(f), origen.origen === 'broker' ? 'Videollamada del broker auditada: conforme' : 'Auditoría telefónica conforme');
         else avisar(V.observar(db(), f, quien(), { motivo: V.motivoPorCodigo(db(), 'telefonica_no_conforme'), comentario: b.comentarioBroker || '' }));
-        evento(f, 'Auditoría telefónica', f.telefonica.resultado === 'conforme' ? `Conforme · pasa a ${V.ESTADOS[f.estado].nombre}` : 'No conforme');
+        evento(f, 'Auditoría telefónica', `${origen.origen === 'broker' ? `Videollamada aportada por el broker (${origen.aportadaPor.nombre})` : 'Llamada de la auditora'} · ${f.telefonica.resultado === 'conforme' ? `conforme · pasa a ${V.ESTADOS[f.estado].nombre}` : 'no conforme'}`, true);
+        if (f.telefonica.resultado === 'conforme') firma = contratoDemo(f);
       } else if (accion === 'enviar-firma') {
+        // Salen solos al llegar a la firma; esto los reenvía
         if (!audita()) throw falla('Solo Auditoría envía el contrato y la DDJJ.', 403);
         exigir(f, ['firma_afiliado'], 'La Ficha no está esperando la firma del afiliado.');
-        const t = f.titular;
-        const canales = [t.celular ? 'whatsapp' : '', t.email ? 'email' : ''].filter(Boolean);
-        f.firmaAfiliado = { estado: 'enviada', enviadoEn: ahora(), enviadoPor: yo(), hashFicha: V.hashFicha(db(), f), canales, demo: true, documentos: [], vence: new Date(Date.now() + 72 * 3600000).toISOString() };
-        evento(f, 'Contrato y DDJJ enviados al afiliado', `${canales.join(' y ') || 'enlace generado'} (demostración)`);
-        return listo({ link: null, demo: true, canales });
+        return listo(contratoDemo(f, { por: yo(), forzar: true }));
       } else if (accion === 'firma-afiliado-demo') {
         exigir(f, ['firma_afiliado']);
         if (!f.firmaAfiliado) throw falla('Primero enviá el contrato y la DDJJ al afiliado.', 409);
@@ -375,7 +596,7 @@
         Object.assign(f.firmaAfiliado, { estado: 'firmada', firmadaEn: ahora(), hashEslabon: fr.hashEslabon });
         const dif = V.diferenciasDdjj(f);
         if (dif.length) evento(f, 'El afiliado cambió la DDJJ al firmar', dif.join('; '), true);
-        evento(f, 'Firmó el afiliado', `trazo de ${puntos.length} puntos (demostración)`);
+        evento(f, 'Firmó el afiliado', `trazo de ${puntos.length} puntos (demostración)`, false, { id: null, nombre: `${f.titular.nombre} ${f.titular.apellido}` });
         recalcular(f);
         mover(f, V.siguiente(f), 'Firmó el afiliado (contrato y DDJJ)');
       } else if (accion === 'firmar') {
@@ -385,7 +606,7 @@
         if (etapa === 'medico' && !esMedico()) throw falla('Esta aprobación corresponde al Médico Auditor (o al override del Administrador Principal).', 403);
         let evidencia;
         if (etapa === 'medico') {
-          if (!['apto', 'apto_preexistencias'].includes(b.dictamen)) throw falla('Elegí el dictamen: apto o apto con preexistencias.', 400);
+          if (!['apto', 'apto_preexistencias'].includes(b.dictamen)) throw falla('Elegí el dictamen: apto o apto con preexistencias. Las preexistencias no son motivo de rechazo (Ley 26.682, art. 10).', 400);
           evidencia = { dictamen: b.dictamen, notas: String(b.notas || '').slice(0, 1500) };
         } else evidencia = { revision: String(b.nota || '').slice(0, 500) || 'Papeles y llamada revisados', llamada: f.telefonica ? f.telefonica.resultado : 'no corresponde' };
         const fr = await firmaPersonal(f, etapa, String(b.pin || ''), evidencia, { cargo: etapa === 'medico' ? 'Médico Auditor' : 'Auditora' });
@@ -393,6 +614,7 @@
         const acc = etapa === 'medico' ? 'Aprobación del Médico Auditor (hash)' : 'Sello de la auditora (hash)';
         evento(f, acc, `huella ${fr.huella}`);
         mover(f, V.siguiente(f), acc);
+        return listo({ firma: fr, ficha: f });
       } else if (accion === 'override') {
         if (!esAdminPrincipal()) throw falla('El override lo hace solo el Administrador Principal.', 403);
         const m = V.validarOverride(f, quien(), { motivoId: b.motivoId });
@@ -402,16 +624,24 @@
         f.override = { motivo: evidencia.motivo, comentario, en: fr.firmadoEn, por: yo(), hash: fr.hashEslabon, huella: fr.huella };
         evento(f, 'Override gerencial: aprobó el Administrador Principal (hash)', `${m.texto}${comentario ? ` · ${comentario}` : ''}`);
         mover(f, V.siguiente(f), 'Override gerencial en lugar del Médico Auditor');
+        return listo({ firma: fr, ficha: f });
       } else if (accion === 'reiniciar-firmas') {
+        // Si el contenido cambió (la verificación lo muestra), las firmas se anulan (quedan en el legajo) y se vuelve a la primera etapa
         if (!(audita() || esMedico())) throw falla('Solo Auditoría.', 403);
-        exigir(f, ['firma_afiliado', 'firma_auditora', 'firma_medico', 'traspaso', 'por_aprobar']);
+        exigir(f, ['firma_afiliado', 'firma_auditora', 'firma_medico', 'traspaso', 'clave_fiscal', 'por_aprobar']);
+        if (f.override && !esAdminPrincipal()) throw falla('La aprobó el Administrador Principal (override): solo él reinicia esas firmas.', 403);
         if (String(b.motivo || '').trim().length < 5) throw falla('Explicá por qué se reinician las firmas.', 400);
-        L('firmasFicha').filter((x) => x.fichaId === f.id && x.estado !== 'anulada').forEach((x) => Object.assign(x, { estado: 'anulada', anuladaEn: ahora(), anuladaPor: yo() }));
-        f.firmaAfiliado = null;
-        if (f.ddjj) delete f.ddjj.afiliado;
-        delete f.override; delete f.medico;
+        V.anularFirmas(db(), f, yo(), ahora());
         mover(f, V.ESTADO_FIRMA[V.etapasFirma(f)[0]], 'Firmas reiniciadas');
-        evento(f, 'Firmas reiniciadas', b.motivo);
+        evento(f, 'Firmas reiniciadas', String(b.motivo).slice(0, 300), true);
+        firma = contratoDemo(f);
+      } else if (accion === 'solicitar-clave') {
+        // Estado 4: Administración pide la Clave Fiscal al broker (después del Médico Auditor o del override)
+        if (!audita()) throw falla('La Clave Fiscal la pide Administración.', 403);
+        const r = V.solicitarClave(f, quien(), { comentario: b.comentario, ahora: ahora() });
+        if (r.habiaClave) evento(f, 'Clave Fiscal destruida', 'Se volvió a pedir: la anterior se borró.', true);
+        evento(f, 'Clave Fiscal solicitada', f.arca.comentario || 'Completala en la Ficha: la Clave Fiscal de ARCA o la autogestión del afiliado.');
+        avisar(r.aviso);
       } else if (accion === 'aprobar') {
         if (!audita()) throw falla('El cierre definitivo es de Administración.', 403);
         exigir(f, ['por_aprobar'], 'La Ficha todavía no completó todas las etapas.');
@@ -420,18 +650,18 @@
         if (!v.valida) throw falla(`La cadena de firmas no es válida${v.faltan.length ? ` (faltan: ${v.faltan.join(', ')})` : ' (el documento cambió o una firma no verifica)'}.`, 409);
         if (V.modalidadDe(f).traspaso && !(f.arca && f.arca.qr && f.arca.qr.enviadoEn)) throw falla('Falta cargar y enviar el QR de ARCA.', 409);
         mover(f, 'aprobada', 'Cierre definitivo');
-        Object.assign(f, { aprobadaEn: ahora(), aprobadaPor: yo() });
+        Object.assign(f, { aprobadaEn: ahora(), aprobadaPor: yo(), hashCierre: v.hashActual });
         evento(f, 'Cierre definitivo', 'Alta en el padrón, credenciales y comisión');
         return listo({ ficha: f, evento: aprobarDemo(f) });
       } else throw falla('Acción desconocida.', 404);
-      return listo({ ficha: f });
+      return listo({ ficha: f, firma });
     },
     async verificar(id) { return V.verificarCadena(db(), ficha(id), verificarFirmaDemo); },
     async verClave(id, motivo) {
       const f = ficha(id);
       if (!audita()) throw falla('La Clave Fiscal la ve solo Administración.', 403);
       if (String(motivo || '').trim().length < 5) throw falla('Indicá para qué necesitás ver la Clave Fiscal.', 400);
-      if (!f.arca || !f.arca.clave) throw falla(f.arca && f.arca.purgadaEn ? 'La Clave Fiscal ya se destruyó (se envió el QR de ARCA).' : 'La Ficha no tiene Clave Fiscal guardada.', 404);
+      if (!f || !f.arca || !f.arca.clave) throw falla(f && f.arca && f.arca.purgadaEn ? 'La Clave Fiscal ya se destruyó.' : f && f.arca && f.arca.autogestion ? 'El afiliado hizo la autogestión: no hay Clave Fiscal.' : 'La Ficha no tiene Clave Fiscal guardada.', 404);
       const clave = await descifrarDemo(f.arca.clave, `arca:${f.id}`);
       evento(f, 'Clave Fiscal consultada', String(motivo).slice(0, 200), true);
       listo(null);
