@@ -1446,5 +1446,30 @@ COMMIT;
 SELECT 'audit log: ' || string_agg(f.numero || ' ' || t.de || ' -> ' || t.a || ' por ' || t.por_nombre || ' (' || t.por_rol
        || CASE WHEN t.por_id IS NULL THEN ', sin usuario' ELSE '' END || ')', '; ' ORDER BY t.id)
 FROM transiciones t JOIN fichas f ON f.id = t.ficha_id WHERE t.id > :ultimo_paso;
+\echo '61. Ninguna sala del chat se elimina, para nadie. Dirección crea el grupo «Recepción» (ok) y no borra ese grupo vacío, el'
+\echo '    grupo «Auditoría», el canal de broker1 ni todas las salas (deben fallar). El canal de broker1 no pasa a broker2, no se'
+\echo '    vuelve un grupo ni cambia de identificador (deben fallar); Dirección le cambia el nombre a su grupo y el contador de'
+\echo '    mensajes del canal avanza (ok). Comercial, con el usuario de la aplicación y permiso de borrado, tampoco borra el'
+\echo '    canal de broker2 (debe fallar). Quedan las cuatro salas (ok):'
+SET app.usuario_rol = 'admin'; SET app.usuario_id = '00000000-0000-0000-0000-00000000000a';
+INSERT INTO salas_chat (id, tipo, nombre, creado_por) VALUES ('grp_2', 'grupo', 'Recepción', '00000000-0000-0000-0000-00000000000a');
+DELETE FROM salas_chat WHERE id = 'grp_2';
+DELETE FROM salas_chat WHERE id = 'grp_1';
+DELETE FROM salas_chat WHERE id = 'brk_1';
+DELETE FROM salas_chat;
+UPDATE salas_chat SET broker_id = '00000000-0000-0000-0000-0000000000b2' WHERE id = 'brk_1';
+UPDATE salas_chat SET tipo = 'grupo', broker_id = NULL, nombre = 'Ex canal' WHERE id = 'brk_1';
+UPDATE salas_chat SET id = 'brk_x' WHERE id = 'brk_1';
+WITH c AS (UPDATE salas_chat SET nombre = 'Recepción y turnos' WHERE id = 'grp_2' RETURNING nombre)
+SELECT 'grupo renombrado: «' || nombre || '»' FROM c;
+WITH c AS (UPDATE salas_chat SET seq = seq + 1 WHERE id = 'brk_1' RETURNING seq)
+SELECT 'contador del canal de broker1: ' || seq FROM c;
+RESET app.usuario_rol; RESET app.usuario_id;
+GRANT DELETE ON salas_chat TO app_salud;
+BEGIN; SET LOCAL ROLE app_salud; SET LOCAL app.usuario_rol = 'comercial'; SET LOCAL app.usuario_id = '00000000-0000-0000-0000-0000000000c1';
+DELETE FROM salas_chat WHERE id = 'brk_2';
+COMMIT;
+SELECT 'salas: ' || string_agg(s.id || ' ' || s.tipo || coalesce(' «' || s.nombre || '»', '') || coalesce(' de ' || u.nombre, ''), ', ' ORDER BY s.id)
+FROM salas_chat s LEFT JOIN usuarios u ON u.id = s.broker_id;
 \set ON_ERROR_ROLLBACK off
 RESET app.usuario_rol; RESET app.usuario_id;

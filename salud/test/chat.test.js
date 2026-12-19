@@ -227,10 +227,15 @@ test('chat en tiempo real: presencia, mensajes, lecturas, grupos, permisos y adj
   assert.equal((await pedir(lucia, `/api/chat/archivos/${sub.data.adjunto.id}`)).status, 404);
   assert.equal((await pedir(lucia, `/api/chat/conversaciones/${grupoId}/mensajes`)).status, 404);
 
-  // Eliminar el grupo: el historial queda guardado aparte para auditoría
-  assert.equal((await pedir(admin, `/api/chat/grupos/${grupoId}`, { method: 'DELETE' })).status, 200);
-  await wa.esperar((m) => m.t === 'conversacion-eliminada' && m.id === grupoId);
-  assert.ok(fs.readdirSync(path.join(DATA, 'chat', 'eliminados')).some((f) => f.startsWith(grupoId)));
+  // Los grupos no se eliminan, para nadie (tampoco el Administrador Principal): el historial queda completo
+  const borrar = await pedir(admin, `/api/chat/grupos/${grupoId}`, { method: 'DELETE' });
+  assert.equal(borrar.status, 403);
+  assert.match(borrar.data.error, /no se eliminan/);
+  assert.ok((await pedir(admin, '/api/chat/grupos')).data.grupos.some((x) => x.id === grupoId), 'el grupo sigue en la lista');
+  assert.equal((await pedir(admin, `/api/chat/conversaciones/${grupoId}/mensajes`)).status, 200);
+  await new Promise((r) => setTimeout(r, 100));
+  assert.ok(!wa.eventos.some((m) => m.t === 'conversacion-eliminada' && m.id === grupoId), 'a nadie le llega la baja del grupo');
+  assert.ok(!fs.existsSync(path.join(DATA, 'chat', 'eliminados')), 'no se archiva ningún grupo');
 
   // El chat es inmutable: nadie elimina un mensaje, ni el propio recién escrito
   wa.mandar({ t: 'borrar', conv: dm, id: enviado.mensaje.id });
@@ -349,12 +354,18 @@ test('chat en tiempo real: presencia, mensajes, lecturas, grupos, permisos y adj
   assert.ok(tras.filter((m) => m.t === 'conversacion-eliminada').every((m) => m.id === reservadoId && !m.motivo));
   assert.ok(tras.filter((m) => m.t === 'usuarios').every((m) => m.usuarios.every((u) => [emp2Id, nucleo.EQUIPO.id, nucleo.BOT.id].includes(u.id))), 've el directorio del broker');
   assert.ok([401, 404].includes((await pedir(ce2, `/api/chat/conversaciones/${reservadoId}/mensajes`)).status), 'ni el historial del grupo');
-  // Defensa extra: si un broker figurara en un grupo, al eliminarlo tampoco recibe el nombre (el resto, sí)
+  // Defensa extra: si un broker figurara en un grupo, al quitarlo tampoco recibe el nombre del grupo
   chat._estado.convs.get(reservadoId).miembros.push({ userId: b1Id, rol: 'miembro' });
-  assert.equal((await pedir(admin, `/api/chat/grupos/${reservadoId}`, { method: 'DELETE' })).status, 200);
+  wb1.eventos.length = 0;
+  const sinBroker = await pedir(admin, `/api/chat/grupos/${reservadoId}`, { method: 'PUT', json: { nombre: 'Comité Reservado', miembros: [{ userId: adminId }] } });
+  assert.equal(sinBroker.status, 200);
   const salidaBroker = await wb1.esperar((m) => m.t === 'conversacion-eliminada' && m.id === reservadoId);
   assert.equal(salidaBroker.motivo, undefined);
-  assert.match((await wa.esperar((m) => m.t === 'conversacion-eliminada' && m.id === reservadoId)).motivo, /Comité Reservado/);
+  await new Promise((r) => setTimeout(r, 100));
+  assert.ok(!JSON.stringify(wb1.eventos).includes('Comité Reservado'), 'el broker no recibe el nombre del grupo');
+  // Y el grupo sigue: no se elimina, tampoco para el Administrador Principal
+  assert.equal((await pedir(admin, `/api/chat/grupos/${reservadoId}`, { method: 'DELETE' })).status, 403);
+  assert.ok(chat._estado.convs.has(reservadoId));
 
   [wc, wb1, wj, we2].forEach((w) => w.close());
   wa.close();

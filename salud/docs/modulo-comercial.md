@@ -1334,7 +1334,7 @@ CREATE TABLE salas_chat (
   CHECK ((tipo = 'broker') = (broker_id IS NOT NULL))
 );
 CREATE TABLE sala_miembros (
-  sala_id  text NOT NULL REFERENCES salas_chat ON DELETE CASCADE,
+  sala_id  text NOT NULL REFERENCES salas_chat,
   usuario_id uuid NOT NULL REFERENCES usuarios,
   rol      text NOT NULL DEFAULT 'miembro',          -- 'broker', 'equipo', 'admin'
   leido_seq bigint NOT NULL DEFAULT 0,               -- badge de no leídos = seq - leido_seq
@@ -1355,7 +1355,23 @@ BEGIN
   RETURN NEW;
 END $$ LANGUAGE plpgsql;
 CREATE TRIGGER miembro_valido BEFORE INSERT OR UPDATE ON sala_miembros FOR EACH ROW EXECUTE FUNCTION broker_aislado();
--- Los grupos los crea y edita solo el Administrador Principal: lo controla la API (en la base, solo los permisos de la tabla)
+-- Los grupos los crea y edita solo el Administrador Principal: lo controla la API (en la base, solo los permisos de la
+-- tabla). Ninguna sala se elimina, para nadie (tampoco Dirección ni el dueño de las tablas): un grupo de trabajo, un
+-- chat directo o el canal de un broker quedan con todo su historial. Tampoco cambian de identificador, de tipo ni de
+-- broker, así el canal de un broker no pasa a otro. El borrado frena por sentencia, como chat_inmutable (abajo).
+CREATE FUNCTION salas_permanentes() RETURNS trigger AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    RAISE EXCEPTION 'Las salas del chat no se eliminan: el historial queda completo';
+  END IF;
+  IF NEW.id <> OLD.id OR NEW.tipo <> OLD.tipo OR NEW.broker_id IS DISTINCT FROM OLD.broker_id THEN
+    RAISE EXCEPTION 'Una sala del chat no cambia de identificador, de tipo ni de broker';
+  END IF;
+  RETURN NEW;
+END $$ LANGUAGE plpgsql;
+CREATE TRIGGER salas_sin_eliminar BEFORE DELETE   ON salas_chat FOR EACH STATEMENT EXECUTE FUNCTION salas_permanentes();
+CREATE TRIGGER salas_estables     BEFORE UPDATE   ON salas_chat FOR EACH ROW       EXECUTE FUNCTION salas_permanentes();
+CREATE TRIGGER salas_sin_vaciar   BEFORE TRUNCATE ON salas_chat FOR EACH STATEMENT EXECUTE FUNCTION sin_vaciar();
 
 CREATE TABLE mensajes (
   id        uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -1414,7 +1430,12 @@ Las políticas del chat repiten `accesible()` (2.1) con el usuario de la aplicac
 **El chat es inmutable** (`chat_inmutable`), como en el servidor. Vale para todos: el autor, el equipo, el bot y el dueño de las tablas.
 - **Al escribir.** La fecha la pone la base (`creado_en`), mande lo que mande quien escribe.
 - **Sin edición ni borrado.** Ningún mensaje se edita ni se borra, tampoco el propio recién escrito: el `UPDATE` y el `DELETE` fallan siempre (`mensajes_inmutables`). Frenan por sentencia, también cuando las políticas no dejan ver ninguna fila. Por eso no hay políticas de `UPDATE` ni de `DELETE`.
-- **El historial queda completo.** Una sala con mensajes no se borra, y la tabla no se vacía (`mensajes_sin_vaciar`). En el servidor, eliminar un grupo guarda su historial completo aparte (`eliminados/`).
+- **El historial queda completo.** La tabla de mensajes no se vacía (`mensajes_sin_vaciar`).
+
+**Las salas son permanentes** (`salas_permanentes`), como en el servidor, donde ningún grupo se elimina.
+- **Sin borrado.** Ninguna sala se borra, para nadie: ni un grupo de trabajo vacío, ni un chat directo, ni el canal de un broker. Tampoco Dirección ni el dueño de las tablas. El `DELETE` frena por sentencia (`salas_sin_eliminar`) y la tabla no se vacía (`salas_sin_vaciar`).
+- **Sin cambio de dueño.** Una sala no cambia de identificador, de tipo ni de broker (`salas_estables`): el canal de un broker nunca pasa a otro ni se vuelve un grupo. El nombre de un grupo y su contador de mensajes sí cambian.
+- **Grupos eliminados antes de este cambio.** En el servidor siguen guardados en `eliminados/`, con todo su historial.
 
 ### 1.11 Envíos, eventos y destinos de la aprobación
 
@@ -2095,7 +2116,7 @@ El paso del código se habilita recién cuando abrió todos los documentos y com
 | Motivos | No se borran, se desactivan. |
 | Médico Auditor | El dictamen queda en su eslabón de la cadena: `apto` o `apto con preexistencias`. Las preexistencias no son motivo de rechazo (Ley 26.682, art. 10). |
 | Volver a firmar | Una firma no se borra nunca. Se anula la cadena entera y empieza otra: al reenviar una observada si cambió lo firmado, o con «Reiniciar firmas» (auditoría, el Médico Auditor o Dirección, con un motivo; si hubo override, solo Dirección). Las anuladas quedan con quién, cuándo y por qué. En SQL, si el reenvío tiene que anular lo decide el servidor (`destinoReenvio`), y la cadena completa la verifica el servidor al aprobar (`verificarCadena`), no la base. |
-| Chat | Inmutable: ningún mensaje se edita ni se elimina, para nadie. Los eliminados antes de este cambio siguen ocultos como «Mensaje eliminado». Dirección todavía puede eliminar un grupo entero, pero su historial completo se guarda en `eliminados/`. |
+| Chat | Inmutable: ningún mensaje se edita ni se elimina, para nadie. Los eliminados antes de este cambio siguen ocultos como «Mensaje eliminado». Los grupos tampoco se eliminan, ni siquiera Dirección: los que se eliminaron antes siguen guardados en `eliminados/`, con su historial completo. |
 | Comisiones | Las crea solo la aprobación de la Ficha y no se borran. Contable y Dirección solo las liquidan, de a un paso: de «a liquidar» a liquidada (con su factura en Gastos) y de liquidada a pagada. El monto no se toca. |
 | Audit log | En SQL, el nombre y el rol de quien hace cada cambio salen de `usuarios`, no de lo que manda el servidor. Si la sesión no coincide con un usuario activo de ese rol, el cambio no se hace. Solo el `sistema` sin usuario (por ejemplo, la firma del afiliado en la página pública) anota el nombre que manda. |
 | DNI en la demostración | Con el servidor lee Claude. En el simulador, lee el Claude de quien abre la página; si no lo permite, la lectura se simula con los datos tipeados. |
@@ -2124,6 +2145,7 @@ El paso del código se habilita recién cuando abrió todos los documentos y com
   - la sección que Auditoría deshabilita mientras el broker la edita (409, sin guardar nada) y el mismo aporte mínimo, que no se registra como cambio;
   - el DNI de los familiares que el equipo suma con la Ficha aprobada;
   - el chat inmutable: nadie elimina un mensaje, ni el propio recién escrito, y nadie recibe un aviso de borrado;
+  - los grupos del chat no se eliminan, ni siquiera el Administrador Principal: el grupo sigue con su historial, a nadie le llega la baja, y un broker que figurara en un grupo sale sin recibir su nombre;
   - las comisiones por la API general: nadie las crea, las borra ni les cambia el monto, y se liquidan de a un paso, sin volver atrás.
 - Esquema SQL: en una base vacía, `psql -f docs/sql/modulo-comercial.sql` y después `psql -f docs/sql/prueba-modulo-comercial.sql`. Cada caso de la prueba dice si tiene que fallar. Cubre:
   - un solo Administrador Principal;
@@ -2166,6 +2188,7 @@ El paso del código se habilita recién cuando abrió todos los documentos y com
   - `rol_broker` no ejecuta las funciones que corren como dueñas (`clave_guardada`, `integrante_existe`, `aporte_minimo`);
   - volver a firmar: la ronda sube de a una y con motivo, y la cadena nueva empieza de cero; el broker anula solo al reenviar, Comercial y el sistema no anulan, con override solo Dirección, y las anulaciones las anota solo la base;
   - el chat inmutable: nadie edita ni borra un mensaje (ni su autor, ni el equipo, ni el bot, ni el dueño de las tablas), y la fecha la pone la base;
+  - las salas del chat no se borran, para nadie (ni un grupo vacío, ni el canal de un broker, ni Dirección), y no cambian de identificador, de tipo ni de broker; el nombre de un grupo y su contador sí;
   - las comisiones: las crea solo la aprobación, nadie las borra, y Contable o Dirección las liquidan de a un paso sin tocar el monto (la fecha y quién liquidó los anota la base);
   - el audit log: el nombre y el rol salen de `usuarios`; con una sesión que no coincide (otro usuario, uno que no existe o dado de baja, una auditora sin usuario) el cambio no pasa, y el sistema necesita su nombre.
 - Demostración (sin servidor): abrí `index.html` y cambiá de rol con el selector de arriba. Las Fichas de ejemplo cubren cada estado.

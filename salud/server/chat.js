@@ -27,7 +27,8 @@
        adjuntos.json         datos de cada adjunto
        lecturas.json         hasta qué mensaje leyó cada persona
        preferencias.json     «No molestar» y última conexión
-       eliminados/           historial de grupos eliminados (para auditoría)
+       eliminados/           grupos eliminados antes de que el chat fuera inmutable (se
+                             conservan para auditoría; hoy ningún grupo se elimina)
    ========================================================================== */
 'use strict';
 
@@ -63,8 +64,7 @@ function crearChat(o) {
   const DIR = o.dir;
   const MSG_DIR = path.join(DIR, 'mensajes');
   const FILES = path.join(DIR, 'archivos');
-  const BORRADOS = path.join(DIR, 'eliminados');
-  [MSG_DIR, FILES, BORRADOS].forEach((d) => fs.mkdirSync(d, { recursive: true }));
+  [MSG_DIR, FILES].forEach((d) => fs.mkdirSync(d, { recursive: true }));
   const F = {
     convs: path.join(DIR, 'conversaciones.json'),
     adjuntos: path.join(DIR, 'adjuntos.json'),
@@ -594,18 +594,6 @@ function crearChat(o) {
     o.registrar(user, 'chat · modificación de grupo', { registro: `${existente.nombre}${agregados.length ? ` · +${agregados.length}` : ''}${quitados.length ? ` · −${quitados.length}` : ''}` });
     return existente;
   }
-  function eliminarGrupo(user, conv) {
-    convs.delete(conv.id);
-    guardarConvs();
-    const marca = new Date().toISOString().replace(/[:.]/g, '-');
-    try { if (fs.existsSync(archivoMensajes(conv.id))) fs.renameSync(archivoMensajes(conv.id), path.join(BORRADOS, `${safeId(conv.id)}-${marca}.jsonl`)); } catch (e) { console.error('[chat] mover historial:', e.message); }
-    writeJsonAtomic(path.join(BORRADOS, `${safeId(conv.id)}-${marca}.json`), Object.assign({}, conv, { eliminadoPor: user.id, eliminadoEn: new Date().toISOString() }));
-    cache.delete(conv.id);
-    Object.keys(lecturas).forEach((u) => { if (lecturas[u][conv.id] != null) delete lecturas[u][conv.id]; });
-    guardarLecturas();
-    conv.miembros.forEach((m) => avisarSalida(m.userId, conv, `Dirección eliminó el grupo «${conv.nombre}».`));
-    o.registrar(user, 'chat · baja de grupo', { registro: conv.nombre });
-  }
 
   /* ---------- Adjuntos ---------- */
   const adjuntoPublico = (a) => ({ id: a.id, nombre: a.nombre, mime: a.mime, clase: a.clase, tamano: a.tamano, duracion: a.duracion || null });
@@ -688,11 +676,12 @@ function crearChat(o) {
       try { return json(res, 201, { grupo: resumen(aplicarGrupo(user, b, null), user.id) }); } catch (e) { return fail(res, 400, e.message); }
     }
     const mGrupo = ruta.match(/^grupos\/([a-zA-Z0-9_-]+)$/);
-    if (mGrupo && (req.method === 'PUT' || req.method === 'DELETE')) {
-      if (!esAdmin) return fail(res, 403, `Solo el Administrador Principal puede ${req.method === 'PUT' ? 'editar' : 'eliminar'} grupos.`);
+    // Los grupos no se eliminan, para nadie (tampoco el Administrador Principal): el historial del chat queda completo
+    if (mGrupo && req.method === 'DELETE') return fail(res, 403, 'Los grupos no se eliminan: el historial del chat queda completo.');
+    if (mGrupo && req.method === 'PUT') {
+      if (!esAdmin) return fail(res, 403, 'Solo el Administrador Principal puede editar grupos.');
       const conv = convs.get(mGrupo[1]);
       if (!conv || conv.tipo !== 'grupo') return fail(res, 404, 'Grupo no encontrado.');
-      if (req.method === 'DELETE') { eliminarGrupo(user, conv); return json(res, 200, { ok: true }); }
       const b = await readJsonBody(req);
       try { return json(res, 200, { grupo: resumen(aplicarGrupo(user, b, conv), user.id) }); } catch (e) { return fail(res, 400, e.message); }
     }

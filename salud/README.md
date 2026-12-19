@@ -192,7 +192,7 @@ Detalle técnico:
   - 🟡 **No molestar**, que elige la persona, o **Ausente**, tras 10 minutos sin actividad;
   - 🔴 **Inactivo**, tras 60 minutos sin actividad, o **Desconectado**.
 - **Mensajes de texto, archivos** (PDF, planillas, documentos), **imágenes** (JPG, PNG) y **notas de voz** grabadas con el micrófono. Además: «escribiendo…», doble tilde de leído (en grupos, «leído por 3 de 5»), arrastrar o pegar archivos y sonido de aviso. Los mensajes no se editan ni se eliminan: el historial queda completo.
-- **Grupos de trabajo** (por ejemplo Credenciales, Autorizaciones, Recepción, Auditoría): los **crea, edita y elimina solo el Administrador Principal** (Dirección). En cada grupo, cada integrante puede leer y escribir o tener **solo lectura**. El resto de los usuarios ve sus grupos y participa.
+- **Grupos de trabajo** (por ejemplo Credenciales, Autorizaciones, Recepción, Auditoría): los **crea y edita solo el Administrador Principal** (Dirección). **Ningún grupo se elimina**, ni siquiera Dirección: su historial queda completo. En cada grupo, cada integrante puede leer y escribir o tener **solo lectura**. El resto de los usuarios ve sus grupos y participa.
 - **Brokers aislados:** cada broker ve un único chat, con «Equipo Comercial», y no ve empleados, grupos ni otros brokers. Comercial tiene un chat separado por broker. Cada cambio de estado de una Ficha llega solo a ese chat: Afiliado, CUIT, Nuevo Estado con su color y, si fue Observada o Rechazada, Motivo / Detalle.
 - **100 % interno.** Funciona por WebSocket en el mismo servidor. Mensajes, archivos y notas de voz quedan en la carpeta de datos de la empresa.
 - Detalle técnico (estructura de datos, burbuja arrastrable, presencia por WebSocket, protocolo y seguridad): [docs/chat-interno.md](docs/chat-interno.md).
@@ -238,7 +238,7 @@ En **Ventas**:
 - Comercial ve el embudo sin cargar Fichas.
 - La Lista Negra no se puede borrar.
 
-En el **chat interno** participan todos los roles. Solo Dirección (el Administrador Principal) crea, edita y elimina los grupos de trabajo.
+En el **chat interno** participan todos los roles. Solo Dirección (el Administrador Principal) crea y edita los grupos de trabajo, y ningún grupo se elimina.
 
 ## Instalación y uso
 

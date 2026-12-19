@@ -5,9 +5,10 @@
    y la demostración, para que las reglas sean exactamente las mismas:
    · Presencia: 🟢 activo · 🟡 no molestar (solo si la persona lo elige) ·
      🔴 inactivo (sin actividad) / desconectado.
-   · Permisos: crear, editar y eliminar grupos es exclusivo del
-     Administrador Principal (rol «admin», Dirección). En un grupo, cada
-     integrante es «miembro» (lee y escribe) o «lector» (solo lee).
+   · Permisos: crear y editar grupos es exclusivo del Administrador
+     Principal (rol «admin», Dirección). Ningún grupo se elimina, para
+     nadie: el historial queda completo. En un grupo, cada integrante es
+     «miembro» (lee y escribe) o «lector» (solo lee).
    · Brokers: aislamiento total. Cada broker tiene un único canal privado
      con el equipo Comercial y no ve a nadie más.
    · Validación de mensajes, grupos y archivos (tipo real por su firma, no

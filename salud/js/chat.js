@@ -11,7 +11,8 @@
      notas de voz grabadas con el micrófono.
    · Con el servidor: WebSocket propio (/api/chat/ws). En la demostración:
      todo queda en este navegador y las pestañas abiertas se hablan entre sí.
-   · Los grupos los crea, edita y elimina solo el Administrador Principal.
+   · Los grupos los crea y edita solo el Administrador Principal. Ningún grupo
+     se elimina, para nadie: el historial del chat queda completo.
    · Brokers (aislamiento total): el broker abre la burbuja y ve un único
      chat, con «Equipo Comercial»; no ve empleados, grupos ni otros brokers.
      Comercial y el Administrador Principal tienen la pestaña «Brokers», con
@@ -141,8 +142,7 @@
       async url(id) { return `/api/chat/archivos/${encodeURIComponent(id)}`; },
       grupos: {
         listar: () => datos.api('/api/chat/grupos').then((r) => r.grupos),
-        guardar: (id, g) => datos.api(id ? `/api/chat/grupos/${encodeURIComponent(id)}` : '/api/chat/grupos', { method: id ? 'PUT' : 'POST', json: g }),
-        eliminar: (id) => datos.api(`/api/chat/grupos/${encodeURIComponent(id)}`, { method: 'DELETE' })
+        guardar: (id, g) => datos.api(id ? `/api/chat/grupos/${encodeURIComponent(id)}` : '/api/chat/grupos', { method: id ? 'PUT' : 'POST', json: g })
       },
       cerrar() { cerrado = true; clearTimeout(espera); clearInterval(latidoApp); if (ws) ws.close(1000); }
     };
@@ -663,16 +663,8 @@
           guardar(d);
           emitir({ t: 'conversacion', convId: conv.id }, conv.miembros.map((m) => m.userId), d);
           return { grupo: resumen(d, conv) };
-        },
-        async eliminar(id) {
-          if (!N.puedeGestionarGrupos(yo.rol)) throw new Error('Solo el Administrador Principal puede eliminar grupos.');
-          const d = db(); const conv = d.convs[id];
-          if (!conv) return { ok: true };
-          delete d.convs[id]; delete d.mensajes[id];
-          guardar(d);
-          emitir({ t: 'conversacion-eliminada', id, motivo: `Dirección eliminó el grupo «${conv.nombre}».` }, conv.miembros.map((m) => m.userId));
-          return { ok: true };
         }
+        // Los grupos no se eliminan (tampoco en la demostración): el historial del chat queda completo
       },
       cerrar() {
         despedirse();
@@ -1514,7 +1506,7 @@
     grupos.sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
     ui.modal({
       title: 'Grupos de trabajo del chat',
-      sub: 'Solo el Administrador Principal crea, edita y elimina grupos. El resto de los usuarios ve los grupos que integra y participa.',
+      sub: 'Solo el Administrador Principal crea y edita grupos. Los grupos no se eliminan: su historial queda completo. El resto de los usuarios ve los grupos que integra y participa.',
       size: 'wide',
       noFooter: true,
       body: `<div class="chat-adm">
@@ -1524,22 +1516,15 @@
           <div><strong>${esc(g.nombre)}</strong><small>${esc(g.descripcion || 'Sin descripción')}</small><small>${g.miembros.length} integrantes${g.miembros.some((m) => m.rol === 'lector') ? ` · ${g.miembros.filter((m) => m.rol === 'lector').length} solo lectura` : ''} · ${g.mensajes || 0} mensajes</small></div>
           <span class="chat-adm-caras">${g.miembros.slice(0, 5).map((m) => avatar(m.userId, 'is-xs')).join('')}${g.miembros.length > 5 ? `<span class="chat-adm-mas">+${g.miembros.length - 5}</span>` : ''}</span>
           <button type="button" class="btn btn-icon btn-sm btn-ghost" data-g="editar" data-id="${esc(g.id)}" title="Editar" aria-label="Editar ${esc(g.nombre)}">${icon('edit', 'i-sm')}</button>
-          <button type="button" class="btn btn-icon btn-sm btn-ghost" data-g="eliminar" data-id="${esc(g.id)}" title="Eliminar" aria-label="Eliminar ${esc(g.nombre)}">${icon('trash', 'i-sm')}</button>
         </li>`).join('')}</ul>` : `<div class="empty">${icon('users')}<p>Todavía no hay grupos. Creá el primero: por ejemplo Credenciales, Autorizaciones, Recepción o Auditoría.</p></div>`}
       </div>`,
       onMount(d) {
-        d.querySelector('.chat-adm').addEventListener('click', async (e) => {
+        d.querySelector('.chat-adm').addEventListener('click', (e) => {
           const b = e.target.closest('[data-g]');
           if (!b) return;
           const g = grupos.find((x) => x.id === b.dataset.id);
           if (b.dataset.g === 'nuevo') formGrupo(null);
           if (b.dataset.g === 'editar') formGrupo(g);
-          if (b.dataset.g === 'eliminar') {
-            const ok = await ui.confirm({ title: `Eliminar el grupo «${g.nombre}»`, message: `Deja de aparecer para sus ${g.miembros.length} integrantes. El historial queda guardado en el servidor por si hace falta para una auditoría.`, confirmLabel: 'Eliminar grupo', danger: true });
-            if (!ok) { administrarGrupos(); return; }
-            try { await E.t.grupos.eliminar(g.id); ui.toast(`Grupo «${g.nombre}» eliminado.`); } catch (err) { ui.toast(err.message, 'warn'); }
-            administrarGrupos();
-          }
         });
       }
     });

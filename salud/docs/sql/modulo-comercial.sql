@@ -1141,7 +1141,7 @@ CREATE TABLE salas_chat (
   CHECK ((tipo = 'broker') = (broker_id IS NOT NULL))
 );
 CREATE TABLE sala_miembros (
-  sala_id  text NOT NULL REFERENCES salas_chat ON DELETE CASCADE,
+  sala_id  text NOT NULL REFERENCES salas_chat,
   usuario_id uuid NOT NULL REFERENCES usuarios,
   rol      text NOT NULL DEFAULT 'miembro',          -- 'broker', 'equipo', 'admin'
   leido_seq bigint NOT NULL DEFAULT 0,               -- badge de no leídos = seq - leido_seq
@@ -1162,7 +1162,23 @@ BEGIN
   RETURN NEW;
 END $$ LANGUAGE plpgsql;
 CREATE TRIGGER miembro_valido BEFORE INSERT OR UPDATE ON sala_miembros FOR EACH ROW EXECUTE FUNCTION broker_aislado();
--- Los grupos los crea y edita solo el Administrador Principal: lo controla la API (en la base, solo los permisos de la tabla)
+-- Los grupos los crea y edita solo el Administrador Principal: lo controla la API (en la base, solo los permisos de la
+-- tabla). Ninguna sala se elimina, para nadie (tampoco Dirección ni el dueño de las tablas): un grupo de trabajo, un
+-- chat directo o el canal de un broker quedan con todo su historial. Tampoco cambian de identificador, de tipo ni de
+-- broker, así el canal de un broker no pasa a otro. El borrado frena por sentencia, como chat_inmutable (abajo).
+CREATE FUNCTION salas_permanentes() RETURNS trigger AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    RAISE EXCEPTION 'Las salas del chat no se eliminan: el historial queda completo';
+  END IF;
+  IF NEW.id <> OLD.id OR NEW.tipo <> OLD.tipo OR NEW.broker_id IS DISTINCT FROM OLD.broker_id THEN
+    RAISE EXCEPTION 'Una sala del chat no cambia de identificador, de tipo ni de broker';
+  END IF;
+  RETURN NEW;
+END $$ LANGUAGE plpgsql;
+CREATE TRIGGER salas_sin_eliminar BEFORE DELETE   ON salas_chat FOR EACH STATEMENT EXECUTE FUNCTION salas_permanentes();
+CREATE TRIGGER salas_estables     BEFORE UPDATE   ON salas_chat FOR EACH ROW       EXECUTE FUNCTION salas_permanentes();
+CREATE TRIGGER salas_sin_vaciar   BEFORE TRUNCATE ON salas_chat FOR EACH STATEMENT EXECUTE FUNCTION sin_vaciar();
 
 CREATE TABLE mensajes (
   id        uuid PRIMARY KEY DEFAULT gen_random_uuid(),

@@ -34,15 +34,15 @@ El sistema guarda todo en archivos JSON con escritura atómica. El chat sigue el
 | `adjuntos.json` | Nombre, tipo real, tamaño, duración (audio), SHA-256, quién lo subió, a qué conversación pertenece | `chat_adjuntos` |
 | `lecturas.json` | Hasta qué mensaje leyó cada persona en cada conversación | `chat_integrantes.leido_hasta` |
 | `preferencias.json` | «No molestar» y última conexión de cada persona | `chat_preferencias` |
-| `eliminados/` | Historial y datos de los grupos que se eliminaron, para auditoría | baja lógica |
+| `eliminados/` | Solo en instalaciones anteriores: los grupos que se eliminaron antes de que el chat fuera inmutable, con todo su historial. Hoy ningún grupo se elimina | — |
 
-Las altas, cambios y bajas de grupos quedan además en el **registro de actividad** del sistema (`actividad.jsonl`).
+Las altas y los cambios de grupos quedan además en el **registro de actividad** del sistema (`actividad.jsonl`). Los grupos no se eliminan.
 
 ### Recomendada para crecer (PostgreSQL)
 
 El modelo de arriba pasa uno a uno a tablas. Los **roles y permisos** viven en dos niveles:
 
-- **En el sistema:** `usuarios.rol = 'admin'` es el **Administrador Principal**. Es el único que crea, edita y elimina grupos.
+- **En el sistema:** `usuarios.rol = 'admin'` es el **Administrador Principal**. Es el único que crea y edita grupos. Ningún grupo se elimina, para nadie: el historial queda completo.
 - **En cada grupo:** `chat_integrantes.rol` vale `miembro`, que lee y escribe, o `lector`, que solo lee. El rol `lector` sirve para grupos de avisos.
 
 ```sql
@@ -58,16 +58,16 @@ CREATE TABLE chat_conversaciones (
   creado_por      text REFERENCES usuarios (id),
   creado_en       timestamptz NOT NULL DEFAULT now(),
   actualizado_en  timestamptz,
-  eliminado_en    timestamptz,                      -- baja lógica: el historial se conserva
-  eliminado_por   text REFERENCES usuarios (id),
   CHECK (tipo = 'directo' OR nombre IS NOT NULL)
 );
+-- Ninguna conversación se borra, para nadie: sin políticas de DELETE y un trigger que lo frena para todos (como
+-- salas_permanentes en docs/sql/modulo-comercial.sql).
 CREATE UNIQUE INDEX chat_grupo_nombre_unico ON chat_conversaciones (lower(nombre))
-  WHERE tipo = 'grupo' AND eliminado_en IS NULL;
+  WHERE tipo = 'grupo';
 
 -- Integrantes, su permiso dentro del grupo y hasta dónde leyeron
 CREATE TABLE chat_integrantes (
-  conversacion_id text NOT NULL REFERENCES chat_conversaciones (id) ON DELETE CASCADE,
+  conversacion_id text NOT NULL REFERENCES chat_conversaciones (id),
   usuario_id      text NOT NULL REFERENCES usuarios (id),
   rol             text NOT NULL DEFAULT 'miembro' CHECK (rol IN ('miembro', 'lector')),
   leido_hasta     bigint NOT NULL DEFAULT 0,        -- seq del último mensaje leído
@@ -124,7 +124,7 @@ Consultas frecuentes:
 -- Lista de chats de una persona, con «sin leer»
 SELECT c.*, c.seq - i.leido_hasta AS no_leidos
 FROM chat_integrantes i JOIN chat_conversaciones c ON c.id = i.conversacion_id
-WHERE i.usuario_id = $1 AND c.eliminado_en IS NULL
+WHERE i.usuario_id = $1
 ORDER BY c.actualizado_en DESC;
 
 -- Página del historial (50 mensajes antes de un seq)
@@ -144,7 +144,7 @@ UPDATE chat_integrantes SET leido_hasta = $seq WHERE conversacion_id = $1 AND us
 
 - Solo los integrantes de una conversación pueden leerla, escribir en ella o descargar sus archivos. El administrador tampoco lee chats ajenos.
 - Un `lector` no escribe.
-- Solo el rol `admin` puede crear, editar o eliminar grupos.
+- Solo el rol `admin` puede crear y editar grupos. Ningún grupo se elimina, ni siquiera el Administrador Principal: el historial queda completo.
 - Ningún mensaje se edita ni se elimina, ni siquiera el propio recién escrito: el historial queda completo.
 
 ---
@@ -353,7 +353,8 @@ Las partes clave:
 | `POST /api/chat/archivos?nombre=&duracion=` | todos | Subir un adjunto o una nota de voz. Devuelve el `id` que se envía en el mensaje |
 | `GET /api/chat/archivos/:id` | integrantes | Ver o descargar. Admite rangos de bytes, que Safari necesita para el audio |
 | `GET /api/chat/grupos` | Administrador Principal | Todos los grupos, con sus integrantes |
-| `POST /api/chat/grupos` · `PUT /api/chat/grupos/:id` · `DELETE /api/chat/grupos/:id` | Administrador Principal | Crear, editar y eliminar grupos |
+| `POST /api/chat/grupos` · `PUT /api/chat/grupos/:id` | Administrador Principal | Crear y editar grupos |
+| `DELETE /api/chat/grupos/:id` | nadie | Responde 403: los grupos no se eliminan |
 
 ### Escalar
 
@@ -411,7 +412,7 @@ El esquema SQL de las salas, con el trigger que impide que un broker integre otr
   - Se sirven con `nosniff` y con una CSP `sandbox`, así que un archivo nunca puede ejecutar código dentro del sistema.
 - **Límites de uso.** Hasta 40 mensajes cada 20 segundos y 80 archivos por hora por persona. Cada mensaje del WebSocket ocupa como máximo 64 KB, y cada persona puede tener hasta 12 pestañas conectadas a la vez.
 - **Navegador.** El micrófono queda permitido solo para las páginas del sistema (`Permissions-Policy: microphone=(self)`). Los textos se escapan y los enlaces se abren con `rel="noopener noreferrer"`.
-- **Auditoría.** Las altas, cambios y bajas de grupos quedan en el registro de actividad. Los mensajes no se editan ni se eliminan, así que el historial queda completo. Los que se eliminaron antes de este cambio siguen ocultos como «Mensaje eliminado», con el original en el historial del servidor. Los grupos eliminados se mueven a `eliminados/` con todo su historial.
+- **Auditoría.** Las altas y los cambios de grupos quedan en el registro de actividad. Los mensajes no se editan ni se eliminan, así que el historial queda completo. Los que se eliminaron antes de este cambio siguen ocultos como «Mensaje eliminado», con el original en el historial del servidor. Ningún grupo se elimina, para nadie; los que se eliminaron antes de este cambio siguen en `eliminados/` con todo su historial.
 
 ## Demostración (sin servidor)
 
