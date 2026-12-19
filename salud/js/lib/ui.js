@@ -277,8 +277,9 @@
       .map((t) => `<a class="tab${t.id === active ? ' is-active' : ''}" role="tab" aria-selected="${t.id === active}" href="${t.href}">${esc(t.label)}${t.n != null ? ` <span class="n">${t.n}</span>` : ''}</a>`)
       .join('')}</nav>`;
 
-  ui.kpi = ({ label, value, hint = '', ic = 'pulse', tone = '' }) =>
-    `<div class="pcard kpi${tone ? ` tone-${tone}` : ''}">
+  ui.kpi = ({ label, value, hint = '', ic = 'pulse', tone = '', info = '' }) =>
+    `<div class="pcard kpi${tone ? ` tone-${tone}` : ''}${info ? ' con-info' : ''}">
+       ${info ? `<button type="button" class="kpi-info" aria-label="Qué significa «${esc(label)}»" aria-expanded="false" data-kpi-info="${esc(info)}">i</button>` : ''}
        <div class="kpi-label">${icon(ic, 'i-sm')} ${esc(label)}</div>
        <div class="kpi-value">${value}</div>
        ${hint ? `<div class="kpi-hint">${hint}</div>` : ''}
@@ -320,6 +321,78 @@
     if (tip && e.target.closest('[data-tip]')) tip.hidden = true;
   });
   root.addEventListener('scroll', () => { if (tip) tip.hidden = true; }, { passive: true, capture: true });
+
+  /* ---------- Ayuda «i» de las tarjetas de indicadores ---------- */
+  // Se abre al pasar el mouse o con un clic o toque (también Enter o Espacio). Se cierra con otro clic,
+  // con Escape, al tocar afuera o al desplazar la página. Vive en una región que los lectores de pantalla anuncian.
+  let ayudaRegion = null;
+  let ayudaBtn = null;
+  let ayudaFija = false;
+  function regionAyuda() {
+    if (!ayudaRegion && doc.body) {
+      ayudaRegion = doc.createElement('div');
+      ayudaRegion.className = 'kpi-pop-region';
+      ayudaRegion.setAttribute('role', 'status');
+      doc.body.appendChild(ayudaRegion);
+    }
+    return ayudaRegion;
+  }
+  if (doc.body) regionAyuda(); else doc.addEventListener('DOMContentLoaded', regionAyuda);
+  function cerrarAyuda(devolverFoco) {
+    if (!ayudaBtn) return;
+    const b = ayudaBtn;
+    ayudaBtn = null;
+    ayudaFija = false;
+    b.setAttribute('aria-expanded', 'false');
+    if (ayudaRegion) ayudaRegion.textContent = '';
+    if (devolverFoco && doc.contains(b)) b.focus();
+  }
+  function abrirAyuda(b, fija) {
+    const reg = regionAyuda();
+    if (!reg) return;
+    if (ayudaBtn && ayudaBtn !== b) ayudaBtn.setAttribute('aria-expanded', 'false');
+    ayudaBtn = b;
+    ayudaFija = fija;
+    b.setAttribute('aria-expanded', 'true');
+    reg.textContent = '';
+    const pop = doc.createElement('div');
+    pop.className = 'kpi-pop';
+    pop.textContent = b.dataset.kpiInfo;
+    reg.appendChild(pop);
+    // Debajo del botón, alineada a su borde derecho y siempre dentro de la pantalla (arriba si abajo no entra)
+    const r = b.getBoundingClientRect();
+    const m = 12;
+    const w = pop.offsetWidth;
+    const alto = pop.offsetHeight;
+    const left = Math.max(m, Math.min(r.right - w, root.innerWidth - m - w));
+    let top = r.bottom + 10;
+    const arriba = top + alto > root.innerHeight - m && r.top - 10 - alto >= m;
+    if (arriba) top = r.top - 10 - alto;
+    pop.classList.toggle('is-arriba', arriba);
+    pop.style.left = `${left}px`;
+    pop.style.top = `${top}px`;
+    pop.style.setProperty('--flecha', `${Math.min(Math.max(r.left + r.width / 2 - left, 14), w - 14)}px`);
+  }
+  doc.addEventListener('click', (e) => {
+    const b = e.target.closest('.kpi-info');
+    if (b) {
+      e.preventDefault();
+      if (b === ayudaBtn && ayudaFija) cerrarAyuda(false);
+      else abrirAyuda(b, true);
+      return;
+    }
+    if (ayudaBtn && !e.target.closest('.kpi-pop')) cerrarAyuda(false);
+  });
+  doc.addEventListener('pointerover', (e) => {
+    if (e.pointerType !== 'mouse') return;
+    const b = e.target.closest('.kpi-info');
+    if (b) { if (b !== ayudaBtn) abrirAyuda(b, false); return; }
+    if (ayudaBtn && !ayudaFija) cerrarAyuda(false);
+  });
+  doc.addEventListener('keydown', (e) => { if (e.key === 'Escape' && ayudaBtn) cerrarAyuda(true); });
+  root.addEventListener('scroll', () => cerrarAyuda(false), { passive: true, capture: true });
+  root.addEventListener('resize', () => cerrarAyuda(false));
+  root.addEventListener('hashchange', () => cerrarAyuda(false));
 
   SALUD.ui = ui;
 })(window);

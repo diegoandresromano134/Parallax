@@ -192,7 +192,10 @@
       lectura: ['comercial'],
       escritura: true,
       configuracion: false,
-      firmaAuditoria: true
+      firmaAuditoria: true,
+      // Entra directo a la bandeja; el CRM y las credenciales no están en su menú
+      inicio: 'fichas',
+      ocultar: ['crm', 'credenciales']
     },
     comercial: {
       nombre: 'Comercial y ventas',
@@ -200,7 +203,8 @@
       modulos: ['comercial', 'ventas'],
       lectura: ['ventas'],
       escritura: true,
-      configuracion: false
+      configuracion: false,
+      inicio: 'crm' // entra directo al CRM
     },
     consulta: {
       nombre: 'Solo lectura',

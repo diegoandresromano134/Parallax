@@ -67,7 +67,7 @@ test('enrutamiento condicional: Directo sin llamada ni traspaso; Único sin firm
   assert.deepEqual(paso('directo'), ['firma_afiliado', 'firma_auditora', 'firma_medico', 'por_aprobar', 'aprobada']);
   assert.deepEqual(paso('hibrido'), ['auditoria_telefonica', 'firma_afiliado', 'firma_auditora', 'firma_medico', 'traspaso', 'por_aprobar', 'aprobada']);
   assert.deepEqual(paso('unico'), ['auditoria_telefonica', 'firma_auditora', 'firma_medico', 'traspaso', 'por_aprobar', 'aprobada']);
-  assert.deepEqual(paso('pmo'), paso('hibrido'), 'Celsius y MIC (PMO): llamada, Contrato PMO y DDJJ, y QR de ARCA');
+  assert.deepEqual(paso('pmo'), paso('hibrido'), 'Celius y MyC (PMO): llamada, Contrato PMO y DDJJ, y QR de ARCA');
   assert.deepEqual(V.fasesDe(fichaBase({ modalidad: 'directo' })).map((x) => x.id), ['carga', 'ingreso', 'enrutamiento', 'medica', 'cierre']);
   // Documentación: obligatoria para enviar a auditoría vs. opcional / diferida
   assert.deepEqual(V.documentacion(fichaBase({ modalidad: 'directo', familiares: [] })), { obligatoria: ['dni_frente', 'dni_dorso'], opcional: ['consentimiento', 'ddjj', 'otro'] });
@@ -86,7 +86,7 @@ test('enrutamiento condicional: Directo sin llamada ni traspaso; Único sin firm
   // Contratos por unidad y plan: el Plan Único no lleva contrato comercial
   const db = modelo.baseVacia();
   assert.equal(V.plantillaContrato(fichaBase({ modalidad: 'unico' }), db), null);
-  assert.match(V.plantillaContrato(fichaBase({ unidad: 'celsius', modalidad: 'pmo' }), db).titulo, /PMO/);
+  assert.match(V.plantillaContrato(fichaBase({ unidad: 'celius', modalidad: 'pmo' }), db).titulo, /PMO/);
   assert.match(V.plantillaContrato(fichaBase({ unidad: 'care', modalidad: 'directo' }), db).registro, /RENEM/);
   assert.equal(V.usaArca(fichaBase({ modalidad: 'directo' })), false, 'el Directo salta el QR de ARCA');
 });
@@ -352,6 +352,54 @@ test('cadena de firmas: orden obligatorio, encadenada y atada al documento', () 
   // Si alguien altera la evidencia o saca un eslabón, la cadena no cierra
   db.firmasFicha[0].evidencia.ip = '9.9.9.9';
   assert.equal(V.verificarCadena(db, f, ver).eslabones[0].evidencia, false);
+});
+
+test('Celius y MyC (antes Celsius y MIC): los códigos anteriores siguen valiendo y las firmas hechas antes del cambio verifican', () => {
+  assert.deepEqual(Object.values(V.UNIDADES).map((u) => u.nombre), ['Care Salud', 'Celius', 'MyC']);
+  assert.equal(V.unidadDe({ unidad: 'celsius' }).nombre, 'Celius');
+  assert.equal(V.unidadDe({ unidad: 'mic' }).nombre, 'MyC');
+  assert.equal(V.idUnidad('mic'), 'myc');
+  assert.equal(V.planCorto({ unidad: 'celsius', modalidad: 'pmo' }), 'Celius · PMO');
+  const db = modelo.baseVacia();
+  assert.equal(V.plantillaContrato({ unidad: 'mic', modalidad: 'pmo' }, db).titulo, 'Contrato PMO · MyC');
+  assert.equal(V.plantillaContrato({ unidad: 'celius', modalidad: 'pmo' }, db).titulo, 'Contrato PMO · Celius');
+  // Un plan guardado con el código anterior sigue siendo de la misma unidad (sin aviso de «otra unidad»)
+  db.planes.push({ id: 'pc', nombre: 'Celius · PMO', unidad: 'celsius', modalidad: 'pmo', precios: PRECIOS });
+  assert.ok(!V.cotizar(db, fichaBase({ unidad: 'celius', modalidad: 'pmo', planId: 'pc' }), hoy).avisos.some((x) => /otra unidad/.test(x)));
+  // Firmada antes del cambio (guardada como «celsius»): verifica igual si la Ficha queda con el código anterior o con el nuevo
+  const f = fichaBase({ unidad: 'celsius', modalidad: 'pmo', planId: 'pc', estado: 'firma_afiliado' });
+  db.fichas.push(f);
+  const firma = (e) => { const fr = Object.assign(e, { id: `ffi${e.orden}`, valor: crypto.createHash('sha256').update(e.texto).digest('hex') }); fr.hashEslabon = V.hashEslabon(fr); db.firmasFicha.push(fr); };
+  const ver = (fr) => fr.valor === crypto.createHash('sha256').update(fr.texto).digest('hex');
+  firma(V.eslabon(db, f, 'afiliado'));
+  firma(V.eslabon(db, f, 'auditora'));
+  firma(V.eslabon(db, f, 'medico'));
+  assert.equal(V.verificarCadena(db, f, ver).valida, true);
+  f.unidad = 'celius';
+  assert.equal(V.verificarCadena(db, f, ver).valida, true, 'el nombre nuevo no invalida lo firmado');
+  assert.equal(V.hashFicha(db, Object.assign({}, f, { unidad: 'celsius' }), 2), V.hashFicha(db, f, 2), 'también el documento v2');
+  // Otra unidad sí cambia lo firmado
+  assert.notEqual(V.hashFicha(db, Object.assign({}, f, { unidad: 'myc' })), V.hashFicha(db, f));
+});
+
+test('datos de ejemplo: todas las Fichas tienen titular, DNI, CUIT, unidad, plan y broker (en todos los estados)', () => {
+  const demo = require('../js/core/demo.js');
+  const db = demo.generar({ hoy: '2026-12-01' });
+  assert.ok(db.fichas.length >= 20);
+  const estados = new Set();
+  db.fichas.forEach((f) => {
+    const t = f.titular || {};
+    estados.add(f.estado);
+    assert.ok(t.nombre && t.apellido, `${f.numero}: nombre y apellido`);
+    assert.ok(V.dniValido(t.dni) && V.cuitValido(t.cuit) && V.dniDeCuit(t.cuit) === V.dniNorm(t.dni), `${f.numero}: DNI y CUIT`);
+    assert.ok(V.UNIDADES[f.unidad], `${f.numero}: unidad ${f.unidad}`);
+    assert.ok(V.MODALIDADES[f.modalidad] && V.UNIDADES[f.unidad].modalidades.includes(f.modalidad), `${f.numero}: plan`);
+    assert.ok(db.planes.some((p) => p.id === f.planId && p.unidad === f.unidad), `${f.numero}: plan de su unidad`);
+    assert.ok(f.broker && f.broker.nombre, `${f.numero}: broker`);
+    assert.ok(V.ESTADOS[f.estado], `${f.numero}: estado ${f.estado}`);
+  });
+  assert.ok(estados.size >= 10, 'cubre los estados del circuito');
+  assert.ok(!JSON.stringify(db.planes.concat(db.fichas)).match(/celsius|"mic"|MIC|Celsius/), 'sin los nombres anteriores');
 });
 
 test('Fichas firmadas con el documento anterior (v2): siguen verificando al pedir, cargar y destruir la Clave Fiscal', () => {

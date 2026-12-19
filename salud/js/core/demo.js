@@ -16,7 +16,7 @@
   'use strict';
 
   /** Versión de los datos de ejemplo: si cambia, la demostración regenera los guardados en el navegador. */
-  const VERSION = 8; // 2: legajos, vacaciones, legales y prestacional · 3: credenciales digitales · 4: firmas de la Dirección médica · 5: expedientes y buzón de Legales · 6: asistente telefónico, autorizaciones y telemedicina · 7: Ventas y Auditoría de Fichas · 8: Clave Fiscal al final, domicilio completo y trazabilidad por nombre
+  const VERSION = 9; // 2: legajos, vacaciones, legales y prestacional · 3: credenciales digitales · 4: firmas de la Dirección médica · 5: expedientes y buzón de Legales · 6: asistente telefónico, autorizaciones y telemedicina · 7: Ventas y Auditoría de Fichas · 8: Clave Fiscal al final, domicilio completo y trazabilidad por nombre · 9: Celius y MyC (antes Celsius y MIC)
 
   const { fechas, r2 } = calc;
 
@@ -997,8 +997,8 @@
       'care:unico': plan('care', 'U100', 'Care Salud · Plan Único PMO', 'unico', 52000, 'Programa Médico Obligatorio con los aportes de ley derivados (RENAS).'),
       'care:hibrido': plan('care', 'G200', 'Care Salud · Génesis Híbrido', 'hibrido', 118000, 'Cartilla Génesis: PMO más prestaciones superadoras. Aportes (RENAS) + diferencia de bolsillo por edad.'),
       'care:directo': plan('care', 'G300', 'Care Salud · Génesis Directo', 'directo', 126000, 'Cartilla Génesis completa, prepago puro (RENEM), 100 % de bolsillo.'),
-      'celsius:pmo': plan('celsius', 'CEL-PMO', 'Celsius · PMO', 'pmo', 50000, 'Programa Médico Obligatorio con los aportes de ley (RENAS).'),
-      'mic:pmo': plan('mic', 'MIC-PMO', 'MIC · PMO', 'pmo', 49000, 'Programa Médico Obligatorio con los aportes de ley (RENAS).')
+      'celius:pmo': plan('celius', 'CEL-PMO', 'Celius · PMO', 'pmo', 50000, 'Programa Médico Obligatorio con los aportes de ley (RENAS).'),
+      'myc:pmo': plan('myc', 'MYC-PMO', 'MyC · PMO', 'pmo', 49000, 'Programa Médico Obligatorio con los aportes de ley (RENAS).')
     };
     const BROKERS = { demo: { id: 'demo-broker', nombre: 'Broker (demo)', usuario: 'broker', rol: 'broker' }, lucas: { id: 'brk-lucas', nombre: 'Lucas Benítez', usuario: 'lbenitez', rol: 'broker' }, vale: { id: 'brk-valeria', nombre: 'Valeria Ortiz', usuario: 'vortiz', rol: 'broker' } };
     const AUD = { manana: { id: 'demo-auditor', nombre: 'Auditoría (demo)', rol: 'auditor' }, tarde: { id: 'demo-aud-tarde', nombre: 'Lic. Romina Sosa', rol: 'auditor' } };
@@ -1161,30 +1161,30 @@
     add((() => { const x = nueva({ modalidad: 'unico', broker: B.vale, horas: 3, titular: P('Diego', 'Fernández', 30111444, 44, 'M') }); enviar(x, 2, 'tarde'); return x; })());
     // 5. En Administración de Auditoría hace más de 24 h (demorada) · Directo con hipertensión declarada
     add((() => { const x = nueva({ modalidad: 'directo', broker: B.lucas, horas: 30, titular: P('Gabriela', 'López', 27888999, 52), si: { titular: { cardio: 'Hipertensión arterial controlada', medicacion: 'Enalapril 10 mg por día' } } }); enviar(x, 30); tomar(x, 28); return x; })());
-    // 6. Celsius · el DNI leído no coincide con la fecha de nacimiento tipeada (el broker ve la alerta)
-    add((() => { const x = nueva({ unidad: 'celsius', modalidad: 'pmo', broker: B.demo, horas: 8, titular: P('Julieta', 'Paz', 37456321, 29), dniLeido: { nacimiento: '14/03/1995' } }); enviar(x, 7); tomar(x, 5); return x; })());
+    // 6. Celius · el DNI leído no coincide con la fecha de nacimiento tipeada (el broker ve la alerta)
+    add((() => { const x = nueva({ unidad: 'celius', modalidad: 'pmo', broker: B.demo, horas: 8, titular: P('Julieta', 'Paz', 37456321, 29), dniLeido: { nacimiento: '14/03/1995' } }); enviar(x, 7); tomar(x, 5); return x; })());
     // 7. Auditoría telefónica pendiente (Plan Único): el broker subió una videollamada de respaldo; la auditora elige cómo valida
     add((() => { const x = nueva({ modalidad: 'unico', broker: B.demo, horas: 50, titular: P('Valentina', 'Suárez', 39222111, 28), video: true }); enviar(x, 48); ingreso(x, 30); return x; })());
-    // 8. MIC · Contrato PMO y DDJJ esperando la firma del afiliado (ya vio el enlace)
-    add((() => { const x = nueva({ unidad: 'mic', modalidad: 'pmo', broker: B.lucas, horas: 80, titular: P('Javier', 'Ramírez', 31555666, 41, 'M'), familiares: [conyuge('Paula', 'Ramírez', 32666777, 40), hijo('Sofía', 'Ramírez', 51234567, 11)] }); enviar(x, 78); ingreso(x, 60); telefonica(x, 40); x.firmaAfiliado = { estado: 'vista', enviadoEn: iso(30), vistaEn: iso(8), canales: ['whatsapp', 'email'], documentos: [], hashFicha: V.hashFicha(db, x), demo: true }; return x; })());
+    // 8. MyC · Contrato PMO y DDJJ esperando la firma del afiliado (ya vio el enlace)
+    add((() => { const x = nueva({ unidad: 'myc', modalidad: 'pmo', broker: B.lucas, horas: 80, titular: P('Javier', 'Ramírez', 31555666, 41, 'M'), familiares: [conyuge('Paula', 'Ramírez', 32666777, 40), hijo('Sofía', 'Ramírez', 51234567, 11)] }); enviar(x, 78); ingreso(x, 60); telefonica(x, 40); x.firmaAfiliado = { estado: 'vista', enviadoEn: iso(30), vistaEn: iso(8), canales: ['whatsapp', 'email'], documentos: [], hashFicha: V.hashFicha(db, x), demo: true }; return x; })());
     // 9. Auditoría Médica: falta el sello de la auditora (Directo: firmó el afiliado)
     add((() => { const x = nueva({ modalidad: 'directo', broker: B.vale, horas: 70, titular: P('Agustina', 'Herrera', 40111222, 26) }); enviar(x, 68); ingreso(x, 50); firmar(x, 'afiliado', 10); return x; })());
     // 10. Auditoría Médica: espera al Médico Auditor · diabetes declarada y la DDJJ en papel dice algo más (no admite «caso simple»)
     add((() => { const x = nueva({ modalidad: 'hibrido', broker: B.demo, horas: 110, titular: P('Ricardo', 'Molina', 25444333, 58, 'M'), familiares: [conyuge('Silvia', 'Molina', 26555444, 56)], si: { titular: { metabolica: 'Diabetes tipo 2', medicacion: 'Metformina 850 mg' } }, ddjjPapel: ['Diabetes', 'Hipotiroidismo'] }); enviar(x, 108); ingreso(x, 90); telefonica(x, 70); ddjjAfiliado(x, 30, { fam1: { medicacion: 'Levotiroxina 50 mcg' } }); firmar(x, 'afiliado', 30); firmar(x, 'auditora', 12); return x; })());
-    // 11. MIC · Auditoría Médica sin preexistencias: candidata al override (fuera de horario). La validación fue la videollamada que subió el broker
-    add((() => { const x = nueva({ unidad: 'mic', modalidad: 'pmo', broker: B.vale, horas: 40, titular: P('Sebastián', 'Luna', 34567123, 35, 'M'), video: true }); enviar(x, 39, 'tarde'); ingreso(x, 30); telefonica(x, 20, { videoBroker: true }); firmar(x, 'afiliado', 12); firmar(x, 'auditora', 6); return x; })());
+    // 11. MyC · Auditoría Médica sin preexistencias: candidata al override (fuera de horario). La validación fue la videollamada que subió el broker
+    add((() => { const x = nueva({ unidad: 'myc', modalidad: 'pmo', broker: B.vale, horas: 40, titular: P('Sebastián', 'Luna', 34567123, 35, 'M'), video: true }); enviar(x, 39, 'tarde'); ingreso(x, 30); telefonica(x, 20, { videoBroker: true }); firmar(x, 'afiliado', 12); firmar(x, 'auditora', 6); return x; })());
     // 12. Estado 4 · Administración: falta pedir la Clave Fiscal (Plan Único: sellaron auditora y médico)
     add((() => { const x = nueva({ modalidad: 'unico', broker: B.lucas, horas: 160, titular: P('Mariana', 'Ibarra', 34777888, 36) }); enviar(x, 158); ingreso(x, 140); telefonica(x, 120); firmarHasta(x, 100); return x; })());
     // 13. Estado 4 · Clave Fiscal pedida al broker de la demostración: la completa en su ficha (o informa la autogestión)
     add((() => { const x = nueva({ modalidad: 'unico', broker: B.demo, horas: 120, titular: P('Lorena', 'Castro', 33998877, 37) }); enviar(x, 118); ingreso(x, 100); telefonica(x, 90); firmarHasta(x, 60); pedirClave(x, 5, 'La necesitamos para generar el QR del traspaso.'); return x; })());
-    // 14. Estado 4 · Celsius: el broker ya cargó la Clave Fiscal (cifrada); falta el QR de ARCA
-    add((() => { const x = nueva({ unidad: 'celsius', modalidad: 'pmo', broker: B.vale, horas: 140, titular: P('Marcos', 'Giménez', 32111999, 40, 'M') }); enviar(x, 138); ingreso(x, 120); telefonica(x, 110); firmarHasta(x, 90); pedirClave(x, 40); cargarClave(x, 12); return x; })());
+    // 14. Estado 4 · Celius: el broker ya cargó la Clave Fiscal (cifrada); falta el QR de ARCA
+    add((() => { const x = nueva({ unidad: 'celius', modalidad: 'pmo', broker: B.vale, horas: 140, titular: P('Marcos', 'Giménez', 32111999, 40, 'M') }); enviar(x, 138); ingreso(x, 120); telefonica(x, 110); firmarHasta(x, 90); pedirClave(x, 40); cargarClave(x, 12); return x; })());
     // 15. Cierre definitivo pendiente · Híbrido aprobado por override del Administrador Principal, QR enviado con el aviso de la Clave Fiscal
     add((() => { const x = nueva({ modalidad: 'hibrido', broker: B.vale, horas: 220, titular: P('Laura', 'Vega', 33123987, 38), familiares: [hijo('Emma', 'Vega', 52345678, 9)] }); enviar(x, 218); ingreso(x, 200); telefonica(x, 180); firmar(x, 'afiliado', 160); firmar(x, 'auditora', 150); firmar(x, 'override', 140, { motivo: V.MOTIVOS_OVERRIDE[0], comentario: 'Sábado: el Médico Auditor no está de guardia.' }); pedirClave(x, 100); cargarClave(x, 60); qrArca(x, 20); return x; })());
     // 16 a 18. Aprobadas: alta en el padrón, credenciales y comisión
     add((() => { const x = nueva({ modalidad: 'directo', broker: B.demo, horas: 300, titular: P('Tomás', 'Navarro', 36444555, 33, 'M') }); enviar(x, 298); ingreso(x, 280); firmarHasta(x, 250); aprobar(x, 240); return x; })());
     add((() => { const x = nueva({ modalidad: 'hibrido', broker: B.lucas, horas: 400, titular: P('Carolina', 'Benítez', 31987321, 42), familiares: [conyuge('Pablo', 'Benítez', 30876543, 44)] }); enviar(x, 398); ingreso(x, 380); telefonica(x, 360); firmarHasta(x, 330); pedirClave(x, 320); cargarClave(x, 312, { autogestion: true }); qrArca(x, 300); aprobar(x, 290); return x; })());
-    add((() => { const x = nueva({ unidad: 'celsius', modalidad: 'pmo', broker: B.demo, horas: 350, titular: P('Andrea', 'Sosa', 30222999, 46) }); enviar(x, 348); ingreso(x, 330); telefonica(x, 320); firmarHasta(x, 300); pedirClave(x, 292); cargarClave(x, 286); qrArca(x, 280); aprobar(x, 270); return x; })());
+    add((() => { const x = nueva({ unidad: 'celius', modalidad: 'pmo', broker: B.demo, horas: 350, titular: P('Andrea', 'Sosa', 30222999, 46) }); enviar(x, 348); ingreso(x, 330); telefonica(x, 320); firmarHasta(x, 300); pedirClave(x, 292); cargarClave(x, 286); qrArca(x, 280); aprobar(x, 270); return x; })());
     // 19. Rechazada: DNI adulterado → lista negra del CUIT del titular y de los DNI de todo el grupo
     add((() => {
       const x = nueva({ modalidad: 'hibrido', broker: B.vale, horas: 500, titular: P('Hernán', 'Quiroga', 28456123, 45, 'M'), familiares: [conyuge('Mónica', 'Quiroga', 29567234, 43)], dniLeido: { dni: '28.456.128' } });
@@ -1195,7 +1195,7 @@
       return x;
     })());
     // 20. Observada sin comentario (el broker ve el motivo y el aviso estándar)
-    add((() => { const x = nueva({ unidad: 'mic', modalidad: 'pmo', broker: B.demo, horas: 26, titular: P('Ezequiel', 'Romero', 35111888, 37, 'M'), aporteReal: 30000 }); enviar(x, 25); tomar(x, 22); V.observar(db, x, AUD.manana, { motivoId: 'obs-sabana', ahora: iso(18) }); return x; })());
+    add((() => { const x = nueva({ unidad: 'myc', modalidad: 'pmo', broker: B.demo, horas: 26, titular: P('Ezequiel', 'Romero', 35111888, 37, 'M'), aporteReal: 30000 }); enviar(x, 25); tomar(x, 22); V.observar(db, x, AUD.manana, { motivoId: 'obs-sabana', ahora: iso(18) }); return x; })());
     // 21. Desistida
     add((() => { const x = nueva({ modalidad: 'directo', broker: B.lucas, horas: 90, titular: P('Rocío', 'Méndez', 41333222, 24) }); enviar(x, 88); paso(x, 'desistida', AUD.manana, 70, 'Decidió quedarse en su obra social.'); x.cerradaEn = iso(70); x.historial.push({ en: iso(70), por: AUD.manana.nombre, accion: 'Desistida', detalle: 'Decidió quedarse en su obra social.' }); return x; })());
     db.fichas.forEach((x) => V.recalcular(db, x, hoy));

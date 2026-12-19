@@ -369,3 +369,12 @@
   .fi-dni-carta { transition: none; }
   .fi-tarjeta.is-nueva, .fi-vivo::before, .fi-girando { animation: none; }
 }
+
+/* Bandeja interna: titular, DNI/CUIT, unidad y plan, broker y estado en sus columnas, sin cortes de línea raros */
+.fi-nw { white-space: nowrap; }
+@media (min-width: 761px) {
+  .fi-bandeja .tbl th, .fi-bandeja .tbl td { padding-left: 10px; padding-right: 10px; }
+  .fi-bandeja .tbl td.fi-col-estado { min-width: 170px; }
+  .fi-bandeja .tbl td.fi-col-estado .fi-chip { white-space: normal; border-radius: 12px; }
+  .fi-bandeja .tbl td.fi-col-ia { min-width: 170px; }
+}

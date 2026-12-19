@@ -182,7 +182,7 @@ function crearFichas(o) {
     delete t.vinculo; delete t.id;
     const familiares = (Array.isArray(b.familiares) ? b.familiares : []).slice(0, 12).map((x, i) => Object.assign(limpiarPersona(x), { id: String(x.id || `fam${i + 1}`).replace(/[^\w-]/g, '').slice(0, 40) || `fam${i + 1}`, vinculo: V.VINCULOS.includes(x.vinculo) ? x.vinculo : 'Otro' }));
     const lab = b.laboral || {};
-    const unidad = V.UNIDADES[b.unidad] ? b.unidad : 'care';
+    const unidad = V.UNIDADES[V.idUnidad(b.unidad)] ? V.idUnidad(b.unidad) : 'care';
     const modalidades = V.UNIDADES[unidad].modalidades;
     const ddjj = Object.assign(V.limpiarDdjj(b.ddjj, { titular: t, familiares }), { completada: !!(b.ddjj && b.ddjj.completada) });
     return {
@@ -661,7 +661,7 @@ function crearFichas(o) {
     f.aprobadaPor = yo(u);
     f.hashCierre = v.hashActual;
     evento(f, u, 'Cierre definitivo', 'Alta en el padrón, credenciales y comisión');
-    const ev = o.eventos.emitir('ficha.aprobada', { fichaId: f.id, numero: f.numero, unidad: f.unidad || 'care', modalidad: f.modalidad, planId: f.planId, titular: { nombre: f.titular.nombre, apellido: f.titular.apellido, dni: f.titular.dni, cuit: f.titular.cuit }, capitas: V.personasDe(f).length, broker: f.broker, hashFicha: v.hashActual, override: v.override, aprobadaEn: f.aprobadaEn }, { internos: ['padron', 'credenciales', 'comisiones'], quien: u });
+    const ev = o.eventos.emitir('ficha.aprobada', { fichaId: f.id, numero: f.numero, unidad: V.unidadDe(f).id, modalidad: f.modalidad, planId: f.planId, titular: { nombre: f.titular.nombre, apellido: f.titular.apellido, dni: f.titular.dni, cuit: f.titular.cuit }, capitas: V.personasDe(f).length, broker: f.broker, hashFicha: v.hashActual, override: v.override, aprobadaEn: f.aprobadaEn }, { internos: ['padron', 'credenciales', 'comisiones'], quien: u });
     f.triggers = { eventoId: ev.id, entregas: ev.entregas.map((x) => ({ destino: x.destino, estado: x.estado, resultado: x.resultado || null })) };
     o.guardar();
     return { ficha: f, evento: ev };
@@ -825,7 +825,7 @@ function crearFichas(o) {
       const observada = f.estado === 'observada';
       if (observada) {
         // El plan no cambia en una corrección; lo que firmó el afiliado se conserva
-        Object.assign(d, { unidad: f.unidad, modalidad: f.modalidad, planId: f.planId });
+        Object.assign(d, { unidad: V.unidadDe(f).id, modalidad: f.modalidad, planId: f.planId });
         if (f.ddjj && f.ddjj.afiliado) d.ddjj.afiliado = f.ddjj.afiliado;
       }
       if (bloqueadaPorListaNegra(d)) throw err(403, 'Alguno de estos datos no puede afiliarse. Consultá con Auditoría.');

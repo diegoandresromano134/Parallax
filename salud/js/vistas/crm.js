@@ -178,10 +178,10 @@
       return `
         ${h.pagina({ titulo: 'CRM · Oportunidades', sub: 'El embudo de venta de planes: de la primera consulta al alta del afiliado.', acciones: `<button class="btn btn-sm" data-action="exportar">${icon('download', 'i-sm')} Exportar</button><button class="btn btn-sm btn-ia" data-action="preguntar" data-q="Revisá el CRM: qué oportunidades conviene priorizar esta semana, cuáles están estancadas y cómo viene la conversión por asesor.">${icon('sparkles', 'i-sm')} Priorizar con IA</button>${h.btn('oportunidades', 'nueva', 'Nueva oportunidad')}` })}
         <div class="grid grid-kpi">
-          ${ui.kpi({ label: 'Oportunidades abiertas', value: h.num(emb.abiertas), hint: `${emb.sinSeguimiento} sin seguimiento al día`, ic: 'target', tone: emb.sinSeguimiento ? 'magenta' : '' })}
-          ${ui.kpi({ label: 'Pipeline mensual', value: h.M(emb.pipelineMensual), hint: `Ponderado por probabilidad: ${h.M(emb.pipelinePonderado)}`, ic: 'coins' })}
-          ${ui.kpi({ label: 'Ganadas este mes', value: h.num(emb.ganadasMes), hint: meta ? `${capGanadas} de ${meta} cápitas de la meta` : `${capGanadas} cápitas`, ic: 'check-circle' })}
-          ${ui.kpi({ label: 'Conversión del mes', value: h.pct(emb.conversionPct), hint: emb.cicloPromedioDias ? `Ciclo de venta promedio: ${emb.cicloPromedioDias} días` : '', ic: 'percent' })}
+          ${ui.kpi({ label: 'Oportunidades abiertas', info: 'Son las personas interesadas con las que los asesores todavía están hablando. Todavía no compraron ni se cayeron.', value: h.num(emb.abiertas), hint: `${emb.sinSeguimiento} sin seguimiento al día`, ic: 'target', tone: emb.sinSeguimiento ? 'magenta' : '' })}
+          ${ui.kpi({ label: 'Pipeline mensual', info: 'Es la plata total estimada que entraría por mes en cuotas si se cerraran todas las ventas que hoy están en negociación.', value: h.M(emb.pipelineMensual), hint: `Ponderado por probabilidad: ${h.M(emb.pipelinePonderado)}`, ic: 'coins' })}
+          ${ui.kpi({ label: 'Ganadas este mes', info: 'Cantidad de ventas que ya se cerraron y se aprobaron durante este mes.', value: h.num(emb.ganadasMes), hint: meta ? `${capGanadas} de ${meta} cápitas de la meta` : `${capGanadas} cápitas`, ic: 'check-circle' })}
+          ${ui.kpi({ label: 'Conversión del mes', info: 'De cada 100 personas que consultaron este mes, cuántas terminaron afiliándose.', value: h.pct(emb.conversionPct), hint: emb.cicloPromedioDias ? `Ciclo de venta promedio: ${emb.cicloPromedioDias} días` : '', ic: 'percent' })}
         </div>
         ${meta ? `<div class="pcard mb"><div class="pcard-body pad-sm"><div class="progress-row"><div class="progress${capGanadas >= meta ? '' : ' is-warn'}"><span style="width:${Math.min(100, (capGanadas / meta) * 100).toFixed(1)}%"></span></div><span class="small">Meta del mes: ${capGanadas}/${meta} cápitas</span></div></div></div>` : ''}
         <div class="toolbar">

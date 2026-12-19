@@ -7,7 +7,7 @@
    · Unidades de negocio y planes, cada uno con su contrato:
        Care Salud: Plan Único (PMO, solo aportes · RENAS), Génesis Híbrido
        (aportes RENAS + diferencia de bolsillo por edad) y Génesis Directo
-       (prepago puro · RENEM). Celsius y MIC: Contrato PMO (aportes · RENAS).
+       (prepago puro · RENEM). Celius y MyC: Contrato PMO (aportes · RENAS).
    · Máquina de estados en 4 etapas, con enrutamiento según el plan:
        1 Ingresada / Administración de Auditoría (documentos y aportes)
        2 Auditoría telefónica y/o contrato + DDJJ firmados por el afiliado
@@ -59,9 +59,17 @@
   /* ---------- Unidades de negocio y modalidades ---------- */
   const UNIDADES = {
     care: { id: 'care', nombre: 'Care Salud', modalidades: ['unico', 'hibrido', 'directo'] },
-    celsius: { id: 'celsius', nombre: 'Celsius', modalidades: ['pmo'] },
-    mic: { id: 'mic', nombre: 'MIC', modalidades: ['pmo'] }
+    celius: { id: 'celius', nombre: 'Celius', modalidades: ['pmo'] },
+    myc: { id: 'myc', nombre: 'MyC', modalidades: ['pmo'] }
   };
+  /**
+   * Códigos con los que se guardaron las Fichas y los planes antes del cambio de nombre (Celsius → Celius,
+   * MIC → MyC): siguen funcionando. En el documento firmado (versiones 2 y 3) la unidad se identifica con
+   * su código original, para que las firmas anteriores al cambio de nombre sigan verificando.
+   */
+  const UNIDADES_ANTERIORES = { celsius: 'celius', mic: 'myc' };
+  const CODIGO_FIRMADO = { celius: 'celsius', myc: 'mic' };
+  const idUnidad = (u) => UNIDADES_ANTERIORES[u] || u || '';
   /**
    * Cada modalidad define el recorrido: llamada (auditoría telefónica), contrato (contrato + DDJJ
    * que firma el afiliado) y traspaso (QR de ARCA en la etapa 4). El Directo no lleva QR.
@@ -72,9 +80,9 @@
     directo: { id: 'directo', nombre: 'Plan Génesis Directo (prepago · RENEM)', corto: 'Génesis Directo', registro: 'RENEM', aportes: false, bolsillo: true, llamada: false, contrato: true, traspaso: false, descripcion: 'Prepago puro (RENEM): 100 % de bolsillo, sin aportes.' },
     pmo: { id: 'pmo', nombre: 'Contrato PMO (aportes · RENAS)', corto: 'PMO', registro: 'RENAS', aportes: true, bolsillo: false, llamada: true, contrato: true, traspaso: true, descripcion: 'Cobertura PMO con los aportes de ley y Contrato PMO de la unidad.' }
   };
-  const unidadDe = (f) => UNIDADES[f && f.unidad] || UNIDADES.care;
+  const unidadDe = (f) => UNIDADES[idUnidad(f && f.unidad)] || UNIDADES.care;
   const modalidadDe = (f) => MODALIDADES[f && f.modalidad] || MODALIDADES.directo;
-  /** «Care Salud · Génesis Híbrido», «Celsius · PMO». */
+  /** «Care Salud · Génesis Híbrido», «Celius · PMO». */
   const planCorto = (f) => `${unidadDe(f).nombre} · ${modalidadDe(f).corto}`;
   const VINCULOS = ['Cónyuge', 'Concubino/a', 'Hijo/a', 'Hijo/a del cónyuge', 'Menor a cargo', 'Otro'];
   const NACIONALIDADES = ['Argentina', 'Boliviana', 'Brasileña', 'Chilena', 'Colombiana', 'Paraguaya', 'Peruana', 'Uruguaya', 'Venezolana', 'Otra'];
@@ -103,8 +111,8 @@
   const PLANTILLAS_CONTRATO = {
     'care:hibrido': { id: 'care-genesis-hibrido', titulo: 'Contrato de adhesión · Plan Génesis Híbrido', registro: 'RENAS', clausulas: ['Cobertura: Programa Médico Obligatorio más las prestaciones de la cartilla Génesis.'].concat(CLAUSULAS_APORTES, ['Cuota de bolsillo: la diferencia entre el valor del plan, según la categoría de edad de cada integrante, y los aportes derivados. Se actualiza con los aumentos que autoriza la Superintendencia.', 'Rescisión: el Afiliado puede rescindir en cualquier momento, sin penalidad, avisando con 30 días de anticipación. La Entidad solo puede rescindir por falta de pago de tres cuotas consecutivas o por falsedad en la DDJJ (Ley 26.682).'], CLAUSULAS_COMUNES) },
     'care:directo': { id: 'care-genesis-directo', titulo: 'Contrato de adhesión · Plan Génesis Directo', registro: 'RENEM', clausulas: ['Cobertura: Programa Médico Obligatorio más las prestaciones de la cartilla Génesis.', 'Modalidad: prepago puro, inscripto en el RENEM. El Afiliado paga la cuota completa, según la categoría de edad de cada integrante, por el medio de pago elegido; no hay derivación de aportes.', 'Aumentos: solo los que autoriza la Superintendencia de Servicios de Salud (Ley 26.682, art. 17).', 'Rescisión: el Afiliado puede rescindir en cualquier momento, sin penalidad, avisando con 30 días de anticipación. La Entidad solo puede rescindir por falta de pago de tres cuotas consecutivas o por falsedad en la DDJJ (Ley 26.682).'].concat(CLAUSULAS_COMUNES) },
-    'celsius:pmo': { id: 'celsius-pmo', titulo: 'Contrato PMO · Celsius', registro: 'RENAS', clausulas: ['Cobertura: Programa Médico Obligatorio vigente (Resolución 201/2002 MS y sus actualizaciones).'].concat(CLAUSULAS_APORTES, ['Cuota: sin cuota de bolsillo; los aportes cubren el PMO.'], CLAUSULAS_COMUNES) },
-    'mic:pmo': { id: 'mic-pmo', titulo: 'Contrato PMO · MIC', registro: 'RENAS', clausulas: ['Cobertura: Programa Médico Obligatorio vigente (Resolución 201/2002 MS y sus actualizaciones).'].concat(CLAUSULAS_APORTES, ['Cuota: sin cuota de bolsillo; los aportes cubren el PMO.'], CLAUSULAS_COMUNES) }
+    'celius:pmo': { id: 'celius-pmo', titulo: 'Contrato PMO · Celius', registro: 'RENAS', clausulas: ['Cobertura: Programa Médico Obligatorio vigente (Resolución 201/2002 MS y sus actualizaciones).'].concat(CLAUSULAS_APORTES, ['Cuota: sin cuota de bolsillo; los aportes cubren el PMO.'], CLAUSULAS_COMUNES) },
+    'myc:pmo': { id: 'myc-pmo', titulo: 'Contrato PMO · MyC', registro: 'RENAS', clausulas: ['Cobertura: Programa Médico Obligatorio vigente (Resolución 201/2002 MS y sus actualizaciones).'].concat(CLAUSULAS_APORTES, ['Cuota: sin cuota de bolsillo; los aportes cubren el PMO.'], CLAUSULAS_COMUNES) }
   };
   /** Plantilla de contrato de la Ficha (null si el plan no lleva contrato, como el Plan Único). Dirección puede reemplazarla en config.ventas.plantillas. */
   function plantillaContrato(f, db) {
@@ -112,7 +120,9 @@
     const clave = `${unidadDe(f).id}:${modalidadDe(f).id}`;
     const base = PLANTILLAS_CONTRATO[clave];
     const propia = (((db || {}).config || {}).ventas || {}).plantillas;
-    return base ? Object.assign({ clave, unidad: unidadDe(f).nombre }, base, (propia && propia[clave]) || {}) : null;
+    // Una plantilla propia guardada con el código anterior de la unidad también vale
+    const anterior = `${CODIGO_FIRMADO[unidadDe(f).id] || unidadDe(f).id}:${modalidadDe(f).id}`;
+    return base ? Object.assign({ clave, unidad: unidadDe(f).nombre }, base, (propia && (propia[clave] || propia[anterior])) || {}) : null;
   }
 
   /**
@@ -153,7 +163,7 @@
     if (m.aportes && !num((f.laboral || {}).aportePerCapita)) avisos.push('Falta el aporte per cápita.');
     if (!m.bolsillo && precio && aportes < precio) avisos.push(`Los aportes (${pesos(aportes)}) no alcanzan el valor de referencia del plan (${pesos(precio)})${unidadDe(f).id === 'care' ? ': conviene el Génesis Híbrido' : ''}.`);
     if (plan && plan.modalidad && plan.modalidad !== m.id) avisos.push(`El plan «${plan.nombre}» es de otra modalidad.`);
-    if (plan && plan.unidad && plan.unidad !== unidadDe(f).id) avisos.push(`El plan «${plan.nombre}» es de otra unidad de negocio.`);
+    if (plan && plan.unidad && idUnidad(plan.unidad) !== unidadDe(f).id) avisos.push(`El plan «${plan.nombre}» es de otra unidad de negocio.`);
     return { modalidad: m.id, unidad: unidadDe(f).id, plan: plan ? plan.nombre : '', detalle, capitas, precio, aportes, bolsillo, avisos };
   }
 
@@ -317,7 +327,7 @@
    *   Único:   1 → telefónica → 3 auditora → médico → 4 Clave Fiscal → QR → cierre
    *   Híbrido: 1 → telefónica → contrato y DDJJ → 3 → 4 Clave Fiscal → QR → cierre
    *   Directo: 1 → contrato y DDJJ → 3 → 4 cierre (sin Clave Fiscal ni QR)
-   *   PMO (Celsius y MIC): igual que el Híbrido, con el Contrato PMO.
+   *   PMO (Celius y MyC): igual que el Híbrido, con el Contrato PMO.
    * En la etapa 4, «traspaso» es Administración: pide la Clave Fiscal («clave_fiscal», la completa
    * el broker y vuelve a «traspaso») y después carga el QR, que la pasa a «por_aprobar».
    */
@@ -458,7 +468,7 @@
   /** Partes que se comparan al guardar una Ficha observada (la edad no: sale de la fecha). */
   const sinEdad = (p) => { const x = Object.assign({}, p || {}); delete x.edad; return x; };
   const huellaPartes = (f) => ({
-    datos: F.hashDe({ unidad: f.unidad || '', modalidad: f.modalidad || '', planId: f.planId || '', titular: sinEdad(f.titular), familiares: (f.familiares || []).map(sinEdad), laboral: f.laboral || {}, medioPago: f.medioPago || '' }),
+    datos: F.hashDe({ unidad: idUnidad(f.unidad), modalidad: f.modalidad || '', planId: f.planId || '', titular: sinEdad(f.titular), familiares: (f.familiares || []).map(sinEdad), laboral: f.laboral || {}, medioPago: f.medioPago || '' }),
     ddjj: F.hashDe({ personas: (f.ddjj || {}).personas || {}, observaciones: (f.ddjj || {}).observaciones || '' })
   });
   /** Marca qué corrigió el broker en una Ficha observada (comparando antes y después de guardar). */
@@ -908,7 +918,7 @@
     const a = f.arca || {};
     const tel = f.telefonica;
     return Object.assign({
-      version: v2 ? 'SGS-FICHA-DOC-2' : `SGS-FICHA-DOC-${version}`, ficha: f.numero, unidad: unidadDe(f).id, modalidad: f.modalidad, plan: cot.plan,
+      version: v2 ? 'SGS-FICHA-DOC-2' : `SGS-FICHA-DOC-${version}`, ficha: f.numero, unidad: CODIGO_FIRMADO[unidadDe(f).id] || unidadDe(f).id, modalidad: f.modalidad, plan: cot.plan,
       titular: Object.assign(p(f.titular || {}), { cuit: dig((f.titular || {}).cuit), nacionalidad: (f.titular || {}).nacionalidad || '' }),
       familiares: (f.familiares || []).map(p),
       laboral: modalidadDe(f).aportes ? { cuitEmpleador: dig((f.laboral || {}).cuitEmpleador), aportePerCapita: num((f.laboral || {}).aportePerCapita) } : null
@@ -1072,7 +1082,7 @@
   }
 
   return {
-    UNIDADES, MODALIDADES, unidadDe, modalidadDe, planCorto, VINCULOS, NACIONALIDADES, PROVINCIAS, PAISES, PAIS_DEFECTO, esArgentina, cpValido, domicilioTexto, PATOLOGIAS, PREGUNTAS_DDJJ, TIPOS_DOC, TURNOS, FASES, ESTADOS, ESTADO_FIRMA, ETAPA_NOMBRE, COLORES, CERO,
+    UNIDADES, UNIDADES_ANTERIORES, idUnidad, MODALIDADES, unidadDe, modalidadDe, planCorto, VINCULOS, NACIONALIDADES, PROVINCIAS, PAISES, PAIS_DEFECTO, esArgentina, cpValido, domicilioTexto, PATOLOGIAS, PREGUNTAS_DDJJ, TIPOS_DOC, TURNOS, FASES, ESTADOS, ESTADO_FIRMA, ETAPA_NOMBRE, COLORES, CERO,
     PLANTILLAS_CONTRATO, plantillaContrato, esPermanente, vigente,
     edadDe, edadGuardada, problemaNacimiento, fechaIsoValida, personasDe, cotizar, requeridos, opcionales, documentacion, GRUPOS_DOC, subeBroker, brokerPuedeSubir, docsDe, faltantes, cuitValido, dniDeCuit, dniNorm, dniValido, formatoCuit,
     identificadores, enListaNegra, entradasListaNegra, fasesDe, nombreEnrutamiento, etapasFirma, siguiente, stepper, turnoDe, asignar, esRechazada,

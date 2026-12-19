@@ -276,7 +276,7 @@
       const charla = {
         'demo-broker': [['demo-emp-ines', 'Hola, soy Inés, del equipo Comercial. Por este chat te avisamos cada cambio de tus Fichas y te respondemos las dudas.', 60 * 24 * 4], ['demo-broker', '¡Gracias, Inés! Cualquier cosa les escribo por acá.', 60 * 24 * 4 - 12]],
         'brk-lucas': [['brk-lucas', '¿La Ficha de los Acosta necesita la partida de matrimonio o alcanza con el certificado de convivencia?', 50], ['demo-emp-ines', 'Alcanza con el certificado de convivencia. Subilo como «Partidas».', 44]],
-        'brk-valeria': [['brk-valeria', 'Mañana cargo dos Fichas de Celsius.', 60 * 26]]
+        'brk-valeria': [['brk-valeria', 'Mañana cargo dos Fichas de Celius.', 60 * 26]]
       };
       lista.filter((u) => u.broker).forEach((b) => {
         const conv = { id: N.idCanalBroker(b.id), tipo: 'broker', brokerId: b.id, nombre: b.nombre, miembros: N.miembrosCanalBroker(b.id, lista), seq: 0, creadoEn: iso(60 * 24 * 30) };

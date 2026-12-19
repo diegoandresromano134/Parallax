@@ -285,6 +285,60 @@ body.panel { min-height: 100vh; }
 .kpi.tone-magenta .kpi-label .i { color: var(--magenta); }
 .kpi-value { margin-top: 12px; font-family: var(--font-mono); font-size: clamp(20px, 2vw, 26px); font-weight: 500; letter-spacing: -0.01em; line-height: 1.2; }
 .kpi-hint { margin-top: 6px; font-size: 12.5px; color: var(--muted); }
+/* Ayuda «i» en la esquina de la tarjeta y su recuadro */
+.kpi.con-info .kpi-label { padding-right: 30px; }
+.kpi-info {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--border-2);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font: italic 700 12.5px/1 Georgia, "Times New Roman", serif;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+.kpi-info::before { content: ""; position: absolute; inset: -10px; } /* área táctil más grande */
+.kpi-info:hover, .kpi-info[aria-expanded="true"] { color: var(--cyan); border-color: var(--cyan); background: var(--cyan-a10); }
+.kpi-info:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+/* Por encima de la burbuja del chat (950), que en el celular queda cerca de las tarjetas */
+.kpi-pop-region { position: fixed; top: 0; left: 0; width: 0; height: 0; z-index: 960; }
+.kpi-pop {
+  position: fixed;
+  width: max-content;
+  max-width: min(300px, calc(100vw - 24px));
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  background: rgba(16, 19, 24, 0.98);
+  border: 1px solid var(--border-2);
+  box-shadow: var(--shadow);
+  color: var(--text);
+  font-size: 13.5px;
+  line-height: 1.5;
+  text-transform: none;
+  letter-spacing: normal;
+}
+.kpi-pop::before {
+  content: "";
+  position: absolute;
+  top: -6px;
+  left: var(--flecha, 50%);
+  width: 10px;
+  height: 10px;
+  margin-left: -5px;
+  background: inherit;
+  border-left: 1px solid var(--border-2);
+  border-top: 1px solid var(--border-2);
+  transform: rotate(45deg);
+}
+.kpi-pop.is-arriba::before { top: auto; bottom: -6px; transform: rotate(225deg); }
 
 /* ---------- Tablas ---------- */
 .table-wrap { overflow-x: auto; }

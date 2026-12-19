@@ -27,6 +27,11 @@
     return { nombre: nombre || 'inicio', sub: resto.join('-') };
   }
 
+  // Algunos roles tienen su propia pantalla de entrada y secciones que no ven en el menú
+  const inicioDelRol = () => { const r = datos.rolInfo.inicio; return r && vistas[r] ? r : ''; };
+  const oculta = (r) => (datos.rolInfo.ocultar || []).includes(r);
+  const permitida = () => (!actual.modulo || datos.puede(actual.modulo)) && !oculta(ruta);
+
   function ctx() {
     return {
       sub,
@@ -38,6 +43,10 @@
 
   function contenido() {
     if (actual.modulo && !datos.puede(actual.modulo)) return h.pagina({ titulo: actual.titulo }) + h.bloqueo(actual.modulo);
+    if (oculta(ruta)) {
+      const ini = vistas[inicioDelRol() || 'inicio'];
+      return h.pagina({ titulo: actual.titulo }) + `<div class="pcard"><div class="lock-note">${icon('lock')}<span>Esta sección no está en el menú de ${util.esc(datos.rolInfo.nombre || 'tu rol')}. <a class="link" href="#${inicioDelRol() || 'inicio'}">Ir a ${util.esc(ini.titulo)}</a></span></div></div>`;
+    }
     return actual.render(ctx());
   }
 
@@ -56,7 +65,7 @@
       }
     }
     root.scrollTo(0, y);
-    if (actual.montar) actual.montar(ctx());
+    if (actual.montar && permitida()) actual.montar(ctx());
     contadores();
   }
 
@@ -68,6 +77,8 @@
 
   function navegar() {
     const r = leerHash();
+    // «Inicio» de un rol con pantalla propia: entra directo a ella
+    if (r.nombre === 'inicio' && inicioDelRol()) { root.location.replace(`#${inicioDelRol()}`); return; }
     const siguiente = vistas[r.nombre] ? r.nombre : 'inicio';
     // Otra vista u otra página de la misma (por ejemplo, del tablero a una Ficha): se empieza desde arriba
     const cambio = siguiente !== ruta || r.sub !== sub;
@@ -86,7 +97,7 @@
     doc.body.classList.remove('side-open');
     ui.close();
     viewEl.innerHTML = contenido();
-    if (actual.montar && (!actual.modulo || datos.puede(actual.modulo))) actual.montar(ctx());
+    if (actual.montar && permitida()) actual.montar(ctx());
     contadores();
     if (cambio) { root.scrollTo(0, 0); viewEl.focus({ preventScroll: true }); }
   }
@@ -121,7 +132,7 @@
   }
 
   function armarMenu() {
-    doc.querySelectorAll('[data-modulo]').forEach((el) => { el.hidden = !datos.puede(el.dataset.modulo); });
+    doc.querySelectorAll('[data-modulo]').forEach((el) => { el.hidden = !datos.puede(el.dataset.modulo) || (!!el.dataset.route && oculta(el.dataset.route)); });
     const emp = datos.config().empresa || {};
     $('#brand-nombre').textContent = emp.nombre || 'Gestión en Salud';
     $('#brand-tag').textContent = 'Sistema de Gestión en Salud';
@@ -181,7 +192,9 @@
     datos.cambiarRolDemo(e.target.value);
     if (SALUD.chatWidget) SALUD.chatWidget.reiniciar(); // el chat pasa a ser el de la otra persona
     ui.toast(`Ahora ves el sistema como ${datos.rolInfo.nombre}.`);
-    if (actual && actual.modulo && !datos.puede(actual.modulo)) root.location.hash = '#inicio';
+    // Un rol con pantalla de entrada propia empieza en ella
+    if (inicioDelRol()) { if (ruta !== inicioDelRol() || sub) root.location.hash = `#${inicioDelRol()}`; }
+    else if (actual && ((actual.modulo && !datos.puede(actual.modulo)) || oculta(ruta))) root.location.hash = '#inicio';
   });
 
   doc.addEventListener('click', (e) => {

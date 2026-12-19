@@ -143,7 +143,7 @@ Cada ingreso de un titular es una **Ficha**. El módulo atiende a las tres unida
 | **Care Salud** | Plan Único (PMO, solo aportes, RENAS) | sin contrato |
 | | Génesis Híbrido (aportes + diferencia de bolsillo por edad) | Contrato Génesis Híbrido |
 | | Génesis Directo (prepago puro, RENEM) | Contrato Génesis Directo |
-| **Celsius** y **MIC** | PMO | Contrato PMO de cada una |
+| **Celius** y **MyC** | PMO | Contrato PMO de cada una |
 
 **Portal del broker.** Cada broker entra con su usuario y ve **solo sus Fichas**.
 - **Titular:** CUIL/CUIT y DNI validados entre sí, fecha de nacimiento con la **edad calculada** (no se tipea), domicilio, localidad, **provincia**, **código postal** y **país** (Argentina por defecto), y CUIT del empleador.

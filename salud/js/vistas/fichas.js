@@ -248,7 +248,7 @@
   });
   /** Lo editable de una Ficha guardada (sin la DDJJ firmada ni la Clave Fiscal). La edad siempre sale de la fecha de nacimiento. */
   function copia(f) {
-    const x = JSON.parse(JSON.stringify({ unidad: f.unidad || 'care', modalidad: f.modalidad, planId: f.planId, titular: f.titular || {}, familiares: f.familiares || [], laboral: f.laboral || {}, ddjj: f.ddjj || {}, medioPago: f.medioPago || '' }));
+    const x = JSON.parse(JSON.stringify({ unidad: V.unidadDe(f).id, modalidad: f.modalidad, planId: f.planId, titular: f.titular || {}, familiares: f.familiares || [], laboral: f.laboral || {}, ddjj: f.ddjj || {}, medioPago: f.medioPago || '' }));
     delete x.ddjj.afiliado;
     x.ddjj.personas = x.ddjj.personas || {};
     const t = x.titular;
@@ -284,7 +284,7 @@
     const e = V.edadGuardada(nac, h.hoy());
     return `<div class="field is-ro fi-edad"><span class="label">Edad</span><output class="fi-valor${e === '' ? ' is-vacio' : ''}" id="${id}" aria-live="polite">${e === '' ? '—' : esc(edadTexto(e))}</output>${hint ? '<span class="hint">Se calcula sola con la fecha de nacimiento.</span>' : ''}</div>`;
   }
-  const planesDe = (x) => datos.all('planes').filter((p) => p.activo !== false && p.modalidad === x.modalidad && (!p.unidad || p.unidad === x.unidad));
+  const planesDe = (x) => datos.all('planes').filter((p) => p.activo !== false && p.modalidad === x.modalidad && (!p.unidad || V.idUnidad(p.unidad) === V.idUnidad(x.unidad)));
   function autoPlan(x) { const ps = planesDe(x); if (!ps.some((p) => p.id === x.planId)) x.planId = ps.length === 1 ? ps[0].id : ''; }
 
   /* ---------- Secciones: en carga, todo en solo lectura; cada una se corrige con su lápiz ---------- */
@@ -627,11 +627,37 @@
     rechazada: { nombre: 'Rechazadas', es: (f) => V.esRechazada(f) },
     desistida: { nombre: 'Desistidas', es: (f) => f.estado === 'desistida' }
   };
+  /**
+   * Lo que muestra cada fila de la bandeja, nunca en blanco: si a la Ficha le falta un dato, se toma de lo que
+   * leyó la IA (DNI o CODEM) o del CUIT; si tampoco está, la celda lo dice («Sin nombre cargado», «DNI sin cargar»).
+   */
+  const tituloPropio = (s) => String(s || '').toLowerCase().replace(/(^|[\s'-])(\S)/g, (m, a, b) => a + b.toUpperCase());
+  function filaFicha(f) {
+    const t = f.titular || {};
+    const lectura = (tipo) => { const d = (f.documentos || []).find((x) => x.tipo === tipo && x.lectura); return d ? d.lectura : {}; };
+    const frente = lectura('dni_frente');
+    const dorso = lectura('dni_dorso');
+    const codem = lectura('codem');
+    const cuit = t.cuit || dorso.cuil || codem.cuil || '';
+    const plan = datos.all('planes').find((p) => p.id === f.planId);
+    const mod = V.MODALIDADES[f.modalidad];
+    return {
+      titular: nombre(t) || tituloPropio([frente.nombre, frente.apellido].filter(Boolean).join(' ') || codem.nombre),
+      dni: V.dniNorm(t.dni) || (V.cuitValido(cuit) ? V.dniDeCuit(cuit) : '') || V.dniNorm(frente.dni),
+      cuit: cuit ? V.formatoCuit(cuit) : '',
+      unidad: V.unidadDe(f).nombre,
+      plan: mod ? mod.corto : (plan && plan.nombre) || 'Plan sin definir',
+      broker: (f.broker && (f.broker.nombre || f.broker.usuario)) || 'Sin broker asignado'
+    };
+  }
+  const sinDato = (txt) => `<span class="muted">${esc(txt)}</span>`;
+  const celdaTitular = (x) => `${x.titular ? `<span class="strong">${esc(x.titular)}</span>` : sinDato('Sin nombre cargado')}<span class="sub-line fi-nw">${x.dni ? `DNI ${esc(x.dni)}` : 'DNI sin cargar'}</span><span class="sub-line fi-nw">${x.cuit ? `CUIT ${esc(x.cuit)}` : 'CUIT sin cargar'}</span>`;
   function bandeja(st) {
     const g = GRUPOS[st.grupo] ? st.grupo : esMedico() && !audita() ? 'e3' : 'abiertas';
     const todas = datos.all('fichas').filter((f) => f.estado !== 'borrador');
     const yo = (datos.usuario || {}).id;
-    const l = todas.filter((f) => GRUPOS[g].es(f) && (!st.unidad || f.unidad === st.unidad) && (!st.turno || f.turno === st.turno) && (!st.mias || (f.asignadaA && f.asignadaA.id === yo)) && (!st.soloDemoradas || (slaDe(f) || {}).vencida) && buscaFicha(st.q, f, f.broker && f.broker.nombre))
+    const filas = new Map(todas.map((f) => [f, filaFicha(f)]));
+    const l = todas.filter((f) => GRUPOS[g].es(f) && (!st.unidad || V.unidadDe(f).id === st.unidad) && (!st.turno || f.turno === st.turno) && (!st.mias || (f.asignadaA && f.asignadaA.id === yo)) && (!st.soloDemoradas || (slaDe(f) || {}).vencida) && buscaFicha(st.q, f, f.broker && f.broker.nombre, filas.get(f).titular))
       .sort((a, b) => String(a.estadoDesde || a.enviadaEn || a.creadoEn).localeCompare(String(b.estadoDesde || b.enviadaEn || b.creadoEn)));
     const n = (k) => todas.filter(GRUPOS[k].es).length;
     const dem = todas.filter((f) => (slaDe(f) || {}).vencida).length;
@@ -650,18 +676,21 @@
         <select class="select sm" data-change="turno" aria-label="Turno"><option value="">Los dos turnos</option>${Object.entries(V.TURNOS).map(([k, t]) => `<option value="${k}"${st.turno === k ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>
         <label class="check"><input type="checkbox" data-change="mias"${st.mias ? ' checked' : ''}><span>Asignadas a mí</span></label>
         <label class="check"><input type="checkbox" data-change="solo-demoradas"${st.soloDemoradas ? ' checked' : ''}><span>Solo demoradas</span></label></div>
-      ${ui.table({
+      <div class="fi-bandeja">${ui.table({
         cols: [
-          { label: 'Ficha', primary: true, cell: (f) => `${punto(f.preDictamen && f.preDictamen.semaforo)} <a class="link" href="#fichas-${esc(f.id)}">${esc(f.numero)} · ${esc(nombre(f.titular))}</a><span class="sub-line">${esc(V.planCorto(f))} · ${cap(V.personasDe(f).length)} · broker ${esc((f.broker || {}).nombre || '')}</span>` },
-          { label: 'Estado', cell: (f) => `${chip(f)}${f.estado === 'firma_medico' && esAdminPrincipal() ? ` ${ui.badge('Override disponible', 'outline')}` : ''}` },
-          { label: 'Pre-dictamen IA', cell: (f) => (f.preDictamen ? `<span class="small">${esc(f.preDictamen.resumen)}</span>` : '—') },
+          { label: 'Ficha', primary: true, cell: (f) => `${punto(f.preDictamen && f.preDictamen.semaforo)} <a class="link fi-nw" href="#fichas-${esc(f.id)}">${esc(f.numero || 'Ficha sin número')}</a><span class="sub-line">${cap(V.personasDe(f).length)}</span>` },
+          { label: 'Titular', cell: (f) => celdaTitular(filas.get(f)) },
+          { label: 'Unidad y plan', cell: (f) => `<span class="fi-nw">${esc(filas.get(f).unidad)}</span><span class="sub-line fi-nw">${esc(filas.get(f).plan)}</span>` },
+          { label: 'Broker', cell: (f) => esc(filas.get(f).broker) },
+          { label: 'Estado', cls: 'fi-col-estado', cell: (f) => `${chip(f)}${f.estado === 'firma_medico' && esAdminPrincipal() ? ` ${ui.badge('Override disponible', 'outline')}` : ''}` },
+          { label: 'Pre-dictamen IA', cls: 'fi-col-ia', cell: (f) => (f.preDictamen ? `<span class="small">${esc(f.preDictamen.resumen)}</span>` : '—') },
           { label: 'SLA', cell: (f) => slaBarra(f) },
           { label: 'Turno', cell: (f) => `${esc(f.turno ? V.TURNOS[f.turno].split(' ')[0] : '—')}<span class="sub-line">${esc((f.asignadaA || {}).nombre || 'Sin asignar')}</span>` }
         ],
         rows: l,
         empty: 'No hay Fichas con ese filtro.',
         emptyIcon: 'inbox'
-      })}`;
+      })}</div>`;
   }
   function demoradas() {
     const todas = datos.all('fichas').map((f) => ({ f, s: slaDe(f) })).filter((x) => x.s && (x.s.vencida || x.s.porVencer)).sort((a, b) => (b.s.transcurridas - b.s.horas) - (a.s.transcurridas - a.s.horas));
@@ -669,7 +698,7 @@
     return `<div class="fi-columnas">
       <div>${ui.table({
         cols: [
-          { label: 'Ficha', primary: true, cell: (x) => `<a class="link" href="#fichas-${esc(x.f.id)}">${esc(x.f.numero)} · ${esc(nombre(x.f.titular))}</a><span class="sub-line">${esc(V.planCorto(x.f))} · broker ${esc((x.f.broker || {}).nombre || '')}</span>` },
+          { label: 'Ficha', primary: true, cell: (x) => { const r = filaFicha(x.f); return `<a class="link" href="#fichas-${esc(x.f.id)}">${esc(x.f.numero || 'Ficha sin número')} · ${r.titular ? esc(r.titular) : 'Sin nombre cargado'}</a><span class="sub-line">${r.dni ? `DNI ${esc(r.dni)}` : 'DNI sin cargar'} · ${esc(r.unidad)} · ${esc(r.plan)} · broker ${esc(r.broker)}</span>`; } },
           { label: 'Estado', cell: (x) => `${chip(x.f)}<span class="sub-line">desde ${fechaHora(x.f.estadoDesde)}</span>` },
           { label: 'Responsable', cell: (x) => esc(x.s.responsable) },
           { label: 'SLA', cell: (x) => slaBarra(x.f) }
@@ -1124,7 +1153,7 @@
       }
       const dem = datos.all('fichas').filter((f) => (slaDe(f) || {}).vencida).length;
       const cuerpo = { demoradas, motivos: catalogoMotivos, listanegra: listaNegra, normativa, integraciones }[sub] || bandeja;
-      return `${h.pagina({ titulo: 'Fichas · Módulo Comercial', sub: 'Care Salud, Celsius y MIC. Estado 1 (documentación y aportes) → Estado 2 (telefónica y/o contrato y DDJJ, según el plan) → Estado 3 (Auditoría Médica con hash) → Estado 4 (QR de ARCA y cierre).' })}
+      return `${h.pagina({ titulo: 'Fichas · Módulo Comercial', sub: 'Care Salud, Celius y MyC. Estado 1 (documentación y aportes) → Estado 2 (telefónica y/o contrato y DDJJ, según el plan) → Estado 3 (Auditoría Médica con hash) → Estado 4 (QR de ARCA y cierre).' })}
         ${h.avisoDemo()}
         ${ui.tabs([{ id: '', label: 'Bandeja', href: '#fichas' }, { id: 'demoradas', label: 'Demoradas', href: '#fichas-demoradas', n: dem || null }, { id: 'motivos', label: 'Motivos', href: '#fichas-motivos' }, { id: 'listanegra', label: 'Lista negra', href: '#fichas-listanegra', n: datos.all('listaNegra').length || null }, { id: 'normativa', label: 'Consulta normativa', href: '#fichas-normativa' }, { id: 'integraciones', label: 'Integraciones', href: '#fichas-integraciones' }], sub)}
         <div class="mt">${cuerpo(st)}</div>`;

@@ -11,7 +11,7 @@ Este documento cubre los cuatro entregables:
 
 Además, la [sección 5](#5-ia-pre-dictamen-con-vision-y-consulta-normativa-rag) explica la IA (pre-dictamen con Vision y RAG normativo).
 
-> **Módulo Comercial.** El esquema completo y actualizado está en [modulo-comercial.md](modulo-comercial.md). Cubre las unidades Care Salud, Celsius y MIC, los estados 1 a 4, el catálogo de motivos, el override del Administrador Principal, la Clave Fiscal cifrada, el chat privado de cada broker con el bot de avisos y la seguridad por fila. Este documento sigue siendo la referencia del detalle de firmas, webhooks e IA.
+> **Módulo Comercial.** El esquema completo y actualizado está en [modulo-comercial.md](modulo-comercial.md). Cubre las unidades Care Salud, Celius y MyC, los estados 1 a 4, el catálogo de motivos, el override del Administrador Principal, la Clave Fiscal cifrada, el chat privado de cada broker con el bot de avisos y la seguridad por fila. Este documento sigue siendo la referencia del detalle de firmas, webhooks e IA.
 
 | Pieza | Archivo |
 |---|---|
@@ -56,7 +56,7 @@ normativa_documentos 1───n normativa_fragmentos (texto + embedding)
 ### 1.2 Tablas
 
 ```sql
-CREATE TYPE modalidad    AS ENUM ('unico', 'hibrido', 'directo', 'pmo');   -- pmo: Celsius y MIC
+CREATE TYPE modalidad    AS ENUM ('unico', 'hibrido', 'directo', 'pmo');   -- pmo: Celius y MyC
 CREATE TYPE estado_ficha AS ENUM ('borrador', 'enviada', 'en_auditoria', 'auditoria_medica', 'observada',
   'auditoria_telefonica', 'firma_afiliado', 'firma_auditora', 'firma_medico', 'traspaso', 'clave_fiscal',
   'por_aprobar', 'aprobada', 'rechazada', 'desistida');   -- auditoria_medica: heredado de datos viejos
@@ -233,7 +233,7 @@ Los estados, su color y el recorrido de cada plan están en [modulo-comercial.md
 - **Estado 4**: Administración. En los planes con traspaso pide la Clave Fiscal al broker (`clave_fiscal`), envía el QR de ARCA y cierra.
 - **Observada** (amarillo) y **Rechazada** (rojo, con lista negra). El estado `no_aprobada` de los datos viejos se lee como `rechazada`.
 
-| | Único (Care) | Génesis Híbrido (Care) | Génesis Directo (Care) | PMO (Celsius y MIC) |
+| | Único (Care) | Génesis Híbrido (Care) | Génesis Directo (Care) | PMO (Celius y MyC) |
 |---|---|---|---|---|
 | Financiación | Aportes (RENAS), sin bolsillo | Aportes + diferencia de bolsillo por edad | 100 % de bolsillo (RENEM) | Aportes (RENAS) |
 | Auditoría telefónica | Sí | Sí | No | Sí |

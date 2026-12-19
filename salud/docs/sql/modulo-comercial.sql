@@ -37,13 +37,13 @@ CREATE TABLE usuarios (
 CREATE UNIQUE INDEX un_admin_principal ON usuarios ((rol)) WHERE rol = 'admin' AND activo;
 
 CREATE TABLE unidades_negocio (
-  id      text PRIMARY KEY,                       -- 'care', 'celsius', 'mic'
-  nombre  text NOT NULL                           -- 'Care Salud', 'Celsius', 'MIC'
+  id      text PRIMARY KEY,                       -- 'care', 'celius', 'myc'
+  nombre  text NOT NULL                           -- 'Care Salud', 'Celius', 'MyC'
 );
 
 -- Modalidad = el recorrido de la Ficha. Las banderas definen la máquina de estados.
 CREATE TABLE planes_unidad (
-  id         text PRIMARY KEY,                    -- 'care:unico', 'care:hibrido', 'care:directo', 'celsius:pmo', 'mic:pmo'
+  id         text PRIMARY KEY,                    -- 'care:unico', 'care:hibrido', 'care:directo', 'celius:pmo', 'myc:pmo'
   unidad_id  text NOT NULL REFERENCES unidades_negocio,
   modalidad  text NOT NULL CHECK (modalidad IN ('unico', 'hibrido', 'directo', 'pmo')),
   nombre     text NOT NULL,                       -- 'Plan Génesis Híbrido (RENAS + bolsillo)'
@@ -58,13 +58,13 @@ CREATE TABLE planes_unidad (
   CHECK (traspaso = aportes)                      -- sin aportes no hay traspaso: el Directo salta el QR
 );
 
-INSERT INTO unidades_negocio VALUES ('care', 'Care Salud'), ('celsius', 'Celsius'), ('mic', 'MIC');
+INSERT INTO unidades_negocio VALUES ('care', 'Care Salud'), ('celius', 'Celius'), ('myc', 'MyC');
 INSERT INTO planes_unidad (id, unidad_id, modalidad, nombre, registro, aportes, bolsillo, llamada, contrato, traspaso) VALUES
   ('care:unico',   'care',    'unico',   'Plan Único (PMO · solo aportes)',            'RENAS', true,  false, true,  false, true),
   ('care:hibrido', 'care',    'hibrido', 'Plan Génesis Híbrido (RENAS + bolsillo)',    'RENAS', true,  true,  true,  true,  true),
   ('care:directo', 'care',    'directo', 'Plan Génesis Directo (prepago · RENEM)',     'RENEM', false, true,  false, true,  false),
-  ('celsius:pmo',  'celsius', 'pmo',     'Contrato PMO (aportes · RENAS)',             'RENAS', true,  false, true,  true,  true),
-  ('mic:pmo',      'mic',     'pmo',     'Contrato PMO (aportes · RENAS)',             'RENAS', true,  false, true,  true,  true);
+  ('celius:pmo',   'celius',  'pmo',     'Contrato PMO (aportes · RENAS)',             'RENAS', true,  false, true,  true,  true),
+  ('myc:pmo',      'myc',     'pmo',     'Contrato PMO (aportes · RENAS)',             'RENAS', true,  false, true,  true,  true);
 
 -- Precio de bolsillo por categoría de edad (Génesis Híbrido y Directo)
 CREATE TABLE planes_precios (

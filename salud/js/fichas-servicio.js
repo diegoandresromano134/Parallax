@@ -154,7 +154,7 @@
     });
     const familiares = (Array.isArray(b.familiares) ? b.familiares : []).slice(0, 12).map((x, i) => Object.assign(limpiarPersona(x), { id: String(x.id || `fam${i + 1}`).replace(/[^\w-]/g, '').slice(0, 40) || `fam${i + 1}`, vinculo: V.VINCULOS.includes(x.vinculo) ? x.vinculo : 'Otro' }));
     const lab = b.laboral || {};
-    const unidad = V.UNIDADES[b.unidad] ? b.unidad : 'care';
+    const unidad = V.UNIDADES[V.idUnidad(b.unidad)] ? V.idUnidad(b.unidad) : 'care';
     const mods = V.UNIDADES[unidad].modalidades;
     const ddjj = Object.assign(V.limpiarDdjj(b.ddjj, { titular: t, familiares }), { completada: !!(b.ddjj && b.ddjj.completada) });
     return {
@@ -297,7 +297,7 @@
     return { link, canales, conAvisoClave: msj.conAvisoClave, asunto: msj.asunto, texto: msj.texto };
   }
   function aprobarDemo(f) {
-    const ev = { id: nuevoId('evt'), tipo: 'ficha.aprobada', payload: { fichaId: f.id, numero: f.numero, unidad: f.unidad, modalidad: f.modalidad }, creadoEn: ahora(), entregas: [] };
+    const ev = { id: nuevoId('evt'), tipo: 'ficha.aprobada', payload: { fichaId: f.id, numero: f.numero, unidad: V.unidadDe(f).id, modalidad: f.modalidad }, creadoEn: ahora(), entregas: [] };
     const entrega = (destino, fn) => { try { ev.entregas.push({ destino, estado: 'ok', intentos: 1, resultado: fn(), entregadoEn: ahora() }); } catch (e) { ev.entregas.push({ destino, estado: 'error', intentos: 1, ultimoError: e.message }); } };
     entrega('interno:padron', () => { const a = V.afiliadoDesde(db(), f, { nuevoId, hoy: hoy() }); L('afiliados').push(a); f.afiliadoId = a.id; return { afiliadoId: a.id, numero: a.numero }; });
     entrega('interno:credenciales', () => { const r = C.opsEmitir(db(), { hoy: hoy(), afiliadoIds: [f.afiliadoId], nuevoId, usuario: 'sistema' }); r.ops.forEach((op) => { if (op.op === 'insert') L(op.col).push(op.rec); else { const x = L(op.col).find((y) => y.id === op.id); if (x) Object.assign(x, op.patch); } }); return { emitidas: r.emitidas }; });
@@ -342,7 +342,7 @@
       const observada = f.estado === 'observada';
       if (observada) {
         // El plan no cambia en una corrección; lo que firmó el afiliado se conserva
-        Object.assign(d, { unidad: f.unidad, modalidad: f.modalidad, planId: f.planId });
+        Object.assign(d, { unidad: V.unidadDe(f).id, modalidad: f.modalidad, planId: f.planId });
         if (f.ddjj && f.ddjj.afiliado) d.ddjj.afiliado = f.ddjj.afiliado;
       }
       if (V.enListaNegra(db(), V.identificadores(d)).length) throw falla('Alguno de estos datos no puede afiliarse. Consultá con Auditoría.', 403);

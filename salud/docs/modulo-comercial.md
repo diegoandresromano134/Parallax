@@ -1,6 +1,6 @@
 # Módulo Comercial: Portal de Brokers, Auditoría interna y chat
 
-Este documento es la referencia técnica del Módulo Comercial del holding (Care Salud, Celsius y MIC). Cada ingreso de un titular es una **Ficha**. Cubre los tres entregables:
+Este documento es la referencia técnica del Módulo Comercial del holding (Care Salud, Celius y MyC). Cada ingreso de un titular es una **Ficha**. Cubre los tres entregables:
 
 1. [Esquema de la base de datos](#1-esquema-de-la-base-de-datos): Fichas, unidades de negocio y contratos, integrantes, hashes (afiliado, auditora, médico y override), catálogo de motivos, lista negra y salas de chat.
 2. [Lógica del backend](#2-lógica-del-backend):
@@ -111,13 +111,13 @@ CREATE UNIQUE INDEX un_admin_principal ON usuarios ((rol)) WHERE rol = 'admin' A
 
 ```sql
 CREATE TABLE unidades_negocio (
-  id      text PRIMARY KEY,                       -- 'care', 'celsius', 'mic'
-  nombre  text NOT NULL                           -- 'Care Salud', 'Celsius', 'MIC'
+  id      text PRIMARY KEY,                       -- 'care', 'celius', 'myc'
+  nombre  text NOT NULL                           -- 'Care Salud', 'Celius', 'MyC'
 );
 
 -- Modalidad = el recorrido de la Ficha. Las banderas definen la máquina de estados.
 CREATE TABLE planes_unidad (
-  id         text PRIMARY KEY,                    -- 'care:unico', 'care:hibrido', 'care:directo', 'celsius:pmo', 'mic:pmo'
+  id         text PRIMARY KEY,                    -- 'care:unico', 'care:hibrido', 'care:directo', 'celius:pmo', 'myc:pmo'
   unidad_id  text NOT NULL REFERENCES unidades_negocio,
   modalidad  text NOT NULL CHECK (modalidad IN ('unico', 'hibrido', 'directo', 'pmo')),
   nombre     text NOT NULL,                       -- 'Plan Génesis Híbrido (RENAS + bolsillo)'
@@ -132,13 +132,13 @@ CREATE TABLE planes_unidad (
   CHECK (traspaso = aportes)                      -- sin aportes no hay traspaso: el Directo salta el QR
 );
 
-INSERT INTO unidades_negocio VALUES ('care', 'Care Salud'), ('celsius', 'Celsius'), ('mic', 'MIC');
+INSERT INTO unidades_negocio VALUES ('care', 'Care Salud'), ('celius', 'Celius'), ('myc', 'MyC');
 INSERT INTO planes_unidad (id, unidad_id, modalidad, nombre, registro, aportes, bolsillo, llamada, contrato, traspaso) VALUES
   ('care:unico',   'care',    'unico',   'Plan Único (PMO · solo aportes)',            'RENAS', true,  false, true,  false, true),
   ('care:hibrido', 'care',    'hibrido', 'Plan Génesis Híbrido (RENAS + bolsillo)',    'RENAS', true,  true,  true,  true,  true),
   ('care:directo', 'care',    'directo', 'Plan Génesis Directo (prepago · RENEM)',     'RENEM', false, true,  false, true,  false),
-  ('celsius:pmo',  'celsius', 'pmo',     'Contrato PMO (aportes · RENAS)',             'RENAS', true,  false, true,  true,  true),
-  ('mic:pmo',      'mic',     'pmo',     'Contrato PMO (aportes · RENAS)',             'RENAS', true,  false, true,  true,  true);
+  ('celius:pmo',   'celius',  'pmo',     'Contrato PMO (aportes · RENAS)',             'RENAS', true,  false, true,  true,  true),
+  ('myc:pmo',      'myc',     'pmo',     'Contrato PMO (aportes · RENAS)',             'RENAS', true,  false, true,  true,  true);
 
 -- Precio de bolsillo por categoría de edad (Génesis Híbrido y Directo)
 CREATE TABLE planes_precios (
@@ -801,7 +801,7 @@ Así queda el recorrido de cada plan:
 Plan Único    enviada→en_auditoria ─▶ auditoria_telefonica ──────────▶ firma_auditora ─▶ firma_medico ─▶ traspaso ⇄ clave_fiscal ─(QR)▶ por_aprobar ─▶ aprobada
 Gén. Híbrido  enviada→en_auditoria ─▶ auditoria_telefonica ─▶ firma_afiliado ─▶ firma_auditora ─▶ firma_medico ─▶ traspaso ⇄ clave_fiscal ─(QR)▶ por_aprobar ─▶ aprobada
 Gén. Directo  enviada→en_auditoria ──────────────────────────▶ firma_afiliado ─▶ firma_auditora ─▶ firma_medico ───────────────────────────────▶ por_aprobar ─▶ aprobada
-PMO Celsius/MIC: igual que el Híbrido, con el Contrato PMO de la unidad.
+PMO Celius/MyC: igual que el Híbrido, con el Contrato PMO de la unidad.
                                                                                      └─ firma_medico: Médico Auditor u override del Administrador Principal
 
 Estado 4 con traspaso de aportes:
@@ -886,7 +886,7 @@ El eslabón `override` ocupa el lugar del médico en la cadena (`encaja('overrid
 
 ### 2.4 Clave Fiscal ARCA en el Estado 4 (AES-256-GCM) y envío condicional del QR
 
-La Clave Fiscal **no se pide en la carga**: no tiene sentido pedirla mientras la Ficha no está aprobada. Solo la usan los planes con traspaso de aportes (PMO de Celsius y MIC, Plan Único y Génesis Híbrido: `V.usaArca(f)`), y la gestión tiene su propio estado, `V.estadoArca(f)`:
+La Clave Fiscal **no se pide en la carga**: no tiene sentido pedirla mientras la Ficha no está aprobada. Solo la usan los planes con traspaso de aportes (PMO de Celius y MyC, Plan Único y Génesis Híbrido: `V.usaArca(f)`), y la gestión tiene su propio estado, `V.estadoArca(f)`:
 
 ```
 Gestión ARCA:  no_solicitada ─(Administración pide)▶ solicitada ─(el broker responde)▶ cargada ─(se envía el QR)▶ finalizada
@@ -1133,7 +1133,7 @@ Las pantallas siguen el contrato de vistas del panel (`SALUD.vistas.fichas`: `re
 | Componente | Función en `js/vistas/fichas.js` | Detalle |
 |---|---|---|
 | **Secciones con lápiz** | `seccion`, `seccionEditable` | En la Ficha nueva, todo está abierto. Al abrir una Ficha «En carga», cada sección (unidad y plan, titular, DNI, datos laborales, grupo familiar, DDJJ y documentación) se ve en **solo lectura**, con un lápiz «Editar» en la cabecera. Se edita una sección por vez, con «Guardar cambios» y «Cancelar», y al guardar vuelve a quedar bloqueada. «Enviar a Auditoría» espera a que no quede ninguna abierta. En una Ficha observada: el DNI y los documentos, siempre; los datos, si volvió de los Estados 1 a 3; la unidad y el plan, nunca. |
-| Unidad y plan | `seccionUnidad` | Tarjetas Care Salud / Celsius / MIC. Care muestra Único, Génesis Híbrido y Génesis Directo; Celsius y MIC, el Contrato PMO. |
+| Unidad y plan | `seccionUnidad` | Tarjetas Care Salud / Celius / MyC. Care muestra Único, Génesis Híbrido y Génesis Directo; Celius y MyC, el Contrato PMO. |
 | Datos del titular | `seccionTitular` | Nombre, apellido, CUIL/CUIT (dígito verificador), DNI, fecha de nacimiento con la **edad calculada en solo lectura** (`campoEdad`), nacionalidad, sexo, domicilio, localidad, **provincia** (desplegable), **código postal** (4 números o CPA), **país** (Argentina por defecto) y contacto. CUIT del empleador en `seccionLaboral`. |
 | **DNI con giro 3D** | `visorDni`, `caraDni` | Tarjeta con `perspective` y `rotateY(180deg)`: un clic gira entre frente y dorso. Cada cara tiene su propia carga **desde la Ficha nueva**: el archivo queda en espera hasta guardar (`/api/fichas/previos`). |
 | **OCR y cruce** | `cruceVivo`, `tablaCruce`, `sondearPrevios` | Al subir una cara, la IA la lee y la tabla «Declarado / Leído / Estado» marca cada discrepancia en rojo, sin haber guardado. |
@@ -1182,7 +1182,8 @@ El paso del código se habilita recién cuando abrió todos los documentos y com
 
 | Tema | Decisión |
 |---|---|
-| Celsius y MIC (PMO) | Siguen el recorrido del Híbrido: telefónica, Contrato PMO + DDJJ y QR. El pedido no lo aclaraba; se cambia con las banderas de `MODALIDADES`. |
+| Celius y MyC (PMO) | Siguen el recorrido del Híbrido: telefónica, Contrato PMO + DDJJ y QR. El pedido no lo aclaraba; se cambia con las banderas de `MODALIDADES`. |
+| Celius y MyC (antes Celsius y MIC) | Los códigos anteriores (`celsius`, `mic`) se siguen aceptando: `V.idUnidad` los traduce a `celius` y `myc`. En el documento firmado (versiones 2 y 3) la unidad conserva su código original, así las firmas anteriores al cambio de nombre siguen verificando. |
 | Administrador Principal | Es el rol `admin`. Su nombre (el del hash del override) sale del usuario: `SALUD_ADMIN_NOMBRE` al instalar. Conviene que haya **un solo** usuario admin; el esquema SQL lo fuerza con un índice único. |
 | Override | Pide clave personal + PIN + motivo de una lista cerrada, y solo se puede hacer en `firma_medico`, con la auditora ya firmada. «Caso simple» no se acepta si la DDJJ declara preexistencias. |
 | Equipo Comercial en el chat | Integran el canal de cada broker los usuarios `comercial` y `admin` activos. El broker los ve como un solo contacto, «Equipo Comercial», con la mejor presencia del grupo. |
