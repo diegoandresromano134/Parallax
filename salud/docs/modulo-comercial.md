@@ -78,7 +78,7 @@ CREATE EXTENSION IF NOT EXISTS pgcrypto;   -- gen_random_uuid(), digest()
 CREATE EXTENSION IF NOT EXISTS citext;
 
 CREATE TYPE rol_usuario AS ENUM ('admin', 'comercial', 'auditor', 'medico', 'broker',
-  'contable', 'rrhh', 'prestaciones', 'legales', 'telemedico');
+  'contable', 'rrhh', 'prestaciones', 'legales', 'telemedico', 'consulta');
 
 CREATE TYPE estado_ficha AS ENUM (
   'borrador',                                        -- carga del broker
@@ -172,9 +172,22 @@ END $$ LANGUAGE plpgsql;
 CREATE TRIGGER plantilla_solo_con_contrato BEFORE INSERT OR UPDATE ON plantillas_contrato
   FOR EACH ROW EXECUTE FUNCTION exige_plan_con_contrato();
 
+-- Lo que anota la base desde sus triggers (el historial del aporte mínimo, el audit log de 1.8) no se escribe a mano,
+-- ni se modifica ni se borra
+CREATE FUNCTION solo_la_base() RETURNS trigger AS $$
+BEGIN
+  IF TG_OP <> 'INSERT' OR pg_trigger_depth() < 2 THEN
+    RAISE EXCEPTION 'Los registros de % los anota la base: no se escriben a mano, ni se modifican ni se borran', TG_TABLE_NAME;
+  END IF;
+  RETURN NEW;
+END $$ LANGUAGE plpgsql;
+-- TRUNCATE no pasa por los triggers de cada fila: las tablas que controlan sus borrados no se vacían (también 1.5 a 1.8)
+CREATE FUNCTION sin_vaciar() RETURNS trigger AS $$
+BEGIN RAISE EXCEPTION 'La tabla % no se vacía: cada borrado pasa por sus controles', TG_TABLE_NAME; END $$ LANGUAGE plpgsql;
+
 -- Aporte mínimo PMO: un solo valor vigente (por defecto $ 17.000 por cápita). Vale para los planes PMO
 -- (Plan Único de Care, PMO de Celius y de MyC). Lo cambian solo Comercial y ventas y Dirección; cada cambio
--- guarda quién y cuándo, y queda en el historial.
+-- guarda quién y cuándo, y queda en el historial. No se borra ni se agrega otro.
 CREATE TABLE parametros_ventas (
   id                boolean PRIMARY KEY DEFAULT true CHECK (id),              -- una sola fila
   -- Al menos $ 1.000: frena los errores de tipeo (17 en lugar de 17.000)
@@ -190,22 +203,41 @@ CREATE TABLE aporte_minimo_historial (
   por      uuid NOT NULL REFERENCES usuarios,
   en       timestamptz NOT NULL DEFAULT now()
 );
+-- Corre como dueña de las tablas (SECURITY DEFINER): el usuario de la aplicación no escribe el historial
 CREATE FUNCTION cambiar_aporte_minimo() RETURNS trigger AS $$
 BEGIN
   IF current_setting('app.usuario_rol', true) IS DISTINCT FROM 'comercial'
      AND current_setting('app.usuario_rol', true) IS DISTINCT FROM 'admin' THEN
     RAISE EXCEPTION 'El aporte mínimo PMO lo cambian solo Comercial y ventas y Dirección';
   END IF;
+  -- Sin la fila, el envío se quedaría sin mínimo
+  IF TG_OP <> 'UPDATE' THEN
+    RAISE EXCEPTION 'El aporte mínimo PMO no se borra ni se agrega otro: se cambia el vigente';
+  END IF;
+  -- El mismo monto no es un cambio: no va al historial ni cambia quién lo fijó (como fijarAporteMinimo en el núcleo)
+  IF NEW.aporte_minimo_pmo = OLD.aporte_minimo_pmo THEN RETURN OLD; END IF;
   NEW.actualizado_por := current_setting('app.usuario_id')::uuid;
   NEW.actualizado_en  := now();
   INSERT INTO aporte_minimo_historial (monto, anterior, por) VALUES (NEW.aporte_minimo_pmo, OLD.aporte_minimo_pmo, NEW.actualizado_por);
   RETURN NEW;
-END $$ LANGUAGE plpgsql;
-CREATE TRIGGER aporte_minimo_quien BEFORE UPDATE ON parametros_ventas
+END $$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp;
+CREATE TRIGGER aporte_minimo_quien BEFORE INSERT OR UPDATE OR DELETE ON parametros_ventas
   FOR EACH ROW EXECUTE FUNCTION cambiar_aporte_minimo();
--- El broker ve la regla, no quién la cambió
+CREATE TRIGGER aporte_minimo_sin_vaciar BEFORE TRUNCATE ON parametros_ventas FOR EACH STATEMENT EXECUTE FUNCTION sin_vaciar();
+-- El historial lo escribe solo cambiar_aporte_minimo
+CREATE TRIGGER historial_solo_la_base BEFORE INSERT OR UPDATE OR DELETE ON aporte_minimo_historial
+  FOR EACH ROW EXECUTE FUNCTION solo_la_base();
+CREATE TRIGGER historial_sin_vaciar BEFORE TRUNCATE ON aporte_minimo_historial FOR EACH STATEMENT EXECUTE FUNCTION sin_vaciar();
+-- El broker ve la regla, no quién la cambió: la tabla es interna (1.9)
 CREATE VIEW aporte_minimo_vigente AS SELECT aporte_minimo_pmo FROM parametros_ventas;
+-- El mínimo que controla el envío (1.4): lo lee también con un broker, que no ve la tabla
+CREATE FUNCTION aporte_minimo() RETURNS numeric LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp
+  AS $$ SELECT aporte_minimo_pmo FROM parametros_ventas $$;
 ```
+
+El aporte mínimo no se borra ni se agrega otro: `aporte_minimo_quien` frena también el INSERT y el DELETE. Si igual faltara, el envío de un plan PMO falla.
+
+El historial lo escribe solo `cambiar_aporte_minimo`, que corre como dueña de las tablas: nadie lo escribe a mano, lo cambia ni lo borra (`solo_la_base`). Guardar el mismo monto no es un cambio: no va al historial ni cambia quién lo fijó, como `fijarAporteMinimo` en el núcleo. Las dos tablas son internas (1.9). El broker ve el monto en `aporte_minimo_vigente`, y el envío lo lee con `aporte_minimo()`, que también corre como dueña. `TRUNCATE` no pasa por los triggers de cada fila, así que estas tablas, y las que controlan sus borrados en 1.5 a 1.8, no se vacían (`sin_vaciar`).
 
 ### 1.4 Fichas e integrantes
 
@@ -219,17 +251,20 @@ CREATE TABLE fichas (
   plantilla_id      uuid REFERENCES plantillas_contrato,   -- la versión que firmó el afiliado
   estado            estado_ficha NOT NULL DEFAULT 'borrador',
   estado_desde      timestamptz  NOT NULL DEFAULT now(),   -- reloj del SLA
-  estado_antes_de_observar estado_ficha,                    -- a dónde vuelve cuando el broker reenvía
+  estado_antes_de_observar estado_ficha,                    -- lo anota la base al observar: a dónde vuelve cuando el broker reenvía
 
   -- Datos laborales (planes con aportes)
   cuit_empleador     char(11) CHECK (cuit_empleador ~ '^\d{11}$'),
   razon_social_empleador text,
-  aporte_per_capita  numeric(12,2),
+  aporte_per_capita  numeric(12,2) CHECK (aporte_per_capita <> 'NaN'),   -- NaN no: no es menor que ningún mínimo
   obra_social_actual text,
 
   -- Clave Fiscal ARCA: el checkbox «Autogestión realizada por el afiliado»
   arca_autogestion    boolean NOT NULL DEFAULT false,
   avisar_cambio_clave boolean GENERATED ALWAYS AS (NOT arca_autogestion) STORED,
+  -- Cuándo empezó la gestión de ARCA. Lo anota la base cuando Administración pide la clave, cuando se informa la
+  -- autogestión y cuando se cambia o destruye la clave guardada (mientras está guardada, cuenta ella). No se borra (1.6)
+  arca_iniciada_en    timestamptz,
 
   -- Observada / Rechazada: motivo del catálogo (obligatorio) + comentario (opcional)
   observacion_motivo_id text,                       -- FK a motivos (1.8)
@@ -260,8 +295,13 @@ CREATE TABLE fichas (
   -- Habilitar el grupo familiar incluye su DDJJ, las partidas y el DNI de los familiares
   CHECK (NOT ('grupo' = ANY (observacion_permisos)) OR observacion_permisos @> ARRAY['ddjj', 'doc:partida', 'doc:dni_familiar']),
   -- Observada después de la aprobación médica (Estado 4): los datos ya no se cambian, solo documentos
-  CHECK (estado <> 'observada' OR estado_antes_de_observar NOT IN ('traspaso', 'por_aprobar')
-         OR NOT (observacion_permisos && ARRAY['titular', 'grupo', 'laboral', 'ddjj']))
+  -- (tampoco si ya empezó la gestión de ARCA, aunque se vuelva a firmar: ficha_observacion_tras_arca, 1.6)
+  CHECK (estado <> 'observada' OR estado_antes_de_observar NOT IN ('traspaso', 'por_aprobar', 'aprobada')
+         OR NOT (observacion_permisos && ARRAY['titular', 'grupo', 'laboral', 'ddjj'])),
+  -- De dónde viene la observación lo anota la base al observarla (ficha_correccion_broker)
+  CHECK (estado <> 'observada' OR estado_antes_de_observar IS NOT NULL),
+  -- El motivo, lo habilitado y lo corregido son de cada observación: al salir de observada se borran
+  CHECK (estado = 'observada' OR (observacion_motivo_id IS NULL AND observacion_permisos = '{}' AND correccion_partes = '{}'))
 );
 CREATE INDEX fichas_por_broker ON fichas (broker_id, estado);
 CREATE INDEX fichas_sla    ON fichas (estado, estado_desde) WHERE estado NOT IN ('aprobada', 'rechazada', 'desistida');
@@ -305,7 +345,7 @@ CREATE TRIGGER titular_cuit_dni BEFORE INSERT OR UPDATE ON integrantes
 -- DDJJ de salud: una fila por integrante y pregunta (formulario dinámico).
 -- Las respuestas del broker (pre-auditoría) y las del afiliado al firmar se guardan por separado.
 CREATE TABLE ddjj_respuestas (
-  integrante_id uuid NOT NULL REFERENCES integrantes ON DELETE RESTRICT,
+  integrante_id uuid NOT NULL REFERENCES integrantes ON DELETE CASCADE,   -- quitar al integrante quita sus respuestas
   pregunta_id   text NOT NULL CHECK (pregunta_id IN ('cardio', 'metabolica', 'oncologica', 'respiratoria', 'renal',
                   'neuro', 'discapacidad', 'embarazo', 'internaciones', 'medicacion', 'pendientes')),
   origen        text NOT NULL CHECK (origen IN ('broker', 'afiliado')),
@@ -315,47 +355,159 @@ CREATE TABLE ddjj_respuestas (
   PRIMARY KEY (integrante_id, pregunta_id, origen)
 );
 
--- Correcciones del broker (2.2). Edita solo el borrador. Una vez enviada no cambia nada, salvo lo que la
--- administrativa habilitó al observarla; la unidad, el plan y la observación no los toca nunca.
--- En el Estado 4 solo informa la autogestión del afiliado (la clave va en arca_claves, 1.5).
+-- Correcciones del broker (2.2). Edita solo su borrador, y ahí solo los datos de la carga: el plan, los datos
+-- laborales y las observaciones de la DDJJ. Una vez enviada no cambia nada, salvo lo que la administrativa
+-- habilitó al observarla; la unidad, el plan y la observación no los toca nunca.
+-- En el Estado 4 solo informa la autogestión del afiliado (la clave va en arca_claves, 1.5), y no la desmarca.
+-- El estado lo cambia solo al enviarla o reenviarla (de borrador u observada a enviada): el recorrido es de Auditoría.
+-- Las fechas (reloj del SLA, envío) y lo interno (observación, rechazo, pre-dictamen, alta) los anotan la base y el equipo.
 CREATE FUNCTION correccion_del_broker() RETURNS trigger AS $$
-DECLARE libres text[] := ARRAY['estado', 'estado_desde', 'estado_antes_de_observar', 'enviada_en', 'avisar_cambio_clave'];
+DECLARE
+  libres    text[] := ARRAY['estado', 'avisar_cambio_clave'];
+  laborales text[] := ARRAY['cuit_empleador', 'razon_social_empleador', 'aporte_per_capita', 'obra_social_actual'];
 BEGIN
-  -- Cada observación empieza sin correcciones registradas
-  IF NEW.estado = 'observada' AND OLD.estado IS DISTINCT FROM 'observada' THEN NEW.correccion_partes := '{}'; END IF;
-  IF current_setting('app.usuario_rol', true) IS DISTINCT FROM 'broker' OR OLD.estado = 'borrador' THEN RETURN NEW; END IF;
-  IF OLD.estado = 'traspaso' THEN
-    libres := ARRAY['arca_autogestion', 'avisar_cambio_clave'];
-  ELSIF OLD.estado <> 'observada' THEN
-    RAISE EXCEPTION 'Una vez enviada, la Ficha no se puede editar';
-  ELSIF 'laboral' = ANY (OLD.observacion_permisos) THEN
-    libres := libres || ARRAY['cuit_empleador', 'razon_social_empleador', 'aporte_per_capita', 'obra_social_actual'];
+  -- Al observarla, la base anota de dónde viene y nadie lo cambia después. «enviada» cuenta como el Estado 1, igual
+  -- que en el núcleo, salvo recién reenviada de una observación posterior al Médico Auditor: sigue contando como esa
+  -- (en el núcleo, ese reenvío vuelve directo a su paso). Cada observación empieza sin correcciones registradas.
+  IF NEW.estado = 'observada' AND OLD.estado IS DISTINCT FROM 'observada' THEN
+    NEW.estado_antes_de_observar := CASE
+      WHEN OLD.estado = 'enviada' AND OLD.estado_antes_de_observar IN ('traspaso', 'por_aprobar', 'aprobada') THEN OLD.estado_antes_de_observar
+      WHEN OLD.estado = 'enviada' THEN 'en_auditoria'
+      ELSE OLD.estado END;
+    NEW.correccion_partes := '{}';
+  ELSIF NEW.estado_antes_de_observar IS DISTINCT FROM OLD.estado_antes_de_observar THEN
+    RAISE EXCEPTION 'De dónde viene la observación lo anota la base al observar la Ficha';
   END IF;
-  IF (to_jsonb(NEW) - libres) IS DISTINCT FROM (to_jsonb(OLD) - libres) THEN
-    RAISE EXCEPTION 'Una vez enviada, el broker cambia solo lo que habilitó Auditoría';
+  -- Cuándo empezó la gestión de ARCA no se borra; si Administración vuelve a pedir la clave, queda la primera fecha
+  IF OLD.arca_iniciada_en IS NOT NULL AND NEW.arca_iniciada_en IS NULL THEN
+    RAISE EXCEPTION 'Cuándo empezó la gestión de ARCA no se cambia ni se borra';
   END IF;
-  -- Si tocó los datos laborales, el reenvío controla el aporte mínimo aunque después le saquen el permiso
-  -- (la aplicación registra también el titular, el grupo y la DDJJ; acá alcanza con lo que controla el envío)
-  IF OLD.estado = 'observada' AND NOT ('laboral' = ANY (NEW.correccion_partes))
-     AND ROW(NEW.cuit_empleador, NEW.razon_social_empleador, NEW.aporte_per_capita, NEW.obra_social_actual)
-         IS DISTINCT FROM ROW(OLD.cuit_empleador, OLD.razon_social_empleador, OLD.aporte_per_capita, OLD.obra_social_actual) THEN
-    NEW.correccion_partes := array_append(NEW.correccion_partes, 'laboral');
+  NEW.arca_iniciada_en := coalesce(OLD.arca_iniciada_en, NEW.arca_iniciada_en);
+  IF es_broker() THEN
+    IF OLD.broker_id IS DISTINCT FROM yo() THEN
+      RAISE EXCEPTION 'La Ficha no es de este broker';
+    END IF;
+    IF NEW.estado IS DISTINCT FROM OLD.estado AND NOT (OLD.estado IN ('borrador', 'observada') AND NEW.estado = 'enviada') THEN
+      RAISE EXCEPTION 'El broker solo envía la Ficha, o la reenvía si está observada: no la pasa de % a %', OLD.estado, NEW.estado;
+    END IF;
+    IF OLD.estado = 'borrador' THEN
+      libres := libres || laborales || ARRAY['plan_unidad_id', 'plan_comercial_id', 'ddjj_observaciones'];
+      IF (to_jsonb(NEW) - libres) IS DISTINCT FROM (to_jsonb(OLD) - libres) THEN
+        RAISE EXCEPTION 'En el borrador el broker carga solo los datos de la Ficha: lo interno lo anotan la base y el equipo';
+      END IF;
+    ELSE
+      IF OLD.estado = 'traspaso' THEN
+        IF OLD.arca_autogestion AND NOT NEW.arca_autogestion THEN
+          RAISE EXCEPTION 'La autogestión informada no se desmarca: si hace falta la Clave Fiscal, la pide Administración';
+        END IF;
+        libres := libres || ARRAY['arca_autogestion'];
+      ELSIF OLD.estado <> 'observada' THEN
+        RAISE EXCEPTION 'Una vez enviada, la Ficha no se puede editar';
+      ELSE
+        IF 'laboral' = ANY (OLD.observacion_permisos) THEN libres := libres || laborales; END IF;
+        -- «Otras declaraciones / Observaciones» es parte de la DDJJ
+        IF 'ddjj' = ANY (OLD.observacion_permisos) THEN libres := libres || ARRAY['ddjj_observaciones']; END IF;
+      END IF;
+      IF (to_jsonb(NEW) - libres) IS DISTINCT FROM (to_jsonb(OLD) - libres) THEN
+        RAISE EXCEPTION 'Una vez enviada, el broker cambia solo lo que habilitó Auditoría';
+      END IF;
+      -- Si tocó los datos laborales, el reenvío controla el aporte mínimo aunque después le saquen el permiso
+      -- (la aplicación registra también el titular, el grupo y la DDJJ; acá alcanza con lo que controla el envío)
+      IF OLD.estado = 'observada' AND NOT ('laboral' = ANY (NEW.correccion_partes))
+         AND ROW(NEW.cuit_empleador, NEW.razon_social_empleador, NEW.aporte_per_capita, NEW.obra_social_actual)
+             IS DISTINCT FROM ROW(OLD.cuit_empleador, OLD.razon_social_empleador, OLD.aporte_per_capita, OLD.obra_social_actual) THEN
+        NEW.correccion_partes := array_append(NEW.correccion_partes, 'laboral');
+      END IF;
+    END IF;
+  END IF;
+  -- Se observa una Ficha en curso, como observar() en el núcleo: no un borrador ni una cerrada (si no, el reenvío
+  -- la mandaría a Auditoría sin los controles del envío)
+  IF NEW.estado = 'observada' AND OLD.estado IN ('borrador', 'aprobada', 'rechazada', 'desistida') THEN
+    RAISE EXCEPTION 'Esta Ficha no se puede observar ahora';
+  END IF;
+  -- Autogestión ⇒ no hay clave guardada (1.5), también desde este lado
+  IF NEW.arca_autogestion AND NOT OLD.arca_autogestion AND clave_guardada(NEW.id) THEN
+    RAISE EXCEPTION 'Con la Clave Fiscal guardada no se informa la autogestión: si hace falta, Administración la destruye y la vuelve a pedir';
+  END IF;
+  -- Lo anota la base: la fecha del envío; cuándo empezó la gestión de ARCA (Administración lo marca al pedir la
+  -- clave); y al salir de observada cierra la observación, como reenviar() en el núcleo: la próxima empieza de cero.
+  IF OLD.estado = 'borrador' AND NEW.estado = 'enviada' THEN
+    NEW.enviada_en := now();
+  END IF;
+  IF OLD.arca_iniciada_en IS NULL AND (NEW.arca_iniciada_en IS NOT NULL OR NEW.arca_autogestion) THEN
+    NEW.arca_iniciada_en := now();
+  END IF;
+  IF OLD.estado = 'observada' AND NEW.estado <> 'observada' THEN
+    NEW.observacion_motivo_id    := NULL;
+    NEW.observacion_comentario   := NULL;
+    NEW.observacion_permisos     := '{}';
+    NEW.observacion_permisos_por := NULL;
+    NEW.observacion_permisos_en  := NULL;
+    NEW.correccion_partes        := '{}';
   END IF;
   RETURN NEW;
 END $$ LANGUAGE plpgsql;
 CREATE TRIGGER ficha_correccion_broker BEFORE UPDATE ON fichas FOR EACH ROW EXECUTE FUNCTION correccion_del_broker();
 
+-- Alta de la Ficha por el broker: en borrador, a su nombre y solo con los datos de la carga. Lo interno
+-- (observación, rechazo, pre-dictamen, firma, alta en el padrón, ARCA) arranca vacío y las fechas las pone la base.
+CREATE FUNCTION alta_del_broker() RETURNS trigger AS $$
+DECLARE carga text[] := ARRAY['id', 'numero', 'broker_id', 'plan_unidad_id', 'plan_comercial_id', 'cuit_empleador',
+                              'razon_social_empleador', 'aporte_per_capita', 'obra_social_actual', 'ddjj_observaciones'];
+BEGIN
+  IF NOT es_broker() THEN RETURN NEW; END IF;
+  NEW.estado_desde := now();
+  NEW.creado_en    := now();
+  IF NEW.broker_id IS DISTINCT FROM yo() OR NEW.estado <> 'borrador' OR NEW.arca_autogestion
+     OR NEW.observacion_permisos <> '{}' OR NEW.correccion_partes <> '{}'
+     -- todo lo demás, vacío
+     OR jsonb_strip_nulls(to_jsonb(NEW) - carga - ARRAY['estado', 'estado_desde', 'creado_en', 'arca_autogestion',
+                          'avisar_cambio_clave', 'observacion_permisos', 'correccion_partes']) <> '{}' THEN
+    RAISE EXCEPTION 'El broker crea la Ficha en borrador, a su nombre y solo con los datos de la carga';
+  END IF;
+  RETURN NEW;
+END $$ LANGUAGE plpgsql;
+CREATE TRIGGER ficha_alta_broker BEFORE INSERT ON fichas FOR EACH ROW EXECUTE FUNCTION alta_del_broker();
+
+-- Baja: el broker borra solo su borrador (antes quita lo que tiene adentro). Una Ficha enviada no se borra.
+CREATE FUNCTION baja_del_broker() RETURNS trigger AS $$
+BEGIN
+  IF es_broker() THEN
+    IF OLD.broker_id IS DISTINCT FROM yo() THEN
+      RAISE EXCEPTION 'La Ficha no es de este broker';
+    END IF;
+    IF OLD.estado <> 'borrador' THEN
+      RAISE EXCEPTION 'Una vez enviada, la Ficha no se borra';
+    END IF;
+  END IF;
+  RETURN OLD;
+END $$ LANGUAGE plpgsql;
+CREATE TRIGGER ficha_baja_broker BEFORE DELETE ON fichas FOR EACH ROW EXECUTE FUNCTION baja_del_broker();
+
 -- Titular y familiares: después del envío, solo con «Datos del titular» o «Grupo familiar» habilitados.
--- El titular no se quita nunca; su nombre, DNI y CUIL ya no pueden quedar vacíos ni inválidos (CHECK de arriba).
+-- El titular no se quita nunca ni pasa a familiar (es titular si lo es antes o después del cambio); su nombre,
+-- DNI y CUIL ya no pueden quedar vacíos ni inválidos (CHECK de arriba). Un integrante no se pasa a otra Ficha.
+-- Quitar un familiar se lleva sus respuestas de la DDJJ y desliga sus documentos, que quedan en la Ficha (1.6).
 CREATE FUNCTION integrante_del_broker() RETURNS trigger AS $$
-DECLARE f fichas; fila integrantes;
+DECLARE f fichas; fila integrantes; titular boolean;
 BEGIN
   IF TG_OP = 'DELETE' THEN fila := OLD; ELSE fila := NEW; END IF;
-  IF current_setting('app.usuario_rol', true) IS DISTINCT FROM 'broker' THEN RETURN fila; END IF;
+  IF NOT es_broker() THEN RETURN fila; END IF;
+  IF TG_OP = 'UPDATE' AND NEW.ficha_id IS DISTINCT FROM OLD.ficha_id THEN
+    RAISE EXCEPTION 'Un integrante no se pasa a otra Ficha';
+  END IF;
+  -- Mientras corrige, la Ficha no cambia de estado: el envío espera a que termine, y lo que llega después ve la Ficha
+  -- enviada (FOR SHARE choca con el UPDATE del estado). Si la Ficha no se ve (es de otro broker), no se toca
+  PERFORM 1 FROM fichas WHERE id = fila.ficha_id FOR SHARE;
   SELECT * INTO f FROM fichas WHERE id = fila.ficha_id;
+  IF f.id IS NULL OR f.broker_id IS DISTINCT FROM yo() THEN
+    RAISE EXCEPTION 'La Ficha no es de este broker';
+  END IF;
+  titular := coalesce(OLD.es_titular, false) OR coalesce(NEW.es_titular, false);
   IF f.estado = 'borrador' OR (f.estado = 'observada'
-     AND (CASE WHEN fila.es_titular THEN 'titular' ELSE 'grupo' END) = ANY (f.observacion_permisos)
-     AND NOT (TG_OP = 'DELETE' AND fila.es_titular)) THEN
+     AND (CASE WHEN titular THEN 'titular' ELSE 'grupo' END) = ANY (f.observacion_permisos)
+     AND NOT (TG_OP = 'DELETE' AND titular)
+     AND NOT (TG_OP = 'UPDATE' AND NEW.es_titular IS DISTINCT FROM OLD.es_titular)) THEN
     RETURN fila;
   END IF;
   RAISE EXCEPTION 'Auditoría no habilitó este cambio en la Ficha %', f.numero;
@@ -363,13 +515,33 @@ END $$ LANGUAGE plpgsql;
 CREATE TRIGGER integrante_correccion_broker BEFORE INSERT OR UPDATE OR DELETE ON integrantes
   FOR EACH ROW EXECUTE FUNCTION integrante_del_broker();
 
--- Pre-auditoría de la DDJJ: después del envío, solo con «Pre-auditoría de la DDJJ» habilitada
+-- ¿Sigue el integrante en la base? Lo mira como dueña de la tabla: uno que el broker no ve no cuenta como quitado
+CREATE FUNCTION integrante_existe(integ uuid) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp
+  AS $$ SELECT EXISTS (SELECT 1 FROM integrantes WHERE id = integ) $$;
+-- Pre-auditoría de la DDJJ: después del envío, solo con «Pre-auditoría de la DDJJ» habilitada. El broker carga
+-- solo sus respuestas (las del afiliado las da él al firmar), y una respuesta no se pasa a otro integrante.
 CREATE FUNCTION ddjj_del_broker() RETURNS trigger AS $$
 DECLARE f fichas; integ uuid;
 BEGIN
   IF TG_OP = 'DELETE' THEN integ := OLD.integrante_id; ELSE integ := NEW.integrante_id; END IF;
-  IF current_setting('app.usuario_rol', true) IS NOT DISTINCT FROM 'broker' THEN
+  IF es_broker() THEN
+    -- Quitar un integrante se lleva sus respuestas, también las del afiliado (integrante_del_broker ya lo controló):
+    -- en cascada o en la misma sentencia que lo quita. Si el integrante sigue en la base, pasa por los controles de abajo
+    IF TG_OP = 'DELETE' AND NOT integrante_existe(integ) THEN
+      RETURN OLD;
+    END IF;
+    IF TG_OP = 'UPDATE' AND NEW.integrante_id IS DISTINCT FROM OLD.integrante_id THEN
+      RAISE EXCEPTION 'Una respuesta de la DDJJ no se pasa a otro integrante';
+    END IF;
+    IF 'afiliado' IN (OLD.origen, NEW.origen) THEN
+      RAISE EXCEPTION 'Las respuestas del afiliado las da él al firmar';
+    END IF;
+    -- Si la Ficha no se ve (es de otro broker), no se toca; mientras corrige, no cambia de estado (como en integrantes)
+    PERFORM 1 FROM fichas fi JOIN integrantes i ON i.ficha_id = fi.id WHERE i.id = integ FOR SHARE OF fi;
     SELECT fi.* INTO f FROM fichas fi JOIN integrantes i ON i.ficha_id = fi.id WHERE i.id = integ;
+    IF f.id IS NULL OR f.broker_id IS DISTINCT FROM yo() THEN
+      RAISE EXCEPTION 'La Ficha no es de este broker';
+    END IF;
     IF NOT (f.estado = 'borrador' OR (f.estado = 'observada' AND 'ddjj' = ANY (f.observacion_permisos))) THEN
       RAISE EXCEPTION 'Auditoría no habilitó la DDJJ en esta observación';
     END IF;
@@ -380,7 +552,7 @@ END $$ LANGUAGE plpgsql;
 CREATE TRIGGER ddjj_correccion_broker BEFORE INSERT OR UPDATE OR DELETE ON ddjj_respuestas
   FOR EACH ROW EXECUTE FUNCTION ddjj_del_broker();
 
--- Envío y reenvío: un plan PMO no sale con un aporte per cápita menor al mínimo vigente.
+-- Envío y reenvío: un plan PMO no sale con un aporte per cápita menor al mínimo vigente (ni sin mínimo vigente).
 -- En el reenvío de una observada se controla si Auditoría habilitó los datos laborales o si el broker los cambió
 -- en esta observación (aunque después le hayan sacado el permiso).
 CREATE FUNCTION envio_con_aporte_minimo() RETURNS trigger AS $$
@@ -390,9 +562,9 @@ BEGIN
       OR (OLD.estado = 'observada' AND NEW.estado NOT IN ('rechazada', 'desistida')
           AND ('laboral' = ANY (OLD.observacion_permisos) OR 'laboral' = ANY (OLD.correccion_partes))))
      AND (SELECT modalidad FROM planes_unidad WHERE id = NEW.plan_unidad_id) IN ('unico', 'pmo') THEN
-    SELECT aporte_minimo_pmo INTO minimo FROM parametros_ventas;
-    IF NEW.aporte_per_capita IS NULL OR NEW.aporte_per_capita < minimo THEN
-      RAISE EXCEPTION 'El aporte per cápita (%) no alcanza el mínimo exigido para el PMO (%)', coalesce(NEW.aporte_per_capita::text, 'sin cargar'), minimo;
+    minimo := aporte_minimo();   -- 1.3: también con un broker, que no ve la tabla
+    IF minimo IS NULL OR NEW.aporte_per_capita IS NULL OR NEW.aporte_per_capita < minimo THEN
+      RAISE EXCEPTION 'El aporte per cápita (%) no alcanza el mínimo exigido para el PMO (%)', coalesce(NEW.aporte_per_capita::text, 'sin cargar'), coalesce(minimo::text, 'sin cargar');
     END IF;
   END IF;
   RETURN NEW;
@@ -400,6 +572,21 @@ END $$ LANGUAGE plpgsql;
 CREATE TRIGGER ficha_envio_aporte_minimo BEFORE UPDATE OF estado ON fichas
   FOR EACH ROW WHEN (OLD.estado IS DISTINCT FROM NEW.estado) EXECUTE FUNCTION envio_con_aporte_minimo();
 ```
+
+Lo que controla la base en estas tablas:
+- **Alta** (`ficha_alta_broker`). El broker crea la Ficha a su nombre, en borrador y solo con los datos de la carga. Lo interno arranca vacío y las fechas las pone la base.
+- **Baja** (`ficha_baja_broker`). El broker borra solo su borrador, después de quitar lo que tiene adentro. Una Ficha enviada no se borra.
+- **Borrador** (`ficha_correccion_broker`). En su borrador el broker carga todo, pero en la fila de la Ficha cambia solo el plan, los datos laborales y las observaciones de la DDJJ.
+- **Después del envío** cambia solo lo que la administrativa habilitó al observarla. Con «Pre-auditoría de la DDJJ» habilitada también corrige «Otras declaraciones / Observaciones». El estado lo mueve solo al enviar o reenviar, y en el Estado 4 informa la autogestión, pero no la desmarca.
+- **Qué se observa.** Una Ficha en curso, como `observar()` en el núcleo: no un borrador ni una Ficha cerrada (aprobada, rechazada o desistida). Si no, el reenvío del broker la mandaría a Auditoría sin los controles del envío.
+- **De dónde viene la observación** (`estado_antes_de_observar`). Lo anota la base al observar, y un CHECK lo exige en toda Ficha observada. Una observación del Estado 4 que se reenvía queda en enviada, pero sigue contando como posterior al Médico Auditor: si la observan de nuevo, habilita solo documentos.
+- **Cada observación empieza de cero.** Al salir de observada, la base borra el motivo, lo habilitado y lo corregido, como `reenviar()` en el núcleo. Un CHECK lo exige.
+- **Fechas.** `enviada_en` (al enviar) y `estado_desde` (el reloj del SLA) los anota la base.
+- **Gestión de ARCA** (`arca_iniciada_en`). La base anota cuándo empezó: cuando Administración pide la clave, cuando se informa la autogestión o cuando se cambia o destruye la clave. No se borra, y si Administración vuelve a pedir la clave queda la primera fecha. Con la clave guardada no se informa la autogestión, tampoco desde el equipo: primero Administración destruye la clave (1.5).
+- **Integrantes y DDJJ** (`integrante_correccion_broker`, `ddjj_correccion_broker`). Un integrante o una respuesta de la DDJJ no se pasa a otra Ficha. El titular no se quita ni pasa a familiar, aunque esté habilitado el grupo familiar. Las respuestas del afiliado no las carga ni las borra el broker. Pero quitar un familiar, con «Grupo familiar» habilitado, se lleva todas sus respuestas (también las que firmó el afiliado) y desliga sus documentos, que quedan en la Ficha (1.6).
+- **Mientras corrige.** Los triggers de integrantes, DDJJ, documentos y Clave Fiscal toman la Ficha con `FOR SHARE`. El envío espera a que termine la corrección, y una corrección que llega después ve la Ficha enviada y no pasa.
+- **Aporte.** No puede ser NaN, que no es menor que ningún mínimo.
+- Si la Ficha no es del broker (o no la ve), sus triggers no dejan pasar el cambio. Cuenta como broker toda sesión que no tenga un rol del equipo (1.9).
 
 En la base JSON del servidor, lo que habilita la administrativa vive en la Ficha: `observacion.permisos` (y `permisosPor` y `permisosEn` cuando se cambia después). El aporte mínimo vive en `config.ventas.aporteMinimoPmo`, con `monto`, `actualizadoPor`, `actualizadoEn` y los últimos 20 cambios en `historial`. Las reglas están en [§2.2](#22-máquina-de-estados-condicional).
 
@@ -419,7 +606,7 @@ CREATE TABLE arca_claves (
   guardada_en  timestamptz NOT NULL DEFAULT now()
 );
 REVOKE ALL ON arca_claves FROM PUBLIC;
--- Autogestión ⇒ no puede haber clave guardada
+-- Autogestión ⇒ no puede haber clave guardada (y con la clave guardada no se informa la autogestión, 1.4)
 CREATE FUNCTION clave_sin_autogestion() RETURNS trigger AS $$
 BEGIN
   IF (SELECT arca_autogestion FROM fichas WHERE id = NEW.ficha_id) THEN
@@ -429,6 +616,44 @@ BEGIN
 END $$ LANGUAGE plpgsql;
 CREATE TRIGGER arca_sin_autogestion BEFORE INSERT OR UPDATE ON arca_claves
   FOR EACH ROW EXECUTE FUNCTION clave_sin_autogestion();
+-- ¿Hay clave guardada? Lo pregunta el control de la autogestión (1.4), también con un broker, que no ve las claves
+CREATE FUNCTION clave_guardada(ficha uuid) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp
+  AS $$ SELECT EXISTS (SELECT 1 FROM arca_claves WHERE ficha_id = ficha) $$;
+-- El broker guarda la clave de su Ficha en el Estado 4, a su nombre, y después no la cambia ni la borra:
+-- eso es de Administración. Si la Ficha no se ve (es de otro broker), no la guarda.
+CREATE FUNCTION clave_del_broker() RETURNS trigger AS $$
+DECLARE f fichas;
+BEGIN
+  IF NOT es_broker() THEN
+    RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
+  END IF;
+  IF TG_OP <> 'INSERT' THEN
+    RAISE EXCEPTION 'La Clave Fiscal guardada no la cambia ni la borra el broker';
+  END IF;
+  -- Mientras la guarda, la Ficha no sale del Estado 4 ni cambia la autogestión (1.4)
+  PERFORM 1 FROM fichas WHERE id = NEW.ficha_id FOR SHARE;
+  SELECT * INTO f FROM fichas WHERE id = NEW.ficha_id;
+  IF f.id IS NULL OR f.broker_id IS DISTINCT FROM yo() THEN
+    RAISE EXCEPTION 'La Ficha no es de este broker';
+  END IF;
+  IF f.estado <> 'traspaso' THEN
+    RAISE EXCEPTION 'El broker guarda la Clave Fiscal en el Estado 4, cuando Administración se la pide';
+  END IF;
+  NEW.guardada_por := yo();
+  NEW.guardada_en  := now();
+  RETURN NEW;
+END $$ LANGUAGE plpgsql;
+CREATE TRIGGER arca_clave_broker BEFORE INSERT OR UPDATE OR DELETE ON arca_claves
+  FOR EACH ROW EXECUTE FUNCTION clave_del_broker();
+-- Cambiar o destruir la clave (al enviar el QR, o porque no sirvió) no borra que la gestión de ARCA empezó (1.6)
+CREATE FUNCTION clave_destruida() RETURNS trigger AS $$
+BEGIN
+  UPDATE fichas SET arca_iniciada_en = now() WHERE id = OLD.ficha_id AND arca_iniciada_en IS NULL;
+  RETURN OLD;
+END $$ LANGUAGE plpgsql;
+CREATE TRIGGER arca_clave_destruida AFTER UPDATE OR DELETE ON arca_claves
+  FOR EACH ROW EXECUTE FUNCTION clave_destruida();
+CREATE TRIGGER arca_claves_sin_vaciar BEFORE TRUNCATE ON arca_claves FOR EACH STATEMENT EXECUTE FUNCTION sin_vaciar();
 -- Cada consulta queda registrada (quién, cuándo y para qué)
 CREATE TABLE arca_consultas (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -439,13 +664,17 @@ CREATE TABLE arca_consultas (
 
 La fila se **borra** al enviar el QR de ARCA: la gestión terminó y la clave ya no hace falta. Ese borrado lo hace solo el servicio y queda en el registro de auditoría.
 
+El broker guarda la clave solo en su Ficha, en el Estado 4 y a su nombre (`arca_clave_broker`), y no la lee, no la cambia ni la borra (1.9). Cambiarla o destruirla anota en la Ficha que la gestión de ARCA empezó (`arca_clave_destruida` escribe `arca_iniciada_en`).
+
+La clave y la autogestión no van juntas, en ningún orden, como en `cargarClave()`. Con la autogestión informada no se guarda clave (`arca_sin_autogestion`). Con la clave guardada no se informa la autogestión (1.4): lo pregunta `clave_guardada`, que corre como dueña de la tabla porque el broker no ve las claves. Si hace falta, Administración destruye la clave y la vuelve a pedir. La tabla no se vacía con `TRUNCATE`.
+
 ### 1.6 Documentos: legajo inmutable
 
 ```sql
 CREATE TABLE documentos (
   id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   ficha_id    uuid NOT NULL REFERENCES fichas ON DELETE RESTRICT,
-  integrante_id uuid REFERENCES integrantes,
+  integrante_id uuid REFERENCES integrantes ON DELETE SET NULL,   -- si se quita al integrante, el documento queda
   tipo        text NOT NULL,      -- dni_frente, dni_dorso, dni_familiar, codem, sabana, partida, cdil, cert_negativa,
                                   -- ddjj, consentimiento (videollamada del broker, solo video), otro,
                                   -- grabacion_auditoria, contrato, ddjj_firmada, qr_arca, evidencia_*
@@ -458,7 +687,8 @@ CREATE TABLE documentos (
   reemplaza_a uuid REFERENCES documentos,       -- versión nueva: se suma, la anterior queda
   subido_por  uuid REFERENCES usuarios,
   subido_en   timestamptz NOT NULL DEFAULT now(),
-  storage_key text NOT NULL       -- objeto en S3 con Object Lock (modo compliance) o archivo 0400
+  storage_key text NOT NULL,      -- objeto en S3 con Object Lock (modo compliance) o archivo 0400
+  CHECK (NOT permanente OR integrante_id IS NULL)   -- el legajo es de la Ficha, no de un integrante
 );
 
 -- Por tipo: audios de la telefónica, contratos, DDJJ, QR y evidencia de firmas son permanentes;
@@ -481,29 +711,114 @@ BEGIN
   RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
 END $$ LANGUAGE plpgsql;
 CREATE TRIGGER doc_inmutable BEFORE UPDATE OR DELETE ON documentos FOR EACH ROW EXECUTE FUNCTION legajo_inmutable();
+CREATE TRIGGER doc_sin_vaciar BEFORE TRUNCATE ON documentos FOR EACH STATEMENT EXECUTE FUNCTION sin_vaciar();
 
--- Después del envío, el broker sube solo los documentos que Auditoría habilitó al observar (2.2)
+-- Documentos del broker (2.2). En su borrador sube, reemplaza y borra. Después del envío solo suma los que Auditoría
+-- habilitó al observar (la versión nueva va en otra fila, con reemplaza_a) y ya no reemplaza ni borra ninguno.
+-- Sube solo la documentación de la carga: lo generado y lo interno (grabación, contrato y DDJJ firmados, QR,
+-- formulario de traspaso, evidencia) lo agrega el sistema. Quién lo subió y cuándo lo anota la base.
 CREATE FUNCTION documento_del_broker() RETURNS trigger AS $$
 DECLARE f fichas;
 BEGIN
-  IF current_setting('app.usuario_rol', true) IS DISTINCT FROM 'broker' THEN RETURN NEW; END IF;
+  IF NOT es_broker() THEN
+    RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
+  END IF;
+  -- Al quitar un integrante, la base desliga sus documentos (integrante_del_broker ya controló que podía quitarlo)
+  IF TG_OP = 'UPDATE' AND pg_trigger_depth() > 1 AND NEW.integrante_id IS NULL
+     AND (to_jsonb(NEW) - 'integrante_id') = (to_jsonb(OLD) - 'integrante_id')
+     AND NOT EXISTS (SELECT 1 FROM integrantes WHERE id = OLD.integrante_id) THEN
+    RETURN NEW;
+  END IF;
+  IF TG_OP <> 'INSERT' THEN
+    -- Mientras cambia el borrador, la Ficha no cambia de estado (como en integrantes)
+    PERFORM 1 FROM fichas WHERE id = OLD.ficha_id FOR SHARE;
+    SELECT * INTO f FROM fichas WHERE id = OLD.ficha_id;
+    IF f.id IS NULL OR f.broker_id IS DISTINCT FROM yo() THEN
+      RAISE EXCEPTION 'La Ficha no es de este broker';
+    END IF;
+    IF f.estado <> 'borrador' THEN
+      RAISE EXCEPTION 'Una vez enviada, el broker no reemplaza ni borra documentos: la versión nueva se suma, si Auditoría la habilita';
+    END IF;
+    IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+  END IF;
+  IF NEW.tipo NOT IN ('dni_frente', 'dni_dorso', 'dni_familiar', 'partida', 'codem', 'sabana', 'cdil', 'cert_negativa',
+                      'ddjj', 'consentimiento', 'otro') THEN
+    RAISE EXCEPTION 'El broker no sube documentos de tipo %: los agrega el sistema', NEW.tipo;
+  END IF;
+  NEW.subido_por := yo();
+  NEW.subido_en  := now();
+  NEW.interno    := false;
+  NEW.permanente := false;
+  PERFORM 1 FROM fichas WHERE id = NEW.ficha_id FOR SHARE;
   SELECT * INTO f FROM fichas WHERE id = NEW.ficha_id;
-  IF f.estado = 'borrador' OR (f.estado = 'observada' AND
-     (CASE WHEN NEW.tipo IN ('dni', 'dni_frente', 'dni_dorso') THEN 'dni' ELSE 'doc:' || NEW.tipo END) = ANY (f.observacion_permisos)) THEN
+  IF f.id IS NULL OR f.broker_id IS DISTINCT FROM yo() THEN
+    RAISE EXCEPTION 'La Ficha no es de este broker';
+  END IF;
+  IF NEW.integrante_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM integrantes WHERE id = NEW.integrante_id AND ficha_id = NEW.ficha_id) THEN
+    RAISE EXCEPTION 'El integrante del documento tiene que ser de la misma Ficha';
+  END IF;
+  -- La versión nueva reemplaza a un documento de la carga del mismo tipo: nunca al legajo ni a lo interno
+  IF NEW.reemplaza_a IS NOT NULL AND NOT EXISTS (SELECT 1 FROM documentos WHERE id = NEW.reemplaza_a AND ficha_id = NEW.ficha_id
+                                                 AND tipo = NEW.tipo AND NOT permanente AND NOT interno) THEN
+    RAISE EXCEPTION 'La versión nueva reemplaza a un documento de la carga, del mismo tipo y de la misma Ficha';
+  END IF;
+  IF f.estado = 'borrador' OR (TG_OP = 'INSERT' AND f.estado = 'observada' AND
+     (CASE WHEN NEW.tipo IN ('dni_frente', 'dni_dorso') THEN 'dni' ELSE 'doc:' || NEW.tipo END) = ANY (f.observacion_permisos)) THEN
     RETURN NEW;
   END IF;
   RAISE EXCEPTION 'Una vez enviada, solo se suben los documentos que Auditoría habilita al observarla';
 END $$ LANGUAGE plpgsql;
-CREATE TRIGGER doc_carga_broker BEFORE INSERT ON documentos FOR EACH ROW EXECUTE FUNCTION documento_del_broker();
+CREATE TRIGGER doc_carga_broker BEFORE INSERT OR UPDATE OR DELETE ON documentos FOR EACH ROW EXECUTE FUNCTION documento_del_broker();
 
--- Lectura de la IA (Vision/OCR) por documento: interna
+-- Para todos: la versión nueva reemplaza a un documento de la misma Ficha y del mismo tipo, como reemplazar() en el
+-- servidor (del DNI, cada cara a la suya)
+CREATE FUNCTION version_del_mismo_tipo() RETURNS trigger AS $$
+BEGIN
+  IF NEW.reemplaza_a IS NOT NULL
+     AND NOT EXISTS (SELECT 1 FROM documentos WHERE id = NEW.reemplaza_a AND ficha_id = NEW.ficha_id AND tipo = NEW.tipo) THEN
+    RAISE EXCEPTION 'La versión nueva reemplaza a un documento de la misma Ficha y del mismo tipo';
+  END IF;
+  RETURN NEW;
+END $$ LANGUAGE plpgsql;
+CREATE TRIGGER doc_version_mismo_tipo BEFORE INSERT OR UPDATE OF reemplaza_a, ficha_id, tipo ON documentos
+  FOR EACH ROW EXECUTE FUNCTION version_del_mismo_tipo();
+
+-- Empezada la gestión de ARCA, una observación habilita solo documentos, aunque la Ficha haya vuelto a firmarse
+-- (es observacionPosMedica y arcaIniciada del núcleo). Cuenta lo que no se borra: arca_iniciada_en (la clave
+-- pedida, cambiada o destruida, la autogestión informada; 1.4 y 1.5), la clave guardada, y el QR o el formulario
+-- de traspaso en el legajo. Se controla al observar y al cambiar lo habilitado, y solo ahí lee la clave y el
+-- legajo (nunca con un broker); desde el Estado 4 ya lo frena el CHECK de fichas (1.4). Corre después de
+-- ficha_correccion_broker (los triggers van por orden alfabético), que anota de dónde viene la observación.
+CREATE FUNCTION observacion_tras_arca() RETURNS trigger AS $$
+BEGIN
+  IF NEW.estado = 'observada' AND NEW.observacion_permisos && ARRAY['titular', 'grupo', 'laboral', 'ddjj']
+     AND (OLD.estado <> 'observada' OR NEW.observacion_permisos IS DISTINCT FROM OLD.observacion_permisos)
+     AND NEW.estado_antes_de_observar NOT IN ('traspaso', 'por_aprobar', 'aprobada') THEN
+    IF NEW.arca_iniciada_en IS NOT NULL OR EXISTS (SELECT 1 FROM arca_claves WHERE ficha_id = NEW.id)
+       OR EXISTS (SELECT 1 FROM documentos WHERE ficha_id = NEW.id AND tipo IN ('qr_arca', 'formulario_traspaso')) THEN
+      RAISE EXCEPTION 'Ya empezó la gestión de ARCA de la Ficha %: la observación habilita solo documentos', NEW.numero;
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$ LANGUAGE plpgsql;
+CREATE TRIGGER ficha_observacion_tras_arca BEFORE UPDATE ON fichas FOR EACH ROW EXECUTE FUNCTION observacion_tras_arca();
+
+-- Lectura de la IA (Vision/OCR) por documento: interna (1.9)
 CREATE TABLE lecturas_ia (
-  documento_id uuid PRIMARY KEY REFERENCES documentos,
+  documento_id uuid PRIMARY KEY REFERENCES documentos ON DELETE CASCADE,   -- se va con el documento (el legajo no se borra)
   estado       text NOT NULL CHECK (estado IN ('pendiente', 'lista', 'error')),
   datos        jsonb,              -- según el esquema del tipo (DNI: dni, apellido, nombre, nacimiento…)
   leido_en     timestamptz
 );
 ```
+
+Después del envío, el broker no reemplaza ni borra ningún documento (`doc_carga_broker`): la versión nueva va en otra fila, con `reemplaza_a`, y solo si Auditoría la habilitó. Sube solo los tipos de la carga, y quién lo subió y cuándo lo anota la base.
+
+La versión nueva reemplaza a un documento de la misma Ficha y del mismo tipo, para todos (`doc_version_mismo_tipo`, como `reemplazar()` en el servidor; del DNI, cada cara a la suya). La del broker, además, nunca reemplaza al legajo ni a lo interno.
+
+Si se quita a un integrante, sus documentos quedan en la Ficha, sin integrante (`ON DELETE SET NULL`). Por eso el legajo nunca va atado a un integrante (CHECK): esa desligadura sería cambiar el legajo. Quitar un documento del borrador se lleva su lectura de la IA (`ON DELETE CASCADE`); el legajo no se borra, así que su lectura queda.
+
+`ficha_observacion_tras_arca` hace en la base lo que `observacionPosMedica` y `arcaIniciada` hacen en el núcleo. Si ya empezó la gestión de ARCA (`arca_iniciada_en`, la clave guardada, o el QR o el formulario de traspaso en el legajo), una observación habilita solo documentos, aunque la Ficha haya vuelto a firmarse.
 
 ### 1.7 Hashes: afiliado, auditora, Médico Auditor y override
 
@@ -555,6 +870,7 @@ CREATE FUNCTION solo_agregar() RETURNS trigger AS $$
 BEGIN RAISE EXCEPTION 'Los registros de % no se modifican ni se borran', TG_TABLE_NAME; END $$ LANGUAGE plpgsql;
 CREATE TRIGGER firmas_inmutables BEFORE UPDATE OR DELETE ON firmas_ficha
   FOR EACH ROW EXECUTE FUNCTION solo_agregar();
+CREATE TRIGGER firmas_sin_vaciar BEFORE TRUNCATE ON firmas_ficha FOR EACH STATEMENT EXECUTE FUNCTION sin_vaciar();
 
 -- Encadenado, orden por plan, auditora y médico con su rol, override solo del Administrador Principal
 CREATE FUNCTION validar_firma() RETURNS trigger AS $$
@@ -591,6 +907,8 @@ BEGIN
 END $$ LANGUAGE plpgsql;
 CREATE TRIGGER firmas_validas BEFORE INSERT ON firmas_ficha FOR EACH ROW EXECUTE FUNCTION validar_firma();
 ```
+
+Las firmas son internas: el broker no las lee ni las escribe, tampoco en sus Fichas (1.9). La firma del afiliado entra por el flujo público, con el rol `sistema`. La tabla no se vacía con `TRUNCATE`.
 
 ### 1.8 Catálogo de motivos, lista negra y audit log
 
@@ -643,8 +961,10 @@ CREATE TABLE lista_negra (
 );
 CREATE TRIGGER lista_negra_permanente BEFORE UPDATE OR DELETE ON lista_negra
   FOR EACH ROW EXECUTE FUNCTION solo_agregar();
+CREATE TRIGGER lista_negra_sin_vaciar BEFORE TRUNCATE ON lista_negra FOR EACH STATEMENT EXECUTE FUNCTION sin_vaciar();
 
--- Al pasar a Rechazada, el CUIT y todos los DNIs entran solos a la lista negra
+-- Al pasar a Rechazada, el CUIT y todos los DNIs entran solos a la lista negra. Esta función y la del bloqueo corren
+-- como dueñas de la tabla: el usuario de la aplicación no lee ni escribe la lista negra (1.9)
 CREATE FUNCTION rechazo_a_lista_negra() RETURNS trigger AS $$
 BEGIN
   INSERT INTO lista_negra (tipo, valor, de, ficha_id, motivo_id, motivo, por)
@@ -655,7 +975,7 @@ BEGIN
     FROM integrantes i JOIN motivos m ON m.id = NEW.rechazo_motivo_id WHERE i.ficha_id = NEW.id
   ON CONFLICT (tipo, valor) DO NOTHING;
   RETURN NEW;
-END $$ LANGUAGE plpgsql;
+END $$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp;
 CREATE TRIGGER ficha_rechazada AFTER UPDATE OF estado ON fichas
   FOR EACH ROW WHEN (NEW.estado = 'rechazada' AND OLD.estado <> 'rechazada') EXECUTE FUNCTION rechazo_a_lista_negra();
 
@@ -666,7 +986,7 @@ BEGIN
     RAISE EXCEPTION 'Alguno de estos datos no puede afiliarse. Consultá con Auditoría.';  -- mensaje genérico a propósito
   END IF;
   RETURN NEW;
-END $$ LANGUAGE plpgsql;
+END $$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp;
 CREATE TRIGGER integrante_no_bloqueado BEFORE INSERT OR UPDATE ON integrantes
   FOR EACH ROW EXECUTE FUNCTION bloquear_lista_negra();
 
@@ -684,6 +1004,10 @@ CREATE TABLE transiciones (
 );
 CREATE TRIGGER transiciones_inmutables BEFORE UPDATE OR DELETE ON transiciones
   FOR EACH ROW EXECUTE FUNCTION solo_agregar();
+-- Cada paso lo anota registrar_transicion al cambiar el estado: nadie lo agrega a mano (1.3). Corre como dueña de
+-- la tabla: el usuario de la aplicación no escribe el audit log
+CREATE TRIGGER transiciones_solo_la_base BEFORE INSERT ON transiciones FOR EACH ROW EXECUTE FUNCTION solo_la_base();
+CREATE TRIGGER transiciones_sin_vaciar BEFORE TRUNCATE ON transiciones FOR EACH STATEMENT EXECUTE FUNCTION sin_vaciar();
 CREATE FUNCTION registrar_transicion() RETURNS trigger AS $$
 BEGIN
   NEW.estado_desde := now();
@@ -693,7 +1017,7 @@ BEGIN
           current_setting('app.detalle', true));
   PERFORM pg_notify('ficha_estado', json_build_object('ficha', NEW.id, 'broker', NEW.broker_id, 'estado', NEW.estado)::text);
   RETURN NEW;
-END $$ LANGUAGE plpgsql;
+END $$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp;
 CREATE TRIGGER ficha_transicion BEFORE UPDATE OF estado ON fichas
   FOR EACH ROW WHEN (OLD.estado IS DISTINCT FROM NEW.estado) EXECUTE FUNCTION registrar_transicion();
 
@@ -706,7 +1030,8 @@ CREATE TABLE sla_estados (
 INSERT INTO sla_estados VALUES ('enviada', 4, 'Auditoría'), ('en_auditoria', 24, 'Auditoría'), ('auditoria_medica', 24, 'Médico Auditor'),
   ('auditoria_telefonica', 48, 'Auditoría'), ('firma_afiliado', 72, 'Afiliado'), ('firma_auditora', 24, 'Auditoría'),
   ('firma_medico', 24, 'Médico Auditor'), ('traspaso', 240, 'Administración'), ('por_aprobar', 24, 'Administración'), ('observada', 72, 'Broker');
-CREATE VIEW fichas_demoradas AS
+-- Con los permisos de quien la consulta: con el usuario de la aplicación, un broker ve solo las suyas (1.9)
+CREATE VIEW fichas_demoradas WITH (security_invoker = true) AS
   SELECT f.id, f.numero, f.estado, s.responsable, f.estado_desde + make_interval(hours => s.horas) AS vence
   FROM fichas f JOIN sla_estados s ON s.estado = f.estado
   WHERE now() > f.estado_desde + make_interval(hours => s.horas);
@@ -714,33 +1039,77 @@ CREATE VIEW fichas_demoradas AS
 
 `pg_notify('ficha_estado', …)` es el gancho del bot: el proceso de Node escucha con `LISTEN ficha_estado` y publica el aviso en el WebSocket (sección 2.5).
 
+La lista negra y el audit log los escriben triggers que corren como dueños de las tablas (`rechazo_a_lista_negra` y `registrar_transicion`), y `bloquear_lista_negra` la lee igual. Así el usuario de la aplicación no necesita permisos sobre esas tablas, y el broker no lee la lista negra (1.9) ni escribe el audit log: lo anota solo la base (`transiciones_solo_la_base`). Ninguna de las dos se vacía con `TRUNCATE`. `fichas_demoradas` corre con los permisos de quien la consulta: con el usuario de la aplicación, un broker ve solo las suyas.
+
 ### 1.9 Aislamiento en la base (Row Level Security)
 
-El servidor se conecta con un usuario de base que **no es dueño** de las tablas (`app_salud`), así que las políticas se aplican siempre. Cada transacción empieza con `SET LOCAL app.usuario_id = '<uuid>'` y `SET LOCAL app.usuario_rol = '<rol>'`. Si quien opera es un broker, también hace `SET LOCAL ROLE rol_broker`.
+El servidor se conecta con un usuario de base que **no es dueño** de las tablas (`app_salud`), así que las políticas se aplican siempre, también a los pedidos de los brokers. Cada transacción empieza con `SET LOCAL app.usuario_id = '<uuid>'` y `SET LOCAL app.usuario_rol = '<rol>'`.
+
+Los poderes del equipo los dan solo sus roles (`admin`, `comercial`, `auditor` y `medico`) y `sistema`, que usan la firma pública del afiliado, la IA y los procesos de fondo (`es_equipo`). Cualquier otro valor cuenta como broker: vacío, sin definir (una conexión del pool que quedó sin rol), mal escrito o de otro módulo. Y sin usuario no es dueño de ninguna Ficha. Si el código se olvida del rol, la base cierra.
+
+Las políticas deciden qué filas ve y toca el broker. Las columnas internas de su propia Ficha (el pre-dictamen, el dictamen médico, el override) las saca el servidor al armar la respuesta (`fichaParaBroker`, 2.1). Para leer sin pasar por el servidor (un tablero, una exportación) está `rol_broker`, que solo lee las vistas recortadas: con ese rol no se carga ni se envía una Ficha.
 
 ```sql
-CREATE FUNCTION es_broker() RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT current_setting('app.usuario_rol') = 'broker' $$;
-CREATE FUNCTION yo() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT current_setting('app.usuario_id')::uuid $$;
+-- Quién opera lo dice cada pedido (SET LOCAL app.usuario_rol y app.usuario_id). Los poderes del equipo los dan solo
+-- sus roles y 'sistema' (la firma pública del afiliado, la IA y los procesos de fondo). Cualquier otro valor, vacío
+-- o sin definir (una conexión del pool que quedó sin rol, un error de tipeo, un rol de otro módulo) cuenta como
+-- broker, y sin usuario no es dueño de ninguna Ficha: si el código se equivoca, la base cierra.
+CREATE FUNCTION es_equipo() RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT coalesce(current_setting('app.usuario_rol', true), '') IN ('admin', 'comercial', 'auditor', 'medico', 'sistema') $$;
+CREATE FUNCTION es_broker() RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT NOT es_equipo() $$;
+CREATE FUNCTION yo() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT nullif(current_setting('app.usuario_id', true), '')::uuid $$;
 
--- 1) Políticas: aunque el código se equivoque, un broker no lee ni edita Fichas ajenas
-ALTER TABLE fichas      ENABLE ROW LEVEL SECURITY;
-ALTER TABLE integrantes ENABLE ROW LEVEL SECURITY;
-ALTER TABLE documentos  ENABLE ROW LEVEL SECURITY;
+-- 1) Políticas: aunque el código se equivoque, un broker no lee ni edita Fichas ajenas, ni lo que cuelga de ellas
+ALTER TABLE fichas          ENABLE ROW LEVEL SECURITY;
+ALTER TABLE integrantes     ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ddjj_respuestas ENABLE ROW LEVEL SECURITY;
+ALTER TABLE documentos      ENABLE ROW LEVEL SECURITY;
+ALTER TABLE arca_claves     ENABLE ROW LEVEL SECURITY;
 CREATE POLICY fichas_ver ON fichas FOR SELECT
   USING (NOT es_broker() OR broker_id = yo());
 CREATE POLICY fichas_crear ON fichas FOR INSERT
   WITH CHECK (NOT es_broker() OR (broker_id = yo() AND estado = 'borrador'));
-CREATE POLICY fichas_editar ON fichas FOR UPDATE              -- qué columnas: ficha_correccion_broker (1.4)
-  USING (NOT es_broker() OR (broker_id = yo() AND estado IN ('borrador', 'observada', 'traspaso')));
+CREATE POLICY fichas_editar ON fichas FOR UPDATE              -- qué pasos y qué columnas: ficha_correccion_broker (1.4)
+  USING (NOT es_broker() OR (broker_id = yo() AND estado IN ('borrador', 'observada', 'traspaso')))
+  -- y la deja en uno de esos estados, o en 'enviada' al enviarla o reenviarla
+  WITH CHECK (NOT es_broker() OR (broker_id = yo() AND estado IN ('borrador', 'enviada', 'observada', 'traspaso')));
+CREATE POLICY fichas_borrar ON fichas FOR DELETE              -- el broker, solo su borrador (ficha_baja_broker, 1.4)
+  USING (NOT es_broker() OR (broker_id = yo() AND estado = 'borrador'));
 CREATE POLICY integrantes_ver ON integrantes FOR ALL
   USING (NOT es_broker() OR EXISTS (SELECT 1 FROM fichas f WHERE f.id = ficha_id AND f.broker_id = yo()));
+CREATE POLICY ddjj_ver ON ddjj_respuestas FOR ALL
+  USING (NOT es_broker() OR EXISTS (SELECT 1 FROM integrantes i JOIN fichas f ON f.id = i.ficha_id
+                                    WHERE i.id = integrante_id AND f.broker_id = yo()));
 CREATE POLICY documentos_ver ON documentos FOR ALL
   USING (NOT es_broker() OR (NOT interno AND EXISTS (SELECT 1 FROM fichas f WHERE f.id = ficha_id AND f.broker_id = yo())));
+-- La Clave Fiscal: el broker la guarda en su Ficha (y clave_del_broker, 1.5, controla el resto), pero no la lee
+CREATE POLICY claves_internas ON arca_claves FOR ALL
+  USING (NOT es_broker());
+CREATE POLICY claves_del_broker ON arca_claves FOR INSERT
+  WITH CHECK (EXISTS (SELECT 1 FROM fichas f WHERE f.id = ficha_id AND f.broker_id = yo()));
+-- Lo interno no lo ve: la lista negra, las firmas y su evidencia, las lecturas de la IA, quién cambió el aporte
+-- mínimo y las consultas de la clave. Los controles que los leen corren como dueños de las tablas (bloquear_lista_negra,
+-- aporte_minimo, clave_guardada). Del audit log ve solo el de sus Fichas (el servidor le muestra el paso y la hora).
+ALTER TABLE lista_negra             ENABLE ROW LEVEL SECURITY;
+ALTER TABLE firmas_ficha            ENABLE ROW LEVEL SECURITY;
+ALTER TABLE lecturas_ia             ENABLE ROW LEVEL SECURITY;
+ALTER TABLE parametros_ventas       ENABLE ROW LEVEL SECURITY;
+ALTER TABLE aporte_minimo_historial ENABLE ROW LEVEL SECURITY;
+ALTER TABLE arca_consultas          ENABLE ROW LEVEL SECURITY;
+ALTER TABLE transiciones            ENABLE ROW LEVEL SECURITY;
+CREATE POLICY lista_negra_interna ON lista_negra             USING (NOT es_broker());
+CREATE POLICY firmas_internas     ON firmas_ficha            USING (NOT es_broker());
+CREATE POLICY lecturas_internas   ON lecturas_ia             USING (NOT es_broker());
+CREATE POLICY parametros_internos ON parametros_ventas       USING (NOT es_broker());
+CREATE POLICY historial_interno   ON aporte_minimo_historial USING (NOT es_broker());
+CREATE POLICY consultas_internas  ON arca_consultas          USING (NOT es_broker());
+CREATE POLICY transiciones_ver ON transiciones FOR SELECT     -- las escribe solo registrar_transicion (1.8)
+  USING (NOT es_broker() OR EXISTS (SELECT 1 FROM fichas f WHERE f.id = ficha_id AND f.broker_id = yo()));
 
 -- 2) El rol del broker no toca las tablas internas: lee solo vistas recortadas.
 --    Las vistas corren con los permisos de su dueño, por eso el filtro por broker va adentro.
 CREATE ROLE rol_broker NOLOGIN;
-REVOKE ALL ON fichas, integrantes, documentos, lecturas_ia, firmas_ficha, lista_negra, arca_claves FROM rol_broker;
+REVOKE ALL ON fichas, integrantes, ddjj_respuestas, documentos, lecturas_ia, firmas_ficha, lista_negra, arca_claves FROM rol_broker;
 
 CREATE VIEW fichas_broker WITH (security_barrier) AS          -- sin pre-dictamen, override ni dictamen médico
   SELECT id, numero, plan_unidad_id, estado, estado_desde, arca_autogestion, observacion_motivo_id,
@@ -751,7 +1120,32 @@ CREATE VIEW documentos_broker WITH (security_barrier) AS      -- sin grabación,
   FROM documentos d JOIN fichas f ON f.id = d.ficha_id
   WHERE f.broker_id = yo() AND NOT d.interno;
 GRANT SELECT ON fichas_broker, documentos_broker, aporte_minimo_vigente TO rol_broker;
+
+-- 3) Lo que anotan el equipo y la base, el broker no lo escribe nunca, ni en sus Fichas. Vale también sin las
+--    políticas (el dueño de las tablas con app.usuario_rol de broker). Pasa lo que hacen los triggers de la base
+--    (pg_trigger_depth() > 1), como el borrado en cascada de la lectura de un documento que quitó de su borrador.
+--    Los argumentos son roles de otros módulos que también escriben la tabla (Contable, en las comisiones, 1.11).
+CREATE FUNCTION nada_del_broker() RETURNS trigger AS $$
+BEGIN
+  IF es_broker() AND pg_trigger_depth() < 2
+     AND NOT coalesce(current_setting('app.usuario_rol', true) = ANY (TG_ARGV), false) THEN
+    RAISE EXCEPTION 'El broker no escribe en %: lo anotan el equipo y la base', TG_TABLE_NAME;
+  END IF;
+  RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
+END $$ LANGUAGE plpgsql;
+CREATE TRIGGER lista_negra_sin_broker BEFORE INSERT OR UPDATE OR DELETE ON lista_negra
+  FOR EACH ROW EXECUTE FUNCTION nada_del_broker();
+CREATE TRIGGER firmas_sin_broker BEFORE INSERT OR UPDATE OR DELETE ON firmas_ficha
+  FOR EACH ROW EXECUTE FUNCTION nada_del_broker();
+CREATE TRIGGER lecturas_sin_broker BEFORE INSERT OR UPDATE OR DELETE ON lecturas_ia
+  FOR EACH ROW EXECUTE FUNCTION nada_del_broker();
+CREATE TRIGGER consultas_sin_broker BEFORE INSERT OR UPDATE OR DELETE ON arca_consultas
+  FOR EACH ROW EXECUTE FUNCTION nada_del_broker();
 ```
+
+`fichas_editar` controla también cómo queda la fila (`WITH CHECK`): el broker la deja en borrador, observada o traspaso, o en enviada cuando la envía o la reenvía. La DDJJ se aísla por la Ficha de su integrante (`ddjj_ver`). La Clave Fiscal, el broker la guarda en su Ficha, pero no la lee (`claves_internas` y `claves_del_broker`).
+
+Lo interno el broker no lo lee: la lista negra, las firmas, las lecturas de la IA, el aporte mínimo y su historial (ve el monto en `aporte_minimo_vigente`), las consultas de la clave y el audit log de las Fichas ajenas. Tampoco lo escribe, ni en sus Fichas (`nada_del_broker`), y eso vale también sin las políticas, con el dueño de las tablas. Los controles que necesitan leerlo corren como dueños de las tablas (`bloquear_lista_negra`, `aporte_minimo`, `clave_guardada`). Así, al usuario de la aplicación le alcanzan los permisos de las pantallas.
 
 ### 1.10 Salas de chat
 
@@ -813,7 +1207,27 @@ CREATE TABLE presencia_usuarios (
   manual     boolean NOT NULL DEFAULT false,         -- «No molestar» elegido a mano
   visto_en   timestamptz
 );
+-- Del chat participa todo el personal. Un broker (o una sesión sin un rol del personal) lee solo su canal, escribe
+-- ahí a su nombre (nunca como el bot ni como el sistema), edita solo lo suyo y no borra; de los integrantes ve su fila
+CREATE FUNCTION es_personal() RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT coalesce(current_setting('app.usuario_rol', true), '') IN ('admin', 'comercial', 'auditor', 'medico', 'contable',
+         'rrhh', 'prestaciones', 'legales', 'telemedico', 'consulta', 'sistema') $$;
+ALTER TABLE mensajes      ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sala_miembros ENABLE ROW LEVEL SECURITY;
+CREATE POLICY mensajes_ver ON mensajes FOR SELECT
+  USING (es_personal() OR EXISTS (SELECT 1 FROM salas_chat s WHERE s.id = sala_id AND s.broker_id = yo()));
+CREATE POLICY mensajes_escribir ON mensajes FOR INSERT
+  WITH CHECK (es_personal() OR (autor_id = yo() AND tipo NOT IN ('bot', 'sistema')
+              AND EXISTS (SELECT 1 FROM salas_chat s WHERE s.id = sala_id AND s.broker_id = yo())));
+CREATE POLICY mensajes_editar ON mensajes FOR UPDATE
+  USING (es_personal() OR autor_id = yo())
+  WITH CHECK (es_personal() OR (autor_id = yo() AND tipo NOT IN ('bot', 'sistema')
+              AND EXISTS (SELECT 1 FROM salas_chat s WHERE s.id = sala_id AND s.broker_id = yo())));
+CREATE POLICY mensajes_borrar ON mensajes FOR DELETE USING (es_personal());
+CREATE POLICY miembros_propios ON sala_miembros USING (es_personal() OR usuario_id = yo());
 ```
+
+Las políticas del chat repiten `accesible()` (2.1) con el usuario de la aplicación. Un broker lee solo su canal y escribe ahí a su nombre, nunca como el bot ni como el sistema. Del chat participa todo el personal (`es_personal`): ahí cuentan también los roles de los otros módulos.
 
 ### 1.11 Envíos, eventos y destinos de la aprobación
 
@@ -846,7 +1260,28 @@ CREATE TABLE comisiones (
   capitas int NOT NULL, base numeric(12,2) NOT NULL, monto numeric(12,2) NOT NULL,
   estado text NOT NULL DEFAULT 'pendiente'                     -- cola de liquidación
 );
+-- Es interno: el broker no lo escribe (ni con el dueño de las tablas) y ve solo sus comisiones. La cola de
+-- liquidación la trabaja también Contable (finanzas)
+ALTER TABLE envios           ENABLE ROW LEVEL SECURITY;
+ALTER TABLE eventos          ENABLE ROW LEVEL SECURITY;
+ALTER TABLE eventos_entregas ENABLE ROW LEVEL SECURITY;
+ALTER TABLE comisiones       ENABLE ROW LEVEL SECURITY;
+CREATE POLICY envios_internos   ON envios           USING (NOT es_broker());
+CREATE POLICY eventos_internos  ON eventos          USING (NOT es_broker());
+CREATE POLICY entregas_internas ON eventos_entregas USING (NOT es_broker());
+CREATE POLICY comisiones_ver    ON comisiones
+  USING (NOT es_broker() OR current_setting('app.usuario_rol', true) = 'contable' OR broker_id = yo());
+CREATE TRIGGER envios_sin_broker BEFORE INSERT OR UPDATE OR DELETE ON envios
+  FOR EACH ROW EXECUTE FUNCTION nada_del_broker();
+CREATE TRIGGER eventos_sin_broker BEFORE INSERT OR UPDATE OR DELETE ON eventos
+  FOR EACH ROW EXECUTE FUNCTION nada_del_broker();
+CREATE TRIGGER entregas_sin_broker BEFORE INSERT OR UPDATE OR DELETE ON eventos_entregas
+  FOR EACH ROW EXECUTE FUNCTION nada_del_broker();
+CREATE TRIGGER comisiones_sin_broker BEFORE INSERT OR UPDATE OR DELETE ON comisiones
+  FOR EACH ROW EXECUTE FUNCTION nada_del_broker('contable');
 ```
+
+Envíos, eventos y comisiones son internos. El broker no los escribe, ni con el dueño de las tablas, y de las comisiones ve solo las suyas. La cola de liquidación la trabaja también Contable (`contable`).
 
 La tabla `afiliados` (padrón de activos) y la de credenciales ya existen en el sistema. La Ficha aprobada las alimenta por el evento: `afiliados.ficha_id` es UNIQUE, así un reintento no duplica el alta.
 
@@ -934,7 +1369,9 @@ function siguiente(f) {
     const etapas = etapasFirma(f);
     const i = etapas.indexOf(e.slice(6));
     if (i >= 0 && i < etapas.length - 1) return ESTADO_FIRMA[etapas[i + 1]];
-    return m.traspaso ? 'traspaso' : 'por_aprobar';  // el Directo salta la Clave Fiscal y el QR
+    if (!m.traspaso) return 'por_aprobar';            // el Directo salta la Clave Fiscal y el QR
+    const arca = estadoArca(f);                       // si se volvió a firmar en el Estado 4, ARCA sigue donde estaba
+    return arca === 'finalizada' ? 'por_aprobar' : arca === 'solicitada' ? 'clave_fiscal' : 'traspaso';
   }
   if (e === 'clave_fiscal') return 'traspaso';     // el broker cargó la clave o la autogestión
   if (e === 'traspaso') return 'por_aprobar';       // se envió el QR
@@ -1012,27 +1449,29 @@ Si el comentario queda vacío, el broker ve el motivo y el aviso estándar «Par
 
 El motivo sugiere qué tildar (`PERMISOS_SUGERIDOS`): «El DNI no coincide con los datos cargados» marca el titular y el DNI; «Los aportes declarados no coinciden con la sábana», los datos laborales y la sábana. Igual decide la administrativa. Habilitar el grupo familiar suma su DDJJ, las partidas y el DNI de los familiares (`ARRASTRA_GRUPO`). Si no tilda nada, el broker solo puede reenviarla. La unidad, el plan y el medio de pago no se cambian nunca después del envío.
 
-Si la observación es posterior a la aprobación médica (la Ficha estaba en el Estado 4: traspaso, Clave Fiscal o por aprobar), solo se habilitan documentos: los datos ya los firmaron la auditora y el Médico Auditor (o el override) y ya empezó la gestión de ARCA (`observacionPosMedica`). La pantalla de la administrativa lo explica en lugar de ofrecer las secciones de datos, `normalizarPermisos` las descarta aunque lleguen en un pedido armado a mano y `brokerPuedeCorregir` las rechaza aunque un permiso viejo las nombre.
+Si la observación es posterior a la aprobación médica (la Ficha estaba en el Estado 4: traspaso, Clave Fiscal o por aprobar), solo se habilitan documentos: los datos ya los firmaron la auditora y el Médico Auditor (o el override) y ya empezó la gestión de ARCA (`observacionPosMedica`). Lo mismo si la gestión de ARCA ya empezó aunque la Ficha esté en otra etapa: se pidió la Clave Fiscal, se generó o presentó el formulario de traspaso (lleva impresos los datos: `traspasoIniciado`) o se envió el QR, por ejemplo cuando vuelve a firmarse por un documento nuevo (`arcaIniciada`). El QR salió con esos datos. Al terminar de firmar de nuevo, la Ficha retoma ARCA donde estaba: si la Clave Fiscal estaba pedida y sin cargar, vuelve a esperar al broker (`clave_fiscal`); si el QR ya salió, sigue al cierre. La pantalla de la administrativa lo explica en lugar de ofrecer las secciones de datos, `normalizarPermisos` las descarta aunque lleguen en un pedido armado a mano y `brokerPuedeCorregir` las rechaza aunque un permiso viejo las nombre.
 
 ```js
 function brokerPuedeCorregir(f, parte) {          // 'titular', 'grupo', 'laboral', 'ddjj', 'dni' o 'doc:<tipo>'
   if (f.estado === 'borrador') return true;
   if (f.estado !== 'observada' || parte === 'unidad') return false;
-  if (SECCIONES_DATOS.includes(parte) && observacionPosMedica(f)) return false;   // Estado 4: solo documentos
+  if (SECCIONES_DATOS.includes(parte) && observacionPosMedica(f)) return false;   // Estado 4 o ARCA empezada: solo documentos
   return permisosObservacion(f).includes(parte);
 }
 ```
 
 El servidor no confía en la pantalla:
 - `PUT /api/fichas/<id>` pasa por `fusionarCorreccion`. Deja la unidad, el plan y el medio de pago como estaban y repone cada sección no habilitada: aunque un pedido armado a mano mande otros valores, solo cambia lo habilitado. Si no hay ningún dato habilitado, responde 409.
+- La pantalla dice qué sección guarda (`seccion`). Si Auditoría la deshabilitó mientras el broker la editaba, responde 409 con «Auditoría cambió lo que podés corregir: … ya no está habilitada. Lo que cambiaste ahí no se guardó.» (`seccionYaNoHabilitada`) y la pantalla cierra la sección. Si la sincronización trae el cambio antes de que guarde, la sección se cierra sola con el mismo aviso.
 - En una Ficha observada, el nombre y el apellido del titular no pueden quedar vacíos, y el DNI y el CUIL/CUIT tienen que ser válidos y corresponderse (`problemaIdentidadTitular`).
 - Los documentos y las fotos del DNI se suben solo si están habilitados (`brokerPuedeSubir`). Si no, responde 409: «Una vez enviada, solo se suben los documentos que Auditoría habilita al observarla.».
-- Al reenviar, `validarEnvio` controla lo habilitado y también lo que el broker cambió en esa observación (`correccion.partes`), aunque después la administrativa le saque el permiso: por ejemplo, un aporte que bajó del mínimo no se reenvía. Un DNI de familiar repetido con el del titular cuenta si está habilitado cualquiera de las dos secciones.
+- Al reenviar, `validarEnvio` controla lo habilitado y también lo que el broker cambió en esa observación (`correccion.partes`, que anota `marcarCorreccion` sección por sección), aunque después la administrativa le saque el permiso: por ejemplo, un aporte que bajó del mínimo no se reenvía. Si cambió el grupo familiar, también cuentan su DDJJ, las partidas y el DNI de los familiares (`partesCambiadas`), y destildar «DDJJ completa» cuenta como un cambio de la DDJJ. Una corrección registrada antes de este detalle cuenta como si hubiera cambiado todos los datos (`partesDeCorreccion`). Un DNI de familiar repetido con el del titular cuenta si está habilitado cualquiera de las dos secciones.
+- El broker recibe qué secciones cambió (sin quién ni cuándo), así su pantalla frena el envío igual que el servidor. Al tildar, la administrativa ve «El broker ya cambió: …».
 - Corregir datos la devuelve al Estado 1 y anula las firmas, como antes (`destinoReenvio`). Si se vuelve a firmar después de enviado el QR de ARCA (por un documento nuevo tras una observación del Estado 4), al terminar las firmas pasa directo al cierre: la gestión de ARCA ya terminó (`siguiente`).
 
-Mientras la Ficha sigue observada, la administrativa puede cambiar lo habilitado con «Cambiar lo que puede corregir» (`POST /api/fichas/<id>/permisos`, Auditoría o el Médico Auditor). Cada cambio queda en el historial como «Correcciones habilitadas», con su nombre; el broker lo ve a nombre de «Equipo Comercial». Con el servidor, la pantalla del broker toma el cambio sola con la sincronización general (cada 20 segundos consulta si hubo cambios y recarga solo si los hubo), así que el lápiz aparece sin recargar.
+Mientras la Ficha sigue observada, la administrativa puede cambiar lo habilitado con «Cambiar lo que puede corregir» (`POST /api/fichas/<id>/permisos`, Auditoría o el Médico Auditor). Cada cambio queda en el historial como «Correcciones habilitadas», con su nombre; el broker lo ve a nombre de «Equipo Comercial». Con el servidor, la pantalla del broker toma el cambio sola con la sincronización general (cada 20 segundos consulta si hubo cambios y recarga solo si los hubo), así que el lápiz aparece sin recargar y sin perder lo que el broker está escribiendo. Si la pantalla se vuelve a dibujar mientras escribe, primero se guarda lo escrito, como si hubiera salido del campo, y el cursor queda donde estaba (`confirmarLoEscrito`, solo en la vista de Fichas: `confirmaLoEscrito`). Y si llega un cambio mientras la pantalla se está dibujando, se vuelve a dibujar después (`pintar`). Las dos cosas están en `js/app.js`.
 
-**Aporte mínimo PMO.** Los planes PMO exigen un aporte per cápita mínimo: el Plan Único de Care Salud y el PMO de Celius y de MyC (`esPmo`). Por defecto es $ 17.000 (`APORTE_MINIMO_PMO`). Con un aporte menor, `problemasEnvio` suma el problema y la Ficha no se envía como PMO. En una Ficha nueva o en carga de Care, la alerta sugiere pasarla al Génesis Híbrido o al Génesis Directo. En una ya enviada no, porque el plan no se cambia. El valor lo cambian solo Comercial y ventas y Dirección (`ajustaAporteMinimo`) con `PUT /api/fichas/aporte-minimo`, y queda quién y cuándo. La operación genérica de configuración (`op: 'config'`) no lo pisa: el servidor conserva el valor guardado.
+**Aporte mínimo PMO.** Los planes PMO exigen un aporte per cápita mínimo: el Plan Único de Care Salud y el PMO de Celius y de MyC (`esPmo`). Por defecto es $ 17.000 (`APORTE_MINIMO_PMO`). Con un aporte menor, `problemasEnvio` suma el problema y la Ficha no se envía como PMO. En una Ficha nueva o en carga de Care, la alerta sugiere pasarla al Génesis Híbrido o al Génesis Directo. En una ya enviada no, porque el plan no se cambia. El valor lo cambian solo Comercial y ventas y Dirección (`ajustaAporteMinimo`) con `PUT /api/fichas/aporte-minimo`, y queda quién y cuándo. El monto se escribe como «17.000» (`leerPesos`), se redondea al peso y tiene que estar entre $ 1.000 y $ 10.000.000 (`validarAporteMinimo`). Guardar el mismo monto no es un cambio: responde `sinCambios` y no queda en el historial. Lo decide el servidor: la ventana envía siempre el monto, porque lo que muestra la pantalla puede estar viejo si otra persona lo cambió mientras tanto. La operación genérica de configuración (`op: 'config'`) no lo pisa: el servidor conserva el valor guardado.
 
 El monto se escribe como se lee: `leerPesos` entiende «17.000», «$ 17.000» y «17.000,50», y `validarAporteMinimo` lo acepta entre $ 1.000 y $ 10.000.000 (menos de $ 1.000 es casi seguro un error de tipeo, como 17 en lugar de 17.000). La ventana del ajuste muestra cómo queda el monto mientras se escribe y, si no sirve, avisa y no se cierra. El broker recibe solo el monto, ni quién lo cambió ni el historial: así lo devuelven `GET /api/fichas/aporte-minimo` y los datos generales (`configParaBroker`).
 
@@ -1408,7 +1847,8 @@ El paso del código se habilita recién cuando abrió todos los documentos y com
   - el aislamiento del chat;
   - la edición del broker: nada después del envío, y en una observada solo lo habilitado (también con pedidos armados a mano);
   - el aporte mínimo PMO: $ 17.000 por defecto, quién lo cambia, el bloqueo del envío, el monto escrito «17.000» y que el broker recibe solo el monto;
-  - las observaciones después de la aprobación médica (solo documentos, y al volver a firmar pasa al cierre), lo que el broker cambió frena el reenvío aunque le saquen el permiso, y el DNI de un familiar repetido con el del titular;
+  - las observaciones después de la aprobación médica o con la gestión de ARCA empezada (solo documentos; al volver a firmar retoma la Clave Fiscal donde estaba, o pasa al cierre si el QR ya salió; el formulario de traspaso también cierra los datos), lo que el broker cambió frena el reenvío aunque le saquen el permiso (también lo que arrastra el grupo familiar y la DDJJ destildada), y el DNI de un familiar repetido con el del titular;
+  - la sección que Auditoría deshabilita mientras el broker la edita (409, sin guardar nada) y el mismo aporte mínimo, que no se registra como cambio;
   - el DNI de los familiares que el equipo suma con la Ficha aprobada.
 - Esquema SQL: en una base vacía, `psql -f docs/sql/modulo-comercial.sql` y después `psql -f docs/sql/prueba-modulo-comercial.sql`. Cada caso de la prueba dice si tiene que fallar. Cubre:
   - un solo Administrador Principal;
@@ -1424,6 +1864,27 @@ El paso del código se habilita recién cuando abrió todos los documentos y com
   - seguridad por fila;
   - aporte mínimo PMO: quién lo cambia, historial y bloqueo del envío y del reenvío;
   - correcciones del broker: nada después del envío; en una observada, solo lo habilitado; el titular nunca en blanco; en el Estado 4, solo la autogestión;
-  - una observación posterior a la aprobación médica no habilita datos, y lo que el broker cambió frena el reenvío aunque le saquen el permiso.
+  - una observación posterior a la aprobación médica no habilita datos, y lo que el broker cambió frena el reenvío aunque le saquen el permiso;
+  - el broker solo envía y reenvía: no salta al Estado 4 ni vuelve al borrador;
+  - de dónde viene la observación lo anota la base, y sigue contando después de un reenvío;
+  - empezada la gestión de ARCA, una observación habilita solo documentos aunque la Ficha vuelva a firmarse, y eso no se deshace;
+  - un integrante o una respuesta de la DDJJ no se pasa a otra Ficha, y el titular no pasa a familiar ni se quita;
+  - el broker no toca la DDJJ ni la Clave Fiscal de otro broker;
+  - después del envío, el broker no reemplaza ni borra documentos;
+  - aporte NaN, alta del broker fuera del borrador, y el aporte mínimo que se borra o se duplica;
+  - las fechas y lo interno los anota la base, y el reenvío cierra la observación;
+  - «Otras declaraciones / Observaciones» con «Pre-auditoría de la DDJJ» habilitada;
+  - la Clave Fiscal o la autogestión, una de las dos, en cualquier orden;
+  - quitar un familiar con la DDJJ ya firmada por el afiliado o con documentos atados a él, también junto con su DDJJ en una sola sentencia;
+  - el broker no lee lo interno (lista negra, firmas, lecturas de la IA, quién cambió el aporte mínimo, el audit log ajeno), y la aplicación no necesita permisos sobre esas tablas para enviar, rechazar o cambiar el mínimo;
+  - el broker no escribe lo que anotan el equipo y la base (lista negra, firmas, audit log, historial del mínimo, lecturas de la IA, comisiones, eventos y envíos), y borra solo su borrador;
+  - una sesión sin rol, con el rol mal escrito o con el de otro módulo no tiene poderes del equipo;
+  - la versión nueva de un documento reemplaza solo a uno del mismo tipo, y la del broker nunca al legajo;
+  - quitar del borrador un documento que la IA ya leyó;
+  - una corrección y el envío al mismo tiempo (con dos conexiones, si está la extensión `dblink`);
+  - no se observa un borrador ni una Ficha cerrada;
+  - `TRUNCATE` no vacía las tablas que controlan sus borrados;
+  - Administración vuelve a pedir la Clave Fiscal;
+  - el chat con el usuario de la aplicación: el broker lee y escribe solo su canal.
 - Demostración (sin servidor): abrí `index.html` y cambiá de rol con el selector de arriba. Las Fichas de ejemplo cubren cada estado.
 - Con servidor: `SALUD_ADMIN_NOMBRE="Diego Andrés Romano" npm start`. Para leer documentos y DNI con IA hace falta `ANTHROPIC_API_KEY`; para guardar la clave maestra fuera del disco de datos, `SALUD_CLAVES_KEY`.
