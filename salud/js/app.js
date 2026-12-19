@@ -27,10 +27,9 @@
     return { nombre: nombre || 'inicio', sub: resto.join('-') };
   }
 
-  // Algunos roles tienen su propia pantalla de entrada y secciones que no aparecen en su menú
-  // (siguen abriéndose desde los enlaces de otras pantallas, como antes)
+  // Algunos roles tienen su propia pantalla de entrada y su propio menú (modelo.ROLES[rol].inicio y .menu).
+  // Lo que no está en su menú sigue abriéndose desde los enlaces de sus pantallas, como antes.
   const inicioDelRol = () => { const r = datos.rolInfo.inicio; return r && vistas[r] ? r : ''; };
-  const oculta = (r) => (datos.rolInfo.ocultar || []).includes(r);
 
   function ctx() {
     return {
@@ -151,14 +150,60 @@
     if (db.fichas && datos.puede('ventas')) {
       const broker = !!(SALUD.modelo.rolDe(datos.rol) || {}).broker;
       contar('#count-fichas', broker ? db.fichas.filter((f) => f.estado === 'observada').length : db.fichas.filter((f) => f.estado === 'enviada' || (SALUD.modelo.firmaMedica(datos.rol) && ['auditoria_medica', 'firma_medico'].includes(f.estado))).length);
-      // La consulta normativa es del equipo de Auditoría: el broker no la ve
-      document.querySelectorAll('[data-staff]').forEach((a) => { a.hidden = broker; });
+      // La consulta normativa es del equipo de Auditoría: el broker no la ve (lo demás lo decide armarMenu)
+      if (broker) document.querySelectorAll('[data-staff]').forEach((a) => { a.hidden = true; });
     }
     if (db.liquidaciones) contar('#count-liquidaciones', db.liquidaciones.filter((q) => q.estado === 'Borrador' || q.estado === 'En revisión').length);
   }
 
+  // El texto de un enlace del menú (sin el ícono ni el contador)
+  const textoDe = (a) => Array.from(a.childNodes).find((n) => n.nodeType === 3 && n.textContent.trim());
   function armarMenu() {
-    doc.querySelectorAll('[data-modulo]').forEach((el) => { el.hidden = !datos.puede(el.dataset.modulo) || (!!el.dataset.route && oculta(el.dataset.route)); });
+    const nav = doc.querySelector('.side-nav');
+    const broker = !!datos.rolInfo.broker;
+    // Un enlace se ve si el rol tiene su módulo (data-modulo), si es para su rol (data-roles)
+    // y si no es del equipo interno cuando entra un broker (data-staff)
+    const permitido = (el) => (!el.dataset.modulo || datos.puede(el.dataset.modulo))
+      && (!el.dataset.roles || el.dataset.roles.split(' ').includes(datos.rol))
+      && !(broker && el.hasAttribute('data-staff'));
+    // Lo que agregó el menú propio del rol anterior (títulos, orden y nombres) vuelve a como estaba
+    nav.querySelectorAll('[data-menu-rol]').forEach((el) => el.remove());
+    nav.querySelectorAll('.side-link, .side-label').forEach((el) => {
+      el.style.order = '';
+      const t = textoDe(el);
+      if (t && el.dataset.textoOriginal) t.textContent = el.dataset.textoOriginal;
+    });
+    const menu = datos.rolInfo.menu;
+    if (menu) {
+      // Menú propio del rol: solo esos enlaces, agrupados con sus títulos y en ese orden
+      nav.querySelectorAll('.side-link, .side-label').forEach((el) => { el.hidden = true; });
+      let orden = 0;
+      menu.forEach((g) => {
+        const items = g.items.map((it) => {
+          const x = typeof it === 'string' ? { href: it } : it;
+          // Por sección (data-route y data-sub), no por href: el de «Inicio» cambia según el rol
+          const [r, ...resto] = x.href.split('-');
+          const sb = resto.join('-');
+          const a = nav.querySelector(`.side-link[data-route="${r}"]${sb ? `[data-sub="${sb}"]` : ':not([data-sub])'}`);
+          return a && permitido(a) ? { a, texto: x.texto } : null;
+        }).filter(Boolean);
+        if (!items.length) return;
+        const p = doc.createElement('p');
+        p.className = 'side-label';
+        p.dataset.menuRol = '';
+        p.textContent = g.titulo;
+        p.style.order = String(orden++);
+        nav.appendChild(p);
+        items.forEach(({ a, texto }) => {
+          a.hidden = false;
+          a.style.order = String(orden++);
+          const t = textoDe(a);
+          if (texto && t) { if (!a.dataset.textoOriginal) a.dataset.textoOriginal = t.textContent; t.textContent = ` ${texto} `; }
+        });
+      });
+    } else {
+      nav.querySelectorAll('.side-link, .side-label').forEach((el) => { el.hidden = !permitido(el); });
+    }
     // El logo y «Inicio» llevan a la pantalla de entrada del rol
     doc.querySelectorAll('.brand, .side-link[data-route="inicio"]').forEach((a) => a.setAttribute('href', `#${inicioDelRol() || 'inicio'}`));
     const emp = datos.config().empresa || {};
@@ -171,7 +216,15 @@
       chip.classList.add('is-demo');
       chip.innerHTML = `<svg class="i i-sm" aria-hidden="true"><use href="#i-user"/></svg><label for="rol-demo" class="hide-sm">Ver como</label><select id="rol-demo" class="rol-demo" aria-label="Ver el sistema como">${Object.entries(modelo.ROLES).map(([k, r]) => `<option value="${k}"${k === u.rol ? ' selected' : ''}>${util.esc(r.nombre)}</option>`).join('')}</select>`;
     } else {
-      $('#user-name').textContent = u.nombre || u.usuario;
+      // El nombre lleva a «Mi cuenta» (contraseña y verificación en 2 pasos): algunos roles no tienen Configuración en su menú
+      const nombreEl = $('#user-name');
+      nombreEl.textContent = '';
+      const enlace = doc.createElement('a');
+      enlace.href = '#configuracion-cuenta';
+      enlace.className = 'user-link';
+      enlace.title = 'Mi cuenta: contraseña y verificación en 2 pasos';
+      enlace.textContent = u.nombre || u.usuario;
+      nombreEl.appendChild(enlace);
       $('#user-rol').textContent = datos.rolInfo.nombre || u.rol;
     }
     doc.body.classList.toggle('modo-simulador', !!datos.simulador);
@@ -217,12 +270,16 @@
 
   doc.addEventListener('change', (e) => {
     if (e.target.id !== 'rol-demo') return;
+    // Es como entrar con otro usuario: cada pantalla arranca de cero (sin los filtros ni lo abierto por el rol anterior)
+    Object.keys(estado).forEach((k) => { delete estado[k]; });
     datos.cambiarRolDemo(e.target.value);
     if (SALUD.chatWidget) SALUD.chatWidget.reiniciar(); // el chat pasa a ser el de la otra persona
     ui.toast(`Ahora ves el sistema como ${datos.rolInfo.nombre}.`);
     // Un rol con pantalla de entrada propia empieza en ella
     if (inicioDelRol()) { if (ruta !== inicioDelRol() || sub) root.location.hash = `#${inicioDelRol()}`; }
     else if (actual && actual.modulo && !datos.puede(actual.modulo)) root.location.hash = '#inicio';
+    // Una Ficha o una pestaña del rol anterior puede no ser del nuevo: vuelve a la pantalla principal de esa sección
+    else if (sub) root.location.hash = `#${ruta}`;
   });
 
   doc.addEventListener('click', (e) => {

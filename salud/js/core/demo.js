@@ -16,7 +16,7 @@
   'use strict';
 
   /** Versión de los datos de ejemplo: si cambia, la demostración regenera los guardados en el navegador. */
-  const VERSION = 11; // 2: legajos, vacaciones, legales y prestacional · 3: credenciales digitales · 4: firmas de la Dirección médica · 5: expedientes y buzón de Legales · 6: asistente telefónico, autorizaciones y telemedicina · 7: Ventas y Auditoría de Fichas · 8: Clave Fiscal al final, domicilio completo y trazabilidad por nombre · 9: Celius y MyC (antes Celsius y MIC) · 10: código de plan MyC-PMO · 11: correcciones que habilita Auditoría al observar y aporte mínimo PMO
+  const VERSION = 12; // 2: legajos, vacaciones, legales y prestacional · 3: credenciales digitales · 4: firmas de la Dirección médica · 5: expedientes y buzón de Legales · 6: asistente telefónico, autorizaciones y telemedicina · 7: Ventas y Auditoría de Fichas · 8: Clave Fiscal al final, domicilio completo y trazabilidad por nombre · 9: Celius y MyC (antes Celsius y MIC) · 10: código de plan MyC-PMO · 11: correcciones que habilita Auditoría al observar y aporte mínimo PMO · 12: etapas con nombre claro, broker y auditora con nombre y apellido
 
   const { fechas, r2 } = calc;
 
@@ -1000,14 +1000,14 @@
       'celius:pmo': plan('celius', 'CEL-PMO', 'Celius · PMO', 'pmo', 50000, 'Programa Médico Obligatorio con los aportes de ley (RENAS).'),
       'myc:pmo': plan('myc', 'MyC-PMO', 'MyC · PMO', 'pmo', 49000, 'Programa Médico Obligatorio con los aportes de ley (RENAS).')
     };
-    const BROKERS = { demo: { id: 'demo-broker', nombre: 'Broker (demo)', usuario: 'broker', rol: 'broker' }, lucas: { id: 'brk-lucas', nombre: 'Lucas Benítez', usuario: 'lbenitez', rol: 'broker' }, vale: { id: 'brk-valeria', nombre: 'Valeria Ortiz', usuario: 'vortiz', rol: 'broker' } };
-    const AUD = { manana: { id: 'demo-auditor', nombre: 'Auditoría (demo)', rol: 'auditor' }, tarde: { id: 'demo-aud-tarde', nombre: 'Lic. Romina Sosa', rol: 'auditor' } };
+    const BROKERS = { demo: { id: 'demo-broker', nombre: 'Paula Quintana', usuario: 'broker', rol: 'broker' }, lucas: { id: 'brk-lucas', nombre: 'Lucas Benítez', usuario: 'lbenitez', rol: 'broker' }, vale: { id: 'brk-valeria', nombre: 'Valeria Ortiz', usuario: 'vortiz', rol: 'broker' } };
+    const AUD = { manana: { id: 'demo-auditor', nombre: 'Lic. Carla Bustos', rol: 'auditor' }, tarde: { id: 'demo-aud-tarde', nombre: 'Lic. Romina Sosa', rol: 'auditor' } };
     const MEDICO = { id: 'demo-medico', nombre: 'Dra. Directora médica (demo)', rol: 'medico' };
     const ADMIN = { id: 'demo-admin', nombre: 'Diego Andrés Romano', rol: 'admin' };
     // Administración (Estado 4: Clave Fiscal, QR de ARCA y cierre): una administrativa con nombre y apellido
     const ADM = { id: 'demo-adm', nombre: 'Natalia Ferreyra', rol: 'auditor' };
     const firmantes = {
-      auditora: { tipo: 'auditora', nombre: 'Auditoría (demo)', usuario: 'auditoria', userId: 'demo-auditor', matricula: '' },
+      auditora: { tipo: 'auditora', nombre: 'Lic. Carla Bustos', usuario: 'auditoria', userId: 'demo-auditor', matricula: '' },
       medico: { tipo: 'medico', nombre: MEDICO.nombre, usuario: 'medico', userId: MEDICO.id, matricula: 'MN 104.552', cargo: 'Médico Auditor' },
       override: { tipo: 'override', nombre: ADMIN.nombre, usuario: 'direccion', userId: ADMIN.id, matricula: '', cargo: 'Administrador Principal' }
     };
@@ -1064,7 +1064,7 @@
       f.auditoria = { checklist: V.checklistIngreso(f).reduce((a, [k]) => Object.assign(a, { [k]: true }), {}), auditora: { id: AUD[f.turno].id, nombre: AUD[f.turno].nombre }, resultado: 'aprobada', aprobadaEn: iso(h) };
       f.auditoria.hashDocumento = V.hashFicha(db, f);
       paso(f, V.siguiente(f), AUD[f.turno], h, 'Documentación y aportes controlados');
-      f.historial.push({ en: iso(h), por: AUD[f.turno].nombre, accion: 'Estado 1 aprobado', detalle: 'Documentación y aportes' });
+      f.historial.push({ en: iso(h), por: AUD[f.turno].nombre, accion: 'Revisión administrativa aprobada', detalle: 'Documentación y aportes' });
     };
     const telefonica = (f, h, { videoBroker = false } = {}) => {
       const aud = { id: AUD[f.turno].id, nombre: AUD[f.turno].nombre };
@@ -1200,6 +1200,15 @@
     add((() => { const x = nueva({ modalidad: 'directo', broker: B.lucas, horas: 90, titular: P('Rocío', 'Méndez', 41333222, 24) }); enviar(x, 88); paso(x, 'desistida', AUD.manana, 70, 'Decidió quedarse en su obra social.'); x.cerradaEn = iso(70); x.historial.push({ en: iso(70), por: AUD.manana.nombre, accion: 'Desistida', detalle: 'Decidió quedarse en su obra social.' }); return x; })());
     // 22. Borrador del broker de la demostración · Plan Único con un aporte que no llega al mínimo PMO ($ 17.000): la alerta frena el envío
     add(nueva({ modalidad: 'unico', broker: B.demo, horas: 2, titular: P('Nicolás', 'Ferreyra', 40888123, 27, 'M'), laboral: { aportePerCapita: 15000 } }));
+    // 23. Rechazada en «2. Auditoría telefónica / Contratos»: en la llamada reconoció un tratamiento que no declaró en la DDJJ → lista negra
+    add((() => {
+      const x = nueva({ unidad: 'celius', modalidad: 'pmo', broker: B.lucas, horas: 260, titular: P('Gustavo', 'Cardozo', 27333444, 50, 'M'), familiares: [hijo('Bruno', 'Cardozo', 47123456, 15)] });
+      enviar(x, 258, 'tarde'); ingreso(x, 240); telefonica(x, 225);
+      const r = V.rechazar(db, x, AUD.tarde, { motivoId: 'rec-ddjj', comentario: 'En la auditoría telefónica reconoció un tratamiento oncológico que no figura en la DDJJ de salud.', nuevoId: id, ahora: iso(220) });
+      db.listaNegra.push(...r.entradas);
+      x.historial.push({ en: iso(220), por: AUD.tarde.nombre, accion: 'Rechazada', detalle: 'Lista negra' });
+      return x;
+    })());
     db.fichas.forEach((x) => V.recalcular(db, x, hoy));
 
     // Base normativa inicial

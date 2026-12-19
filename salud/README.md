@@ -225,6 +225,8 @@ Detalle técnico:
 | **Auditoría de Fichas** | — | — | — | Solo ve | Audita, firma, pide la Clave Fiscal, envía el QR y aprueba Fichas | — |
 | Solo lectura | ✔ | — | Solo ve | ✔ | — | — |
 
+Auditoría de Fichas y Comercial y ventas tienen su propio menú (`menu` en `js/core/modelo.js`). Auditoría entra directo a «Fichas y auditoría» y solo ve Fichas y auditoría, Consulta normativa y Agenda y tareas. Comercial y ventas entra directo al CRM; su menú empieza por CRM · Oportunidades, Seguimiento de Fichas, Brokers y Afiliados. Lo que no está en el menú de un rol sigue abriéndose desde los enlaces de sus pantallas.
+
 El servidor envía a cada usuario solo los datos de sus módulos y rechaza cualquier cambio fuera de ellos. Los archivos adjuntos siguen el mismo permiso (un recibo de haberes solo lo descarga quien ve Personal).
 
 Solo **Dirección médica** firma liquidaciones y compras médicas: Dirección (admin) ve las firmas pero no firma por el médico. Las **credenciales digitales** son de Comercial; las valida también Prestacional.

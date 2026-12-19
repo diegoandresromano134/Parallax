@@ -193,18 +193,28 @@
       escritura: true,
       configuracion: false,
       firmaAuditoria: true,
-      // Entra directo a la bandeja; el CRM y las credenciales no están en su menú
+      // Entra directo a la bandeja. Su menú lateral muestra solo lo de auditoría (ver «menu» en js/app.js);
+      // el resto sigue abriéndose desde los enlaces de sus pantallas (por ejemplo, el padrón en solo lectura)
       inicio: 'fichas',
-      ocultar: ['crm', 'credenciales']
+      menu: [
+        { titulo: 'Auditoría comercial', items: ['fichas', 'fichas-normativa'] },
+        { titulo: 'Organización', items: ['vencimientos'] }
+      ]
     },
     comercial: {
       nombre: 'Comercial y ventas',
-      descripcion: 'CRM, afiliados, planes y consultorios. Ve el embudo de Fichas de los brokers. No ve finanzas ni recursos humanos.',
+      descripcion: 'CRM, afiliados, planes y consultorios. Sigue las Fichas (en solo lectura) y a cada broker. No ve finanzas ni recursos humanos.',
       modulos: ['comercial', 'ventas'],
       lectura: ['ventas'],
       escritura: true,
       configuracion: false,
-      inicio: 'crm' // entra directo al CRM
+      // Entra directo al CRM. Su menú: lo comercial primero (CRM, seguimiento de Fichas, brokers y afiliados)
+      inicio: 'crm',
+      menu: [
+        { titulo: 'Comercial y ventas', items: ['crm', { href: 'fichas', texto: 'Seguimiento de Fichas' }, 'fichas-brokers', 'afiliados'] },
+        { titulo: 'Herramientas comerciales', items: ['credenciales', 'planes', 'appafiliado', 'llamadas', 'consultorios'] },
+        { titulo: 'Organización', items: ['asistente', 'vencimientos', 'configuracion'] }
+      ]
     },
     consulta: {
       nombre: 'Solo lectura',

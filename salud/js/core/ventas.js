@@ -409,12 +409,13 @@
   }
 
   /* ---------- Estados (4 etapas) ---------- */
+  /** Las etapas del circuito con un nombre que se entiende a simple vista y una línea que dice qué pasa ahí. */
   const FASES = [
-    { id: 'carga', n: 0, nombre: 'Carga del broker' },
-    { id: 'ingreso', n: 1, nombre: 'Ingresada · Administración de Auditoría' },
-    { id: 'enrutamiento', n: 2, nombre: 'Telefónica · contrato y DDJJ' },
-    { id: 'medica', n: 3, nombre: 'Auditoría Médica' },
-    { id: 'cierre', n: 4, nombre: 'Administración · cierre' }
+    { id: 'carga', n: 0, nombre: 'Borrador (En carga)', corto: 'Borrador', sub: 'El broker la está completando' },
+    { id: 'ingreso', n: 1, nombre: '1. Revisión administrativa', corto: 'Revisión administrativa', sub: 'Control de DNI, CODEM, sábanas y aportes' },
+    { id: 'enrutamiento', n: 2, nombre: '2. Auditoría telefónica / Contratos', corto: 'Telefónica / Contratos', sub: 'Llamada de auditoría (PMO/Híbrido) y firma de contrato + DDJJ' },
+    { id: 'medica', n: 3, nombre: '3. Auditoría médica / Gerencia', corto: 'Médica / Gerencia', sub: 'Aprobación del Médico Auditor o Diego Andrés Romano' },
+    { id: 'cierre', n: 4, nombre: '4. Cierre y emisión de QR', corto: 'Cierre y QR', sub: 'Vuelta a Administración para OK final y traspaso ARCA' }
   ];
   /** `color`: el del semáforo del estado (lo usan la etiqueta, el tablero del broker y el bot). */
   const ESTADOS = {
@@ -445,8 +446,8 @@
     const contrato = m.contrato ? `${m.id === 'pmo' ? 'Contrato PMO' : 'Contrato'} y DDJJ` : '';
     return [m.llamada ? 'Auditoría telefónica' : '', contrato].filter(Boolean).join(' + ');
   }
-  /** Las 5 fases (carga y las 4 etapas) con el nombre que corresponde a este plan. */
-  const fasesDe = (f) => FASES.map((x) => (x.id === 'enrutamiento' ? Object.assign({}, x, { nombre: nombreEnrutamiento(f) }) : x.id === 'cierre' ? Object.assign({}, x, { nombre: modalidadDe(f).traspaso ? 'Administración · Clave Fiscal, QR de ARCA y cierre' : 'Administración · cierre (sin QR)' }) : x));
+  /** Las 5 fases (carga y las 4 etapas) con su nombre fijo; `detalle`: lo que lleva en este plan. */
+  const fasesDe = (f) => FASES.map((x) => (x.id === 'enrutamiento' ? Object.assign({}, x, { detalle: nombreEnrutamiento(f) }) : x.id === 'cierre' ? Object.assign({}, x, { detalle: modalidadDe(f).traspaso ? 'Clave Fiscal, QR de ARCA y cierre' : 'Cierre (sin QR de ARCA)' }) : x));
   /** Etapas de firma que exige la modalidad, en orden. Sin contrato: no firma el afiliado. El Médico Auditor (o el override) siempre al final. */
   const etapasFirma = (f) => (modalidadDe(f).contrato ? ['afiliado', 'auditora', 'medico'] : ['auditora', 'medico']);
   const ESTADO_FIRMA = { afiliado: 'firma_afiliado', auditora: 'firma_auditora', medico: 'firma_medico', override: 'firma_medico' };
@@ -492,8 +493,26 @@
     const fases = fasesDe(f);
     const fase = f.estado === 'observada' ? (ESTADOS[f.estadoAntesDeObservar] || ESTADOS.en_auditoria).fase : e.fase;
     const actual = fase === 'cerrada' ? -1 : fases.findIndex((x) => x.id === fase);
-    return fases.map((x, i) => ({ id: x.id, nombre: x.nombre, estado: f.estado === 'aprobada' || (actual >= 0 && i < actual) ? 'hecha' : i === actual ? (f.estado === 'observada' ? 'observada' : 'actual') : 'pendiente' }));
+    return fases.map((x, i) => ({ id: x.id, n: x.n, nombre: x.nombre, corto: x.corto, sub: x.sub, detalle: x.detalle || '', estado: f.estado === 'aprobada' || (actual >= 0 && i < actual) ? 'hecha' : i === actual ? (f.estado === 'observada' ? 'observada' : 'actual') : 'pendiente' }));
   }
+
+  /**
+   * Etapas tal como las ve el equipo y el broker (tarjetas, filtros, bandeja y tablero): agrupan los estados
+   * internos con el nombre claro de su fase. Observada, Rechazada, Aprobada y Desistida van aparte.
+   */
+  const ETAPAS = [
+    { id: 'borrador', fase: 'carga', color: 'gris', estados: ['borrador'] },
+    { id: 'revision', fase: 'ingreso', color: 'azul', estados: ['enviada', 'en_auditoria', 'auditoria_medica'] },
+    { id: 'telefonica', fase: 'enrutamiento', color: 'azul', estados: ['auditoria_telefonica', 'firma_afiliado'] },
+    { id: 'medica', fase: 'medica', color: 'azul', estados: ['firma_auditora', 'firma_medico'] },
+    { id: 'cierre', fase: 'cierre', color: 'azul', estados: ['traspaso', 'clave_fiscal', 'por_aprobar'] },
+    { id: 'observada', nombre: 'Observada (Falta corregir)', corto: 'Observada', sub: 'Devuelta al broker por dato o papel faltante', color: 'amarillo', estados: ['observada'] },
+    { id: 'rechazada', nombre: 'Rechazada (Lista negra)', corto: 'Rechazada', sub: 'Rechazada y bloqueada', color: 'rojo', estados: ['rechazada', 'no_aprobada'] },
+    { id: 'aprobada', nombre: 'Aprobada', corto: 'Aprobada', sub: 'Lista para padrón, credencial y comisión', color: 'verde', estados: ['aprobada'] },
+    { id: 'desistida', nombre: 'Desistida', corto: 'Desistida', sub: 'Dada de baja: no sigue el trámite', color: 'gris', estados: ['desistida'] }
+  ].map((x) => { const fz = FASES.find((y) => y.id === x.fase); return fz ? Object.assign({ n: fz.n, nombre: fz.nombre, corto: fz.corto, sub: fz.sub }, x) : x; });
+  /** La etapa de una Ficha (la del borrador si el estado no se conoce). */
+  const etapaDe = (f) => ETAPAS.find((x) => x.estados.includes((f && f.estado) || 'borrador')) || ETAPAS[0];
 
   /* ---------- Catálogo de motivos (Observada y Rechazada) ---------- */
   /** Los carga el sistema la primera vez; después los edita solo el Administrador Principal. `codigo`: los usa el sistema. */
@@ -644,7 +663,7 @@
   function destinoReenvio(db, f, verificarFirma) {
     const c = f.correccion || {};
     const firmas = firmasDe(db, f.id);
-    if (c.datos) return { destino: 'en_auditoria', anular: firmas.length > 0, motivo: 'Se corrigieron datos: vuelve al Estado 1 para controlarse de nuevo.' };
+    if (c.datos) return { destino: 'en_auditoria', anular: firmas.length > 0, motivo: 'Se corrigieron datos: vuelve a «1. Revisión administrativa» para controlarse de nuevo.' };
     const rota = firmas.length > 0 && !verificarCadena(db, f, verificarFirma).eslabones.every((x) => x.valida);
     if (firmas.length && (c.ddjj || rota)) return { destino: ESTADO_FIRMA[etapasFirma(f)[0]], anular: true, motivo: 'Cambió lo que ya estaba firmado: se vuelve a firmar.' };
     return { destino: f.estadoAntesDeObservar || 'en_auditoria', anular: false, motivo: '' };
@@ -735,7 +754,7 @@
    */
   function solicitarClave(f, quien, { comentario = '', ahora = new Date().toISOString() } = {}) {
     if (!usaArca(f)) throw falla(409, 'Este plan no lleva traspaso de aportes: no hace falta la Clave Fiscal.');
-    if (f.estado !== 'traspaso') throw falla(409, 'La Clave Fiscal se pide en el Estado 4, cuando la Ficha ya tiene la aprobación del Médico Auditor (o el override).');
+    if (f.estado !== 'traspaso') throw falla(409, 'La Clave Fiscal se pide en «4. Cierre y emisión de QR», cuando la Ficha ya tiene la aprobación del Médico Auditor (o el override).');
     if (estadoArca(f) === 'finalizada') throw falla(409, 'El QR de ARCA ya se envió: la gestión con la Clave Fiscal terminó.');
     const a = Object.assign({}, f.arca || {});
     // Firmas viejas (documento v2) incluían la autogestión: se conserva la que se firmó
@@ -1016,6 +1035,65 @@
     return problemasEnvio(db, f, hoy).filter((x) => x.parte === 'siempre' || cuenta(x.parte) || cuenta(x.tambien)).map((x) => x.texto);
   }
 
+  /* ---------- Qué falta (en concreto) ---------- */
+  /** Para meter un nombre dentro de una frase: «Sábana de aportes» → «sábana de aportes» (CODEM y CDIL quedan igual). */
+  const minuscula = (s) => { const t = String(s || ''); return /^[A-ZÁÉÍÓÚÑ][a-záéíóúñ]/.test(t) ? t.charAt(0).toLowerCase() + t.slice(1) : t; };
+  const PARTE_FALTA = { unidad: 'completar la unidad de negocio y el plan', titular: 'completar los datos del titular', grupo: 'completar el grupo familiar', laboral: 'completar los datos laborales y el aporte', ddjj: 'completar la DDJJ de salud' };
+  /** Cómo se nombra cada documento dentro de «Falta subir …». */
+  const DOC_EN_FRASE = { partida: 'las partidas', codem: 'el CODEM', sabana: 'la sábana de aportes', cdil: 'el CDIL', cert_negativa: 'la certificación negativa' };
+  /** «Falta subir …» con los documentos obligatorios que no están (el DNI del titular, por lado). '' si están todos. */
+  function faltaSubir(f) {
+    const fl = faltantes(f);
+    if (!fl.length) return '';
+    const dni = fl.filter((t) => t === 'dni_frente' || t === 'dni_dorso');
+    const l = (dni.length === 2 ? ['el DNI del titular'] : dni.map((t) => (t === 'dni_frente' ? 'el frente del DNI' : 'el dorso del DNI')))
+      .concat(fl.filter((t) => !dni.includes(t)).map((t) => DOC_EN_FRASE[t] || minuscula((TIPOS_DOC[t] || {}).nombre || t)));
+    if (l.length <= 2) return `Falta subir ${l.join(' y ')}`;
+    return `Falta subir ${l.slice(0, 2).join(', ')} y ${l.length - 2} ${l.length === 3 ? 'documento' : 'documentos'} más`;
+  }
+  /**
+   * Qué le falta a la Ficha para avanzar, dicho en concreto: «Falta subir sábana de aportes», «Falta aprobar
+   * revisión administrativa», «Falta firma de contrato y DDJJ del afiliado», «Falta aprobación del Médico
+   * Auditor»… '' si ya no espera nada (aprobada, rechazada o desistida). `broker`: dicho para el broker.
+   */
+  function queFalta(db, f, { broker = false, hoy } = {}) {
+    if (!f) return '';
+    const clave = broker ? 'Falta que cargues la Clave Fiscal o informes la autogestión' : 'Falta que el broker cargue la Clave Fiscal o informe la autogestión';
+    switch (f.estado) {
+      case 'borrador': {
+        const p = problemasEnvio(db || {}, f, hoy || fechas.hoy()).filter((x) => x.parte !== 'siempre');
+        const dato = p.find((x) => PARTE_FALTA[x.parte]);
+        if (dato) return `Falta ${PARTE_FALTA[dato.parte]}`;
+        const docs = faltaSubir(f);
+        if (docs) return docs;
+        if (problemasEnvio(db || {}, f, hoy || fechas.hoy()).some((x) => x.parte === 'siempre')) return 'No se puede enviar: consultá con Auditoría';
+        return broker ? 'Falta que la envíes a Auditoría' : 'Falta que el broker la envíe a Auditoría';
+      }
+      case 'enviada': return faltaSubir(f) || 'Falta aprobar revisión administrativa (todavía nadie la tomó)';
+      case 'en_auditoria':
+      case 'auditoria_medica': return faltaSubir(f) || 'Falta aprobar revisión administrativa';
+      case 'auditoria_telefonica': return 'Falta hacer la auditoría telefónica';
+      case 'firma_afiliado': return f.firmaAfiliado ? 'Falta firma de contrato y DDJJ del afiliado' : 'Falta enviar el contrato y la DDJJ al afiliado';
+      case 'firma_auditora': return 'Falta el sello de la auditora';
+      case 'firma_medico': return 'Falta aprobación del Médico Auditor';
+      case 'traspaso': {
+        const a = estadoArca(f);
+        if (a === 'no_solicitada') return 'Falta solicitar la Clave Fiscal al broker';
+        if (a === 'solicitada') return clave;
+        if (a === 'cargada') return 'Falta cargar y enviar el QR de ARCA';
+        return 'Falta el OK final de Administración (cierre definitivo)';
+      }
+      case 'clave_fiscal': return clave;
+      case 'por_aprobar': return 'Falta el OK final de Administración (cierre definitivo)';
+      case 'observada': {
+        const m = motivoParaBroker(f);
+        const que = m && m.motivo ? `: ${minuscula(m.motivo)}` : '';
+        return broker ? `Falta que corrijas lo observado${que}` : `Falta que el broker corrija lo observado${que}`;
+      }
+      default: return '';
+    }
+  }
+
   /* ---------- Controles que tilda Auditoría (el servidor exige todos) ---------- */
   /** Estado 1: control de documentación y aportes antes de aprobar. Con familiares, las partidas acreditan el vínculo. */
   function checklistIngreso(f) {
@@ -1240,54 +1318,54 @@
     const tr = f.transiciones || [];
     const firmante = (x) => (x && x.firmante ? x.firmante.nombre || '' : '');
     // Carga del broker
-    add({ id: 'carga', etapa: 'Carga', texto: `Ficha cargada por el broker: ${nombrePor(f.broker)}`, nombre: nombrePor(f.broker), en: f.creadoEn, tono: 'azul' });
-    tr.filter((t) => t.a === 'enviada').forEach((t, i) => add({ id: `envio-${i}`, etapa: 'Carga', texto: 'Enviada a Auditoría', nombre: nombrePor(t.por) || nombrePor(f.broker), en: t.en, tono: 'azul' }));
+    add({ id: 'carga', etapa: 'Borrador (En carga)', texto: `Ficha cargada por el broker: ${nombrePor(f.broker)}`, nombre: nombrePor(f.broker), en: f.creadoEn, tono: 'azul' });
+    tr.filter((t) => t.a === 'enviada').forEach((t, i) => add({ id: `envio-${i}`, etapa: 'Borrador (En carga)', texto: 'Enviada a Auditoría', nombre: nombrePor(t.por) || nombrePor(f.broker), en: t.en, tono: 'azul' }));
     // Estado 1: auditoría documental y administrativa
     const au = f.auditoria || {};
-    if (au.resultado === 'aprobada') add({ id: 'documental', etapa: 'Estado 1 · Auditoría documental', texto: `Documentación aprobada por: ${nombrePor(au.auditora)}`, nombre: nombrePor(au.auditora), detalle: 'Control de documentación y aportes', en: au.aprobadaEn, hash: au.hashDocumento || '', hashTipo: au.hashDocumento ? 'Ficha aprobada' : '', tono: 'verde' });
-    else if (abierta) add({ id: 'documental', etapa: 'Estado 1 · Auditoría documental', texto: 'Documentación: falta la aprobación de Administración de Auditoría', nombre: f.asignadaA ? nombrePor(f.asignadaA) : '', detalle: f.asignadaA ? 'Asignada' : '', pendiente: true });
+    if (au.resultado === 'aprobada') add({ id: 'documental', etapa: '1. Revisión administrativa', texto: `Documentación aprobada por: ${nombrePor(au.auditora)}`, nombre: nombrePor(au.auditora), detalle: 'Control de documentación y aportes', en: au.aprobadaEn, hash: au.hashDocumento || '', hashTipo: au.hashDocumento ? 'Ficha aprobada' : '', tono: 'verde' });
+    else if (abierta) add({ id: 'documental', etapa: '1. Revisión administrativa', texto: 'Falta aprobar revisión administrativa', nombre: f.asignadaA ? nombrePor(f.asignadaA) : '', detalle: f.asignadaA ? `La tiene: ${nombrePor(f.asignadaA)}` : 'Todavía nadie la tomó', pendiente: true });
     // Estado 2: validación telefónica (auditora interna) o videollamada aportada por el broker
     const tel = f.telefonica;
     const tonoTel = (x) => (x.resultado === 'conforme' ? 'verde' : 'amarillo');
     const desdeE1 = (au.aprobadaEn || f.enviadaEn || f.creadoEn || '') + '~';
-    if (!m.llamada) add({ id: 'telefonica', etapa: 'Estado 2 · Validación', texto: `${m.corto}: no lleva auditoría telefónica`, ordenEn: desdeE1 });
-    else if (tel && tel.origen === 'broker') add({ id: 'telefonica', etapa: 'Estado 2 · Validación', texto: `Videollamada aportada por el broker (${nombrePor(tel.aportadaPor) || nombrePor(f.broker)})`, nombre: nombrePor(tel.auditora), detalle: `Auditada por: ${nombrePor(tel.auditora)} · ${RESULTADO_TEL[tel.resultado] || tel.resultado}`, en: tel.en || tel.fecha, hash: tel.videoSha256 || '', hashTipo: 'Video', tono: tonoTel(tel) });
-    else if (tel) add({ id: 'telefonica', etapa: 'Estado 2 · Validación', texto: `Auditoría telefónica realizada por: ${nombrePor(tel.auditora)}`, nombre: nombrePor(tel.auditora), detalle: `${tel.medio === 'videollamada' ? 'Videollamada' : 'Llamada'} de la auditora · ${RESULTADO_TEL[tel.resultado] || tel.resultado}`, en: tel.en || tel.fecha, hash: tel.grabacionSha256 || '', hashTipo: 'Grabación', tono: tonoTel(tel) });
-    else if (abierta) add({ id: 'telefonica', etapa: 'Estado 2 · Validación', texto: 'Auditoría telefónica: pendiente', pendiente: true });
+    if (!m.llamada) add({ id: 'telefonica', etapa: '2. Auditoría telefónica', texto: `${m.corto}: no lleva auditoría telefónica`, ordenEn: desdeE1 });
+    else if (tel && tel.origen === 'broker') add({ id: 'telefonica', etapa: '2. Auditoría telefónica', texto: `Videollamada aportada por el broker (${nombrePor(tel.aportadaPor) || nombrePor(f.broker)})`, nombre: nombrePor(tel.auditora), detalle: `Auditada por: ${nombrePor(tel.auditora)} · ${RESULTADO_TEL[tel.resultado] || tel.resultado}`, en: tel.en || tel.fecha, hash: tel.videoSha256 || '', hashTipo: 'Video', tono: tonoTel(tel) });
+    else if (tel) add({ id: 'telefonica', etapa: '2. Auditoría telefónica', texto: `Auditoría telefónica realizada por: ${nombrePor(tel.auditora)}`, nombre: nombrePor(tel.auditora), detalle: `${tel.medio === 'videollamada' ? 'Videollamada' : 'Llamada'} de la auditora · ${RESULTADO_TEL[tel.resultado] || tel.resultado}`, en: tel.en || tel.fecha, hash: tel.grabacionSha256 || '', hashTipo: 'Grabación', tono: tonoTel(tel) });
+    else if (abierta) add({ id: 'telefonica', etapa: '2. Auditoría telefónica', texto: 'Falta hacer la auditoría telefónica', pendiente: true });
     // Videollamadas del broker que no fueron la validación (quedan como respaldo, con quién las subió)
-    docsDe(f, 'consentimiento').filter((d) => !(tel && tel.origen === 'broker' && tel.videoId === d.id)).forEach((d) => add({ id: `video-${d.id}`, etapa: 'Estado 2 · Validación', texto: `Videollamada aportada por el broker (${d.subidoPor || nombrePor(f.broker)})`, nombre: d.subidoPor || nombrePor(f.broker), detalle: !m.llamada ? 'Respaldo: el plan no lleva auditoría telefónica.' : tel ? 'Respaldo: la validación fue la auditoría telefónica interna.' : 'Todavía no se auditó.', en: d.subidoEn, hash: d.sha256 || '', hashTipo: 'Video', tono: 'azul' }));
+    docsDe(f, 'consentimiento').filter((d) => !(tel && tel.origen === 'broker' && tel.videoId === d.id)).forEach((d) => add({ id: `video-${d.id}`, etapa: '2. Auditoría telefónica', texto: `Videollamada aportada por el broker (${d.subidoPor || nombrePor(f.broker)})`, nombre: d.subidoPor || nombrePor(f.broker), detalle: !m.llamada ? 'Respaldo: el plan no lleva auditoría telefónica.' : tel ? 'Respaldo: la validación fue la auditoría telefónica interna.' : 'Todavía no se auditó.', en: d.subidoEn, hash: d.sha256 || '', hashTipo: 'Video', tono: 'azul' }));
     // Contrato y DDJJ firmados por el afiliado (con la IP, el dispositivo y la hora en el hash)
     if (m.contrato) {
       const x = fr('afiliado');
-      if (x) add({ id: 'afiliado', etapa: 'Estado 2 · Contrato y DDJJ', texto: `Contrato y DDJJ firmados por el afiliado: ${firmante(x)}`, nombre: firmante(x), detalle: (x.evidencia && x.evidencia.ip) ? `Código y trazo · IP ${x.evidencia.ip}` : 'Código y trazo', en: x.firmadoEn, hash: x.hashEslabon, hashTipo: 'Firma encadenada', tono: 'verde' });
-      else if (abierta) add({ id: 'afiliado', etapa: 'Estado 2 · Contrato y DDJJ', texto: 'Contrato y DDJJ: falta la firma del afiliado', pendiente: true });
+      if (x) add({ id: 'afiliado', etapa: '2. Contrato y DDJJ', texto: `Contrato y DDJJ firmados por el afiliado: ${firmante(x)}`, nombre: firmante(x), detalle: (x.evidencia && x.evidencia.ip) ? `Código y trazo · IP ${x.evidencia.ip}` : 'Código y trazo', en: x.firmadoEn, hash: x.hashEslabon, hashTipo: 'Firma encadenada', tono: 'verde' });
+      else if (abierta) add({ id: 'afiliado', etapa: '2. Contrato y DDJJ', texto: f.firmaAfiliado ? 'Falta firma de contrato y DDJJ del afiliado' : 'Falta enviar el contrato y la DDJJ al afiliado', pendiente: true });
     }
     // Estado 3: sello de la auditora y aprobación del Médico Auditor (o el override gerencial)
     const sa = fr('auditora');
-    if (sa) add({ id: 'auditora', etapa: 'Estado 3 · Auditoría Médica', texto: `Sello de la auditora: ${firmante(sa)}`, nombre: firmante(sa), detalle: (sa.evidencia && sa.evidencia.revision) || 'Papeles y llamada revisados', en: sa.firmadoEn, hash: sa.hashEslabon, hashTipo: 'Firma encadenada', tono: 'verde' });
-    else if (abierta) add({ id: 'auditora', etapa: 'Estado 3 · Auditoría Médica', texto: 'Sello de la auditora: pendiente', pendiente: true });
+    if (sa) add({ id: 'auditora', etapa: '3. Auditoría médica / Gerencia', texto: `Sello de la auditora: ${firmante(sa)}`, nombre: firmante(sa), detalle: (sa.evidencia && sa.evidencia.revision) || 'Papeles y llamada revisados', en: sa.firmadoEn, hash: sa.hashEslabon, hashTipo: 'Firma encadenada', tono: 'verde' });
+    else if (abierta) add({ id: 'auditora', etapa: '3. Auditoría médica / Gerencia', texto: 'Falta el sello de la auditora', pendiente: true });
     const ov = fr('override');
     const med = fr('medico');
-    if (ov) add({ id: 'medico', etapa: 'Estado 3 · Auditoría Médica', texto: `Aprobado por ${firmante(ov)} — Gerencia`, nombre: firmante(ov), detalle: `Override gerencial en lugar del Médico Auditor${ov.evidencia && ov.evidencia.motivo ? ` · ${ov.evidencia.motivo.texto}` : ''}${ov.evidencia && ov.evidencia.comentario ? ` · ${ov.evidencia.comentario}` : ''}`, en: ov.firmadoEn, hash: ov.hashEslabon, hashTipo: 'Firma encadenada', tono: 'violeta' });
-    else if (med) add({ id: 'medico', etapa: 'Estado 3 · Auditoría Médica', texto: `Aprobado por el Médico Auditor: ${firmante(med)}${med.firmante && med.firmante.matricula ? ` (${med.firmante.matricula})` : ''}`, nombre: firmante(med), detalle: (med.evidencia && DICTAMEN[med.evidencia.dictamen]) || '', en: med.firmadoEn, hash: med.hashEslabon, hashTipo: 'Firma encadenada', tono: 'verde' });
-    else if (abierta) add({ id: 'medico', etapa: 'Estado 3 · Auditoría Médica', texto: 'Aprobación del Médico Auditor (o el override gerencial): pendiente', pendiente: true });
+    if (ov) add({ id: 'medico', etapa: '3. Auditoría médica / Gerencia', texto: `Aprobado por ${firmante(ov)} — Gerencia`, nombre: firmante(ov), detalle: `Override gerencial en lugar del Médico Auditor${ov.evidencia && ov.evidencia.motivo ? ` · ${ov.evidencia.motivo.texto}` : ''}${ov.evidencia && ov.evidencia.comentario ? ` · ${ov.evidencia.comentario}` : ''}`, en: ov.firmadoEn, hash: ov.hashEslabon, hashTipo: 'Firma encadenada', tono: 'violeta' });
+    else if (med) add({ id: 'medico', etapa: '3. Auditoría médica / Gerencia', texto: `Aprobado por el Médico Auditor: ${firmante(med)}${med.firmante && med.firmante.matricula ? ` (${med.firmante.matricula})` : ''}`, nombre: firmante(med), detalle: (med.evidencia && DICTAMEN[med.evidencia.dictamen]) || '', en: med.firmadoEn, hash: med.hashEslabon, hashTipo: 'Firma encadenada', tono: 'verde' });
+    else if (abierta) add({ id: 'medico', etapa: '3. Auditoría médica / Gerencia', texto: 'Falta aprobación del Médico Auditor', detalle: 'O el override de Diego Andrés Romano — Gerencia', pendiente: true });
     // Firmas anuladas (quedan en el legajo)
     L(db, 'firmasFicha').filter((x) => x.fichaId === f.id && x.estado === 'anulada').forEach((x) => add({ id: `anulada-${x.id || x.orden}`, etapa: 'Firmas', texto: `Firma anulada: ${ETAPA_NOMBRE[x.etapa] || x.etapa} (${firmante(x)})`, nombre: nombrePor(x.anuladaPor), detalle: x.anuladaPor ? `Anulada por: ${nombrePor(x.anuladaPor)}` : '', en: x.anuladaEn || x.firmadoEn, hash: x.hashEslabon || '', hashTipo: 'Firma anulada', tono: 'gris' }));
     // Estado 4: Clave Fiscal y QR de ARCA
     if (usaArca(f)) {
       const a = f.arca || {};
-      (a.solicitudes || []).forEach((s, i) => add({ id: `clave-pedido-${i}`, etapa: 'Estado 4 · Clave Fiscal', texto: `Clave Fiscal solicitada por: ${nombrePor(s.por)}`, nombre: nombrePor(s.por), detalle: s.comentario || 'Aviso al broker por el tablero y el chat', en: s.en, tono: 'azul' }));
-      if (a.cargadaEn) add({ id: 'clave-carga', etapa: 'Estado 4 · Clave Fiscal', texto: a.autogestion ? `Autogestión realizada por el afiliado (informada por el broker ${nombrePor(a.cargadaPor)})` : `Clave Fiscal cargada por el broker (${nombrePor(a.cargadaPor)})`, nombre: nombrePor(a.cargadaPor), detalle: a.autogestion ? 'Sin Clave Fiscal: no se manda el aviso de cambio de clave.' : 'Guardada cifrada con AES-256-GCM.', en: a.cargadaEn, tono: 'verde' });
-      else if (a.guardadaEn && !a.estado) add({ id: 'clave-carga', etapa: 'Estado 4 · Clave Fiscal', texto: `Clave Fiscal cargada por el broker (${nombrePor(a.guardadaPor)})`, nombre: nombrePor(a.guardadaPor), detalle: 'Circuito anterior: vino con la carga de la Ficha.', en: a.guardadaEn, tono: 'verde' });
-      (f.historialInterno || []).filter((e) => e.accion === 'Clave Fiscal consultada').forEach((e, i) => add({ id: `clave-vista-${i}`, etapa: 'Estado 4 · Clave Fiscal', texto: `Clave Fiscal consultada por: ${nombrePor(e.por)}`, nombre: nombrePor(e.por), detalle: e.detalle || '', en: e.en, tono: 'azul' }));
-      if (a.purgadaEn) add({ id: 'clave-purga', etapa: 'Estado 4 · Clave Fiscal', texto: 'Clave Fiscal destruida', detalle: a.qr && a.qr.enviadoEn ? 'Se borró al enviar el QR de ARCA.' : 'Se borró al volver a pedirla.', en: a.purgadaEn });
+      (a.solicitudes || []).forEach((s, i) => add({ id: `clave-pedido-${i}`, etapa: '4. Clave Fiscal', texto: `Clave Fiscal solicitada por: ${nombrePor(s.por)}`, nombre: nombrePor(s.por), detalle: s.comentario || 'Aviso al broker por el tablero y el chat', en: s.en, tono: 'azul' }));
+      if (a.cargadaEn) add({ id: 'clave-carga', etapa: '4. Clave Fiscal', texto: a.autogestion ? `Autogestión realizada por el afiliado (informada por el broker ${nombrePor(a.cargadaPor)})` : `Clave Fiscal cargada por el broker (${nombrePor(a.cargadaPor)})`, nombre: nombrePor(a.cargadaPor), detalle: a.autogestion ? 'Sin Clave Fiscal: no se manda el aviso de cambio de clave.' : 'Guardada cifrada con AES-256-GCM.', en: a.cargadaEn, tono: 'verde' });
+      else if (a.guardadaEn && !a.estado) add({ id: 'clave-carga', etapa: '4. Clave Fiscal', texto: `Clave Fiscal cargada por el broker (${nombrePor(a.guardadaPor)})`, nombre: nombrePor(a.guardadaPor), detalle: 'Circuito anterior: vino con la carga de la Ficha.', en: a.guardadaEn, tono: 'verde' });
+      (f.historialInterno || []).filter((e) => e.accion === 'Clave Fiscal consultada').forEach((e, i) => add({ id: `clave-vista-${i}`, etapa: '4. Clave Fiscal', texto: `Clave Fiscal consultada por: ${nombrePor(e.por)}`, nombre: nombrePor(e.por), detalle: e.detalle || '', en: e.en, tono: 'azul' }));
+      if (a.purgadaEn) add({ id: 'clave-purga', etapa: '4. Clave Fiscal', texto: 'Clave Fiscal destruida', detalle: a.qr && a.qr.enviadoEn ? 'Se borró al enviar el QR de ARCA.' : 'Se borró al volver a pedirla.', en: a.purgadaEn });
       const q = a.qr;
-      if (q && q.enviadoEn) add({ id: 'qr', etapa: 'Estado 4 · QR de ARCA', texto: `QR de ARCA enviado por: ${nombrePor(q.enviadoPor)}`, nombre: nombrePor(q.enviadoPor), detalle: `${canalesTexto(q.canales) || 'sin WhatsApp ni email'}${q.conAvisoClave ? ' · con el aviso de cambio de Clave Fiscal' : ' · sin aviso de Clave Fiscal (autogestión)'}`, en: q.enviadoEn, hash: q.sha256 || '', hashTipo: 'QR', tono: 'verde' });
-      else if (abierta) add({ id: 'qr', etapa: 'Estado 4 · QR de ARCA', texto: estadoArca(f) === 'solicitada' ? 'Clave Fiscal pedida al broker: esperando su respuesta' : 'QR de ARCA: pendiente', pendiente: true });
+      if (q && q.enviadoEn) add({ id: 'qr', etapa: '4. QR de ARCA', texto: `QR de ARCA enviado por: ${nombrePor(q.enviadoPor)}`, nombre: nombrePor(q.enviadoPor), detalle: `${canalesTexto(q.canales) || 'sin WhatsApp ni email'}${q.conAvisoClave ? ' · con el aviso de cambio de Clave Fiscal' : ' · sin aviso de Clave Fiscal (autogestión)'}`, en: q.enviadoEn, hash: q.sha256 || '', hashTipo: 'QR', tono: 'verde' });
+      else if (abierta) add({ id: 'qr', etapa: '4. QR de ARCA', texto: { no_solicitada: 'Falta solicitar la Clave Fiscal al broker', solicitada: 'Falta que el broker cargue la Clave Fiscal o informe la autogestión' }[estadoArca(f)] || 'Falta cargar y enviar el QR de ARCA', pendiente: true });
     }
     // Cierre definitivo
-    if (f.aprobadaEn) add({ id: 'cierre', etapa: 'Estado 4 · Cierre', texto: `Cierre definitivo aprobado por: ${nombrePor(f.aprobadaPor)}`, nombre: nombrePor(f.aprobadaPor), detalle: 'Alta en el padrón, credenciales y comisión', en: f.aprobadaEn, hash: f.hashCierre || '', hashTipo: f.hashCierre ? 'Ficha cerrada' : '', tono: 'verde' });
-    else if (abierta) add({ id: 'cierre', etapa: 'Estado 4 · Cierre', texto: 'Cierre definitivo: pendiente', pendiente: true });
+    if (f.aprobadaEn) add({ id: 'cierre', etapa: '4. Cierre definitivo', texto: `Cierre definitivo aprobado por: ${nombrePor(f.aprobadaPor)}`, nombre: nombrePor(f.aprobadaPor), detalle: 'Alta en el padrón, credenciales y comisión', en: f.aprobadaEn, hash: f.hashCierre || '', hashTipo: f.hashCierre ? 'Ficha cerrada' : '', tono: 'verde' });
+    else if (abierta) add({ id: 'cierre', etapa: '4. Cierre definitivo', texto: 'Falta el OK final de Administración (cierre definitivo)', pendiente: true });
     // Observaciones, rechazo, desistimiento y firmas reiniciadas
     tr.forEach((t, i) => {
       if (t.a === 'observada') add({ id: `obs-${i}`, etapa: 'Observada', texto: `Observada por: ${nombrePor(t.por)}`, nombre: nombrePor(t.por), detalle: t.detalle || '', en: t.en, tono: 'amarillo' });
@@ -1336,7 +1414,7 @@
     SLA_HORAS, sla, demoradas, validarClaveArca, usaArca, estadoArca, ESTADOS_ARCA, solicitarClave, cargarClave, mensajeQrArca,
     estadoDdjj, ddjjVigente, diferenciasDdjj, limpiarDdjj, cruceDni, fechaLeida, lecturasDe, recalcular,
     APORTE_MINIMO_PMO, APORTE_MINIMO_PISO, MODALIDADES_PMO, esPmo, ROLES_APORTE_MINIMO, ajustaAporteMinimo, aporteMinimoPmo, nombrePmo, problemaAporteMinimo, leerPesos, validarAporteMinimo, fijarAporteMinimo,
-    problemasEnvio, validarEnvio, checklistIngreso, GUION_TELEFONICA, canalesTexto, patologiasDeclaradas, preDictamen, DOC_VERSION, documentoFicha, hashFicha, textoFirma, hashEslabon, hashEvidencia, firmasDe, eslabon, verificarCadena,
+    problemasEnvio, validarEnvio, ETAPAS, etapaDe, queFalta, faltaSubir, minuscula, checklistIngreso, GUION_TELEFONICA, canalesTexto, patologiasDeclaradas, preDictamen, DOC_VERSION, documentoFicha, hashFicha, textoFirma, hashEslabon, hashEvidencia, firmasDe, eslabon, verificarCadena,
     trazabilidad, afiliadoDesde, comisionDe, pesos
   };
 });

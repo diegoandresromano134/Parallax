@@ -2057,11 +2057,12 @@ Las pantallas siguen el contrato de vistas del panel (`SALUD.vistas.fichas`: `re
 | **Tablero de Estados** | `tablero`, `tarjetaBroker` | Buscador por DNI o nombre, filtros por estado con contadores (incluido «Clave Fiscal») y tarjetas con chip de color y stepper. Arriba, las Fichas que esperan algo del broker: las observadas y las que tienen la Clave Fiscal pedida. Se actualiza en vivo (`escuchar`: evento de datos o aviso del bot). Una Ficha enviada se ve en solo lectura (`vistaBroker`). |
 | Motivo | `cajaMotivo`, `avisoCorrecciones` | Observada o Rechazada: el motivo, el comentario o, si no hay, el aviso estándar. En una observada, también «Podés corregir: …» (o que solo puede reenviarla). |
 
-### 3.2 Panel Interno (`#fichas`, `#fichas-<id>`, `#fichas-motivos`, `#fichas-demoradas`)
+### 3.2 Panel Interno (`#fichas`, `#fichas-<id>`, `#fichas-brokers`, `#fichas-motivos`, `#fichas-demoradas`)
 
 | Componente | Función | Detalle |
 |---|---|---|
-| Bandeja | `bandeja` | KPIs de los Estados 1 a 4, Observadas y Demoradas; filtros, buscador y semáforo del pre-dictamen. |
+| Bandeja | `bandeja` | Una tarjeta por etapa, con nombre y subtítulo (`V.ETAPAS`): Borrador (En carga), 1. Revisión administrativa, 2. Auditoría telefónica / Contratos, 3. Auditoría médica / Gerencia, 4. Cierre y emisión de QR, Observada (Falta corregir), Rechazada (Lista negra), Aprobada y Desistida; más Demoradas. Tocar una filtra la tabla. En cada fila, la etapa y lo que le falta, en concreto (`V.queFalta`: «Falta aprobar revisión administrativa», «Falta firma de contrato y DDJJ del afiliado»…). Filtros, buscador y semáforo del pre-dictamen. |
+| **Brokers** | `brokers` | Solo Comercial y ventas y Dirección. Por broker: sus Fichas en cada etapa y la última novedad. «Ver sus Fichas» abre la bandeja con todas las Fichas de ese broker (se quita el filtro con la ✕). |
 | **Aporte mínimo PMO** | `ajusteAporteMinimo` | Franja en la bandeja con el valor vigente y el último cambio (quién y cuándo). «Cambiar» abre el ajuste con el historial; solo lo ven Comercial y ventas y Dirección. |
 | **Qué puede corregir el broker** | `casillasPermisos`, `engancharPermisos` | Casillas «Datos» y «Documentos» al observar (también en la telefónica no conforme), marcadas según el motivo. Mientras sigue observada, «Cambiar lo que puede corregir». |
 | Ficha interna | `fichaInterna` | Datos, stepper, SLA, DNI con cruce, documentos, pre-dictamen (`tarjetaPreDictamen`), DDJJ del broker y del afiliado con su aclaración (`tarjetaDdjj`), legajo y audit log (`registroAuditoria`). |

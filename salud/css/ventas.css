@@ -15,23 +15,60 @@
 
 /* Stepper: carga y los 4 estados */
 .fi-stepper { list-style: none; margin: 0 0 18px; padding: 0; display: flex; gap: 0; overflow-x: auto; }
-.fi-stepper li { flex: 1 1 0; min-width: 112px; display: grid; justify-items: center; align-content: start; gap: 6px; position: relative; text-align: center; font-size: 12px; color: var(--muted); }
+.fi-stepper li { flex: 1 1 0; min-width: 132px; display: grid; justify-items: center; align-content: start; gap: 6px; position: relative; text-align: center; font-size: 12px; color: var(--muted); }
 .fi-stepper li::before { content: ''; position: absolute; top: 14px; left: -50%; width: 100%; height: 2px; background: var(--surface-3); z-index: 0; }
 .fi-stepper li:first-child::before { display: none; }
 .fi-stepper li.is-hecha::before, .fi-stepper li.is-actual::before, .fi-stepper li.is-observada::before { background: var(--cyan); }
 .fi-paso { position: relative; z-index: 1; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--bg-2); border: 1px solid var(--border-2); color: var(--text-2); font-weight: 700; font-size: 13px; }
-.fi-paso-nombre { display: grid; gap: 1px; padding: 0 4px; }
-.fi-paso-nombre small { font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--faint); }
+.fi-paso-nombre { display: grid; gap: 2px; padding: 0 6px; }
+.fi-paso-nombre strong { font-size: 13px; line-height: 1.3; font-weight: 600; color: var(--text-2); }
+.fi-paso-nombre small { font-size: 11.5px; line-height: 1.35; color: var(--muted); }
+.fi-paso-nombre em { font-style: normal; font-size: 11px; line-height: 1.35; color: var(--violet); }
 .fi-stepper li.is-hecha .fi-paso { background: var(--cyan); border-color: var(--cyan); color: #04110e; }
 .fi-stepper li.is-actual .fi-paso { border: 2px solid var(--cyan); color: var(--cyan); box-shadow: 0 0 0 4px var(--cyan-a10); }
 .fi-stepper li.is-observada .fi-paso { border: 2px solid var(--amber); color: var(--amber); box-shadow: 0 0 0 4px rgba(242, 192, 99, 0.12); }
 .fi-stepper li.is-actual .fi-paso-nombre, .fi-stepper li.is-observada .fi-paso-nombre { color: var(--text); font-weight: 600; }
+.fi-stepper li.is-actual .fi-paso-nombre strong { color: var(--cyan); }
+.fi-stepper li.is-observada .fi-paso-nombre strong { color: var(--amber); }
+.fi-stepper li.is-hecha .fi-paso-nombre strong { color: var(--text); }
 .fi-stepper.is-cerrada li .fi-paso { opacity: 0.45; }
-.fi-stepper.is-compacto { margin: 4px 0 0; }
-.fi-stepper.is-compacto li { min-width: 40px; font-size: 0; gap: 0; }
-.fi-stepper.is-compacto .fi-paso { width: 22px; height: 22px; font-size: 11px; }
-.fi-stepper.is-compacto li::before { top: 10px; }
-.fi-stepper.is-compacto .fi-paso-nombre { display: none; }
+.fi-stepper.is-compacto { margin: 8px 0 2px; overflow: visible; }
+.fi-stepper.is-compacto li { min-width: 0; font-size: 11px; line-height: 1.25; gap: 4px; }
+.fi-stepper.is-compacto .fi-paso { width: 24px; height: 24px; font-size: 11px; }
+.fi-stepper.is-compacto li::before { top: 11px; }
+.fi-stepper.is-compacto .fi-paso-nombre { display: block; padding: 0 2px; overflow-wrap: anywhere; }
+/* Tarjeta del broker: en qué etapa está, qué pasa ahí y qué falta */
+.fi-avance { display: grid; gap: 4px; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--tono) 7%, transparent); border: 1px solid color-mix(in srgb, var(--tono) 30%, transparent); }
+.fi-avance-cab { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 10px; }
+.fi-avance-cab strong { font-size: 14px; color: var(--text); }
+.fi-avance-cab span { font-size: 12px; color: var(--text-2); white-space: nowrap; }
+.fi-avance-sub { font-size: 12.5px; line-height: 1.4; color: var(--text-2); }
+.fi-avance .fi-falta { margin: 4px 0 0; }
+/* «Falta …»: qué acción o documento falta, dicho en concreto */
+.fi-falta { display: flex; gap: 6px; align-items: flex-start; margin: 0 0 12px; font-size: 13px; font-weight: 600; line-height: 1.4; color: var(--amber); }
+.fi-falta .i { flex: none; margin-top: 2px; }
+.fi-falta-linea { color: var(--amber); font-weight: 600; }
+.fi-etapa-linea { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin: 0 0 10px; font-size: 13px; color: var(--text-2); }
+.fi-etapa-linea .fi-chip { white-space: normal; border-radius: 12px; }
+/* Brokers (Comercial y Dirección): resumen por broker y filtro de la bandeja */
+.fi-bk-intro { display: flex; gap: 8px; align-items: flex-start; margin: 0 0 12px; font-size: 13.5px; color: var(--text-2); }
+.fi-bk-intro .i { flex: none; margin-top: 2px; color: var(--cyan); }
+.fi-bk-n { font-size: 16px; }
+.fi-bk-n[class*="is-"] { color: var(--tono); }
+.fi-filtro { display: inline-flex; align-items: center; gap: 6px; padding: 2px 4px 2px 10px; border: 1px solid var(--border-2); border-radius: 999px; font-size: 13px; background: var(--surface-2); }
+.fi-filtro .i { color: var(--cyan); }
+
+/* Bandeja interna: una tarjeta por etapa (tocarla filtra la tabla) */
+.fi-etapas { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr)); gap: 10px; margin-bottom: 16px; }
+.fi-etapa { display: grid; gap: 4px; align-content: start; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--border); border-top: 3px solid var(--tono); background: var(--surface); color: var(--text-2); font: inherit; text-align: left; cursor: pointer; }
+.fi-etapa:hover { background: var(--surface-2); }
+.fi-etapa:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+.fi-etapa.is-on { background: color-mix(in srgb, var(--tono) 12%, transparent); border-color: color-mix(in srgb, var(--tono) 55%, transparent); border-top-color: var(--tono); }
+.fi-etapa-cab { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.fi-etapa-nombre { font-size: 14px; font-weight: 700; line-height: 1.3; color: var(--text); }
+.fi-etapa-n { font-family: var(--font-display); font-size: 24px; line-height: 1; color: var(--tono); }
+.fi-etapa-sub { font-size: 12.5px; line-height: 1.4; color: var(--text-2); }
+.fi-etapa-extra { font-size: 12px; line-height: 1.35; color: var(--muted); }
 .fi-cierre { margin: -8px 0 16px; color: var(--tono); font-weight: 600; display: flex; gap: 6px; align-items: center; }
 
 /* Avisos con color (motivos, cruce del DNI, SLA) */
@@ -237,13 +274,14 @@
 .fi-progreso span { display: block; height: 100%; background: var(--cyan); transition: width 0.2s; }
 
 /* Broker: Tablero de Estados */
-.fi-contadores { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 8px; margin-bottom: 14px; }
+.fi-contadores { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(180px, 100%), 1fr)); gap: 8px; margin-bottom: 14px; }
 .fi-pendientes { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin-bottom: 14px; padding: 10px 14px; border-radius: 12px; font-size: 13px; background: rgba(242, 192, 99, 0.08); border: 1px solid rgba(242, 192, 99, 0.4); }
 .fi-pendientes > .i { color: var(--amber); flex: none; }
 .fi-pendientes > span { min-width: 0; flex: 1; }
 .fi-contador { display: grid; gap: 2px; justify-items: start; padding: 10px 12px; border-radius: 14px; border: 1px solid var(--border); background: var(--surface); color: var(--text-2); cursor: pointer; font: inherit; text-align: left; border-top: 3px solid var(--tono); }
 .fi-contador strong { font-family: var(--font-display); font-size: 20px; color: var(--text); }
 .fi-contador span { font-size: 12px; }
+.fi-contador small { font-size: 11.5px; line-height: 1.35; color: var(--muted); }
 .fi-contador:not([class*=" is-"]), .fi-contador.is-on:not([class*=" is-v"]):not([class*=" is-a"]):not([class*=" is-r"]):not([class*=" is-g"]) { --tono: var(--text-2); }
 .fi-contador.is-on { background: color-mix(in srgb, var(--tono) 12%, transparent); border-color: color-mix(in srgb, var(--tono) 55%, transparent); border-top-color: var(--tono); }
 .fi-vivo { display: inline-flex; gap: 6px; align-items: center; margin-left: auto; font-size: 12px; color: var(--cyan); }
@@ -346,7 +384,6 @@
 .fi-ancho { grid-column: span 2; }
 
 @media (max-width: 1100px) {
-  .fi-contadores { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .fi-familiar { grid-template-columns: 1fr 1fr 1fr; }
 }
 @media (max-width: 1000px) {
@@ -356,7 +393,7 @@
   .fi-origen { grid-template-columns: 1fr; }
 }
 @media (max-width: 560px) {
-  .fi-contadores { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .fi-contadores, .fi-etapas { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .fi-preg { grid-template-columns: 1fr; }
   .fi-tarjetas { grid-template-columns: 1fr; }
   .fi-familiar { grid-template-columns: 1fr; }
@@ -460,7 +497,13 @@
 .fi-portal .fi-stepper.is-compacto .fi-paso { width: 26px; height: 26px; font-size: 12.5px; }
 .fi-portal .fi-stepper.is-compacto li::before { top: 12px; }
 .fi-portal .fi-stepper li { font-size: 13px; color: var(--text-2); }
-.fi-portal .fi-paso-nombre small { font-size: 11px; }
+.fi-portal .fi-stepper.is-compacto li { font-size: 12px; }
+.fi-portal .fi-paso-nombre strong { font-size: 14px; }
+.fi-portal .fi-paso-nombre small { font-size: 12.5px; }
+.fi-portal .fi-avance-cab strong { font-size: 15px; }
+.fi-portal .fi-avance-sub { font-size: 13.5px; }
+.fi-portal .fi-falta { font-size: 14px; }
+.fi-portal .fi-contador small { font-size: 12.5px; color: var(--text-2); }
 
 /* Selección de la unidad de negocio y del plan */
 .fi-portal .fi-unidades, .fi-portal .fi-modalidades { gap: 12px; }
@@ -486,10 +529,8 @@
 .fi-portal .fi-ddjj-tab strong { font-size: 14px; }
 .fi-portal .fi-ddjj-tab small { font-size: 12.5px; }
 
-/* Con la letra más grande, los 8 contadores pasan a 4 por fila antes */
-@media (max-width: 1280px) {
-  .fi-portal .fi-contadores { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-}
+/* Los filtros por etapa del tablero del broker: tantas por fila como entren (con la letra más grande, más anchas) */
+.fi-portal .fi-contadores { grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr)); }
 @media (max-width: 560px) {
   .fi-portal .fi-contadores { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .fi-portal .fi-contador { min-height: 0; padding: 12px 14px; }

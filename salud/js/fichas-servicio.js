@@ -414,7 +414,7 @@
         if (!V.brokerPuedeSubir(f, tipo)) throw falla(!V.subeBroker(f, tipo) ? 'Ese documento no corresponde a esta Ficha.' : (V.ESTADOS[f.estado] || {}).final ? 'La Ficha ya está cerrada.' : V.SIN_DOC_HABILITADO, 409);
       } else if (!audita()) throw falla('Solo Auditoría y Administración agregan documentos a una Ficha enviada.', 403);
       else if (tipo === 'qr_arca') {
-        exigir(f, ['traspaso'], 'El QR de ARCA se carga en el Estado 4, después de la aprobación médica.');
+        exigir(f, ['traspaso'], 'El QR de ARCA se carga en «4. Cierre y emisión de QR», después de la aprobación médica.');
         const ea = V.estadoArca(f);
         if (ea !== 'cargada') throw falla(ea === 'solicitada' ? 'El broker todavía no cargó la Clave Fiscal ni informó la autogestión.' : 'Primero pedile la Clave Fiscal al broker: «Solicitar Clave Fiscal».', 409);
         const v = V.verificarCadena(db(), f, verificarFirmaDemo);
@@ -531,7 +531,7 @@
           delete f.auditoria.anterior;
           f.auditoria.hashDocumento = V.hashFicha(db(), f);
           mover(f, V.siguiente(f), 'Documentación y aportes controlados');
-          evento(f, 'Estado 1 aprobado', `Documentación aprobada · pasa a: ${V.ESTADOS[f.estado].nombre}`);
+          evento(f, 'Revisión administrativa aprobada', `Documentación aprobada · pasa a: ${V.etapaDe(f).nombre} (${V.ESTADOS[f.estado].nombre})`);
           firma = contratoDemo(f);
         } else throw falla('Resultado inválido.', 400);
       } else if (accion === 'observar') {

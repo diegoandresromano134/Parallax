@@ -627,6 +627,8 @@ body.panel { min-height: 100vh; }
   max-width: 180px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .user-chip .i { color: var(--cyan); }
+.user-link { color: inherit; text-decoration: none; }
+.user-link:hover, .user-link:focus-visible { text-decoration: underline; }
 
 /* ---------- Fichas, adjuntos, listas y etiquetas ---------- */
 .link-btn {

@@ -167,7 +167,7 @@ test('Clave Fiscal en el Estado 4: la pide Administración, la carga el broker y
   const f = fichaBase({ estado: 'firma_medico', broker: { id: 'b1', nombre: 'Broker Uno' } });
   assert.equal(V.estadoArca(f), 'no_solicitada');
   assert.equal(V.estadoArca(fichaBase({ modalidad: 'directo' })), null, 'el Directo no usa ARCA');
-  assert.throws(() => V.solicitarClave(f, adm), /Estado 4/, 'antes de la aprobación médica no se pide');
+  assert.throws(() => V.solicitarClave(f, adm), /Cierre y emisión de QR/, 'antes de la aprobación médica no se pide');
   assert.throws(() => V.solicitarClave(fichaBase({ modalidad: 'directo', estado: 'traspaso' }), adm), /no lleva traspaso/);
   f.estado = 'traspaso';
   assert.throws(() => V.cargarClave(f, bro, { autogestion: true }), /todavía no pidió/, 'el broker no la carga si no se la pidieron');

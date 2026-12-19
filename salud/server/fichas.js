@@ -714,7 +714,7 @@ function crearFichas(o) {
     const m = L('motivosFicha').find((x) => x.id === 'obs-arca' && !x.revisadoClaveEstado4);
     if (!m) return;
     m.revisadoClaveEstado4 = ahora();
-    if (m.activo !== false) Object.assign(m, { activo: false, desactivadoEn: ahora(), desactivadoPor: 'sistema', nota: 'La Clave Fiscal se pide en el Estado 4: si no sirve, Administración la vuelve a pedir.' });
+    if (m.activo !== false) Object.assign(m, { activo: false, desactivadoEn: ahora(), desactivadoPor: 'sistema', nota: 'La Clave Fiscal se pide en «4. Cierre y emisión de QR»: si no sirve, Administración la vuelve a pedir.' });
     o.guardar();
   })();
   async function rutasMotivos(req, res, ruta, user) {
@@ -874,7 +874,7 @@ function crearFichas(o) {
         if (!V.brokerPuedeSubir(f, tipo)) throw err(409, !V.subeBroker(f, tipo) ? 'Ese documento no corresponde a esta Ficha.' : (V.ESTADOS[f.estado] || {}).final ? 'La Ficha ya está cerrada.' : V.SIN_DOC_HABILITADO);
       } else if (!audita(user)) throw err(403, 'Solo Auditoría y Administración agregan documentos a una Ficha enviada.');
       else if (tipo === 'qr_arca') {
-        exigir(f, ['traspaso'], 'El QR de ARCA se carga en el Estado 4, después de la aprobación médica.');
+        exigir(f, ['traspaso'], 'El QR de ARCA se carga en «4. Cierre y emisión de QR», después de la aprobación médica.');
         const ea = V.estadoArca(f);
         if (ea !== 'cargada') throw err(409, ea === 'solicitada' ? 'El broker todavía no cargó la Clave Fiscal ni informó la autogestión.' : 'Primero pedile la Clave Fiscal al broker: «Solicitar Clave Fiscal».');
         const v = verificar(f);
@@ -1019,7 +1019,7 @@ function crearFichas(o) {
         delete f.auditoria.anterior;
         f.auditoria.hashDocumento = V.hashFicha(o.db(), f);
         mover(f, V.siguiente(f), user, 'Documentación y aportes controlados');
-        evento(f, user, 'Estado 1 aprobado', `Documentación aprobada · pasa a: ${V.ESTADOS[f.estado].nombre}`);
+        evento(f, user, 'Revisión administrativa aprobada', `Documentación aprobada · pasa a: ${V.etapaDe(f).nombre} (${V.ESTADOS[f.estado].nombre})`);
         firma = await contratoAutomatico(f, base);
       } else throw err(400, 'Resultado inválido.');
       o.guardar();
