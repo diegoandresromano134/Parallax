@@ -381,8 +381,8 @@
     const min = V.aporteMinimoPmo(datos.db);
     const regla = `<p class="fi-regla-minimo">${icon('shield', 'i-sm')} <span><strong>Aporte mínimo ${esc(V.nombrePmo(v))}: ${V.pesos(min.monto)} por cápita.</strong> Lo fija Comercial: con un aporte menor, la Ficha no se puede enviar como PMO.</span></p>`;
     const problema = V.problemaAporteMinimo(datos.db, v);
-    // Ficha enviada y observada sin el aporte habilitado: no hay nada que el broker pueda hacer acá
-    if (!problema || (f && f.estado !== 'borrador' && !V.brokerPuedeCorregir(f, 'laboral'))) return regla;
+    // Ficha enviada y observada sin el aporte habilitado (ni cambiado en esta observación): no hay nada que hacer acá
+    if (!problema || (f && f.estado !== 'borrador' && !V.brokerPuedeCorregir(f, 'laboral') && !V.partesCambiadas(f).includes('laboral'))) return regla;
     const care = V.unidadDe(v).id === 'care';
     let salida = '';
     if (care && (!f || st.seccion === 'unidad')) salida = `<div class="fi-alerta-botones">${['hibrido', 'directo'].map((x) => `<button class="btn btn-sm" type="button" data-action="pasar-modalidad" data-m="${x}">${icon('arrow-right', 'i-sm')} Pasar a ${esc(V.MODALIDADES[x].corto)}</button>`).join('')}</div>`;
@@ -1089,11 +1089,14 @@
    */
   function casillasPermisos(f, marcados) {
     const ops = V.opcionesCorreccion(f);
+    // Lo que el broker ya cambió en esta observación se controla al reenviar, aunque se destilde
+    const cambiadas = f.estado === 'observada' ? V.partesCambiadas(f, { arrastre: false }).filter((x) => V.SECCIONES_DATOS.includes(x)) : [];
+    const yaCambio = cambiadas.length ? `<p class="small fi-linea">${icon('info', 'i-sm')} <span>El broker ya cambió: ${esc(V.textoPermisos(f, cambiadas))}. Aunque lo destildes, eso se controla igual cuando la reenvíe.</span></p>` : '';
     const grupo = (g, titulo) => `<div class="fi-permisos-grupo"><span class="label">${esc(titulo)}</span><div class="checks" data-checks="permisos">${ops.filter((o) => o.grupo === g).map((o) => `<label class="check"><input type="checkbox" name="permisos" value="${esc(o.id)}"${marcados.includes(o.id) ? ' checked' : ''}><span>${esc(o.nombre)}</span></label>`).join('')}</div></div>`;
     return `<fieldset class="fi-permisos"><legend>Qué puede corregir el broker</legend>
       <p class="small muted">Tildá solo lo que tiene que corregir: el resto de la Ficha le queda bloqueado. La unidad y el plan no se cambian nunca. Sin nada tildado, solo puede reenviarla.</p>
       ${V.observacionPosMedica(f) ? `<p class="small fi-linea">${icon('lock', 'i-sm')} ${esc(V.SIN_DATOS_POS_MEDICA)}</p>` : grupo('datos', 'Datos')}${grupo('docs', 'Documentos')}
-      ${V.observacionPosMedica(f) ? '' : `<p class="small muted fi-linea">${icon('info', 'i-sm')} Habilitar el grupo familiar incluye su DDJJ, las partidas y el DNI de los familiares.</p>`}</fieldset>`;
+      ${V.observacionPosMedica(f) ? '' : `<p class="small muted fi-linea">${icon('info', 'i-sm')} Habilitar el grupo familiar incluye su DDJJ, las partidas y el DNI de los familiares.</p>`}${yaCambio}</fieldset>`;
   }
   /**
    * Engancha las casillas al formulario del modal (que es nuevo cada vez): «Grupo familiar» tilda lo que
@@ -1203,11 +1206,20 @@
       if (!f) return `${h.pagina({ titulo: 'Ficha no encontrada' })}<a class="btn btn-sm" href="#fichas">Volver</a>`;
       if (f.estado === 'borrador' || f.estado === 'observada') {
         if (st.formDe !== f.id) reset(f.id, copia(f));
+        // Auditoría sacó el permiso de la sección que estaba abierta: se cierra (lo de esa sección no se guardó) y se avisa
+        if (st.seccion && !st.guardando && !st.subiendo && !seccionEditable(f, st.seccion)) {
+          const s = st.seccion;
+          descartarPrevios(st);
+          Object.assign(st, { seccion: null, quitar: [], bloqueo: '' });
+          setTimeout(() => ui.toast(V.seccionYaNoHabilitada(s), 'warn'), 0);
+        }
         // Sin una sección abierta, se muestra siempre lo último guardado (también si llegó un aviso)
         if (!st.seccion) st.edit = copia(f);
         const obs = f.estado === 'observada';
         return `${volver('Tablero de Estados')}${h.pagina({ titulo: `${f.numero} · ${nombre(f.titular) || 'en carga'}`, sub: obs ? `${chip(f)} · corregí solo lo que habilitó Auditoría y reenviala.` : `${chip(f)} · en solo lectura: tocá «Editar» en la sección que quieras corregir. Una vez enviada, ya no se edita.` })}${obs ? `${stepper(f)}${cajaMotivo(f, { broker: true })}${avisoCorrecciones(f)}` : ''}${formulario(st, f)}`;
       }
+      // Ya no se edita (se envió o cambió de estado): una sección que quedó abierta no sigue abierta si vuelve a observarse
+      if (st.formDe === f.id && st.seccion && !st.guardando) { descartarPrevios(st); st.seccion = null; }
       return vistaBroker(st, f);
     }
     return tablero(st);
@@ -1223,6 +1235,8 @@
   SALUD.vistas.fichas = {
     titulo: 'Fichas',
     modulo: 'ventas',
+    // Si la pantalla se actualiza mientras el broker escribe, primero se guarda lo escrito (ver js/app.js)
+    confirmaLoEscrito: true,
     render(ctx) {
       const st = ctx.state;
       const sub = ctx.sub || '';
@@ -1397,13 +1411,14 @@
             if (!inp || !vista) return;
             const pintar = () => {
               const n = V.leerPesos(inp.value);
+              // Se redondea al peso, como al guardar
+              const r = Math.round(n);
               let txt = '';
               let tono = 'muted';
               if (!String(inp.value).trim() || !Number.isFinite(n) || n <= 0) txt = 'Escribí el monto en pesos, por ejemplo 17.000.';
-              else if (n < V.APORTE_MINIMO_PISO) { txt = `${V.pesos(n)} es menos de ${V.pesos(V.APORTE_MINIMO_PISO)}: revisá el monto.`; tono = 'warn'; }
-              else if (n > 10000000) { txt = 'El monto es demasiado alto.'; tono = 'warn'; }
+              else if (r < V.APORTE_MINIMO_PISO) { txt = `${V.pesos(r)} es menos de ${V.pesos(V.APORTE_MINIMO_PISO)}: revisá el monto.`; tono = 'warn'; }
+              else if (r > 10000000) { txt = 'El monto es demasiado alto.'; tono = 'warn'; }
               else {
-                const r = Math.round(n);
                 const grande = r > a.monto * 1.5 || r < a.monto / 1.5;
                 txt = `Queda en <strong>${V.pesos(r)}</strong> por cápita${r !== a.monto ? ` (antes, ${V.pesos(a.monto)})` : ' (sin cambios)'}.${grande ? ' Es un cambio grande: revisalo antes de guardar.' : ''}`;
                 if (grande) tono = 'warn';
@@ -1417,8 +1432,15 @@
           },
           onSubmit: (v) => {
             // Si el monto no sirve, la ventana queda abierta para corregirlo
-            try { V.validarAporteMinimo(v.monto); } catch (err) { ui.toast(err.message, 'warn'); return false; }
-            svc().aporteMinimo(v.monto).then(() => { ui.toast('Aporte mínimo PMO actualizado.'); ctx.render(); }, (err) => ui.toast(err.message, 'warn'));
+            let r;
+            try { r = V.validarAporteMinimo(v.monto); } catch (err) { ui.toast(err.message, 'warn'); return false; }
+            // El mismo monto no es un cambio: no se guarda ni queda en el historial. Lo decide el servidor, que
+            // tiene el valor vigente (el de esta pantalla puede estar atrasado si otro lo cambió recién)
+            svc().aporteMinimo(v.monto).then((x) => {
+              if (x && x.sinCambios) ui.toast(`No hubo cambios: el aporte mínimo sigue en ${V.pesos(x.aporteMinimo && x.aporteMinimo.monto ? x.aporteMinimo.monto : r)}.`);
+              else ui.toast('Aporte mínimo PMO actualizado.');
+              ctx.render();
+            }, (err) => ui.toast(err.message, 'warn'));
             return undefined;
           } });
       },
@@ -1709,10 +1731,17 @@
           previos.forEach((p) => { if (p.url) st.urls[p.id] = p.url; });
         }
       } else {
-        await svc().guardar(f.id, st.edit);
+        // Va con la sección: si Auditoría ya no la tiene habilitada, el servidor no la guarda y avisa
+        await svc().guardar(f.id, Object.assign({}, st.edit, { seccion: s }));
       }
     } catch (err) {
-      // Sigue editando: no se pierde lo cargado
+      // Auditoría cambió lo que puede corregir mientras editaba: se trae lo vigente y, si esa sección ya no
+      // está habilitada, se cierra con lo guardado. Si no, sigue editando: no se pierde lo cargado
+      if (err.status === 409 && f.estado === 'observada') {
+        try { await datos.recargar(); } catch (e) { /* lo trae la sincronización */ }
+        const g = fichaPorId(f.id) || f;
+        if (!seccionEditable(g, s)) { descartarPrevios(st); Object.assign(st, { seccion: null, quitar: [], bloqueo: '', edit: copia(g) }); }
+      }
       st.guardando = false;
       ui.toast(err.message, 'warn');
       ctx.render();

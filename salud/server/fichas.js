@@ -763,11 +763,14 @@ function crearFichas(o) {
       if (metodo === 'GET') return json(res, 200, { aporteMinimo: esBroker(user) ? { monto: V.aporteMinimoPmo(o.db()).monto } : V.aporteMinimoPmo(o.db()) });
       if (metodo !== 'PUT') throw err(405, 'Método no permitido.');
       if (!V.ajustaAporteMinimo(user)) throw err(403, 'El aporte mínimo PMO lo cambian solo Comercial y ventas y Dirección.');
-      const b = await readJsonBody(req, 4 * 1024);
+      const b = (await readJsonBody(req, 4 * 1024)) || {};
       const r = V.fijarAporteMinimo(o.db(), b.monto, quien(user), { ahora: ahora() });
-      o.registrar(user, 'cambio del aporte mínimo PMO', { coleccion: 'config', id: 'aporteMinimoPmo', registro: `${V.pesos(r.anterior)} → ${V.pesos(r.monto)}` });
-      o.guardar();
-      return json(res, 200, { aporteMinimo: V.aporteMinimoPmo(o.db()) });
+      // El mismo monto no es un cambio: no se registra
+      if (!r.sinCambios) {
+        o.registrar(user, 'cambio del aporte mínimo PMO', { coleccion: 'config', id: 'aporteMinimoPmo', registro: `${V.pesos(r.anterior)} → ${V.pesos(r.monto)}` });
+        o.guardar();
+      }
+      return json(res, 200, { aporteMinimo: V.aporteMinimoPmo(o.db()), sinCambios: !!r.sinCambios });
     }
     if (ruta === 'fichas/sla' && metodo === 'GET') { if (esBroker(user)) throw err(403, 'Sin acceso.'); return json(res, 200, { demoradas: V.demoradas(o.db()).map((f) => ({ id: f.id, numero: f.numero, estado: f.estado, sla: V.sla(f, { db: o.db() }) })) }); }
     // Lista negra: el broker solo sabe si se puede o no (con límite: no sirve para averiguar DNIs)
@@ -831,9 +834,12 @@ function crearFichas(o) {
     // Edición del broker: en carga, todo; observada, solo lo que habilitó la administrativa (el plan, nunca)
     if (!accion && metodo === 'PUT') {
       if (!propia(user, f) && user.rol !== 'admin') throw err(403, 'Solo el broker que la cargó la edita.');
-      if (!V.brokerEditaDatos(f)) throw err(409, f.estado === 'observada' ? V.SIN_DATOS_HABILITADOS : 'Una vez enviada, la Ficha no se puede editar: seguila en el tablero.');
       const b = await readJsonBody(req, 256 * 1024);
       const observada = f.estado === 'observada';
+      // La sección que el broker estaba editando ya no está habilitada (Auditoría cambió lo que puede corregir): no se guarda
+      const sec = b && typeof b.seccion === 'string' ? b.seccion : '';
+      if (observada && ['unidad'].concat(V.SECCIONES_DATOS).includes(sec) && !V.brokerPuedeCorregir(f, sec)) throw err(409, V.seccionYaNoHabilitada(sec));
+      if (!V.brokerEditaDatos(f)) throw err(409, observada ? V.SIN_DATOS_HABILITADOS : 'Una vez enviada, la Ficha no se puede editar: seguila en el tablero.');
       // Observada: de lo que llega solo se toma lo habilitado; el resto (y lo que firmó el afiliado) queda como estaba
       const d = V.fusionarCorreccion(f, datosDe(b));
       if (observada) {
@@ -845,9 +851,10 @@ function crearFichas(o) {
       const antes = V.huellaPartes(f);
       Object.assign(f, d, { actualizadoEn: ahora() });
       const despues = V.huellaPartes(f);
-      if (observada && (antes.datos !== despues.datos || antes.ddjj !== despues.ddjj)) {
+      if (observada) {
+        // Qué secciones tocó (también la confirmación de la DDJJ): sus problemas frenan el reenvío
         V.marcarCorreccion(f, antes, { ahora: ahora(), por: quien(user) });
-        evento(f, user, 'Datos corregidos tras la observación', [antes.datos !== despues.datos ? 'datos' : '', antes.ddjj !== despues.ddjj ? 'pre-auditoría de la DDJJ' : ''].filter(Boolean).join(' y '));
+        if (antes.datos !== despues.datos || antes.ddjj !== despues.ddjj) evento(f, user, 'Datos corregidos tras la observación', [antes.datos !== despues.datos ? 'datos' : '', antes.ddjj !== despues.ddjj ? 'pre-auditoría de la DDJJ' : ''].filter(Boolean).join(' y '));
       }
       recalcular(f);
       o.guardar();

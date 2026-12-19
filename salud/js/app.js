@@ -46,13 +46,43 @@
     return actual.render(ctx());
   }
 
+  /**
+   * Reemplaza el contenido de la vista. Al sacar un campo con un valor escrito y sin confirmar, el navegador
+   * dispara su «change» en medio del reemplazo; si ese manejador pide otro render, se hace en el cuadro
+   * siguiente (un render anidado dentro del reemplazo rompe la página y se pierde lo que se escribía).
+   */
+  let reemplazando = false;
+  function pintar(html) {
+    reemplazando = true;
+    try { viewEl.innerHTML = html; } finally { reemplazando = false; }
+  }
+
+  /**
+   * Lo que se está escribiendo en un campo de texto se confirma con su «change» (al salir del campo). Si la
+   * vista se vuelve a dibujar mientras tanto (por ejemplo, llega la sincronización), primero se confirma lo
+   * escrito: el campo nuevo sale con ese texto y el cursor queda donde estaba, en lugar de volver al valor
+   * anterior. El render que pida ese manejador va al cuadro siguiente. Solo en las vistas que lo piden con
+   * «confirmaLoEscrito» (Fichas); las demás siguen como estaban.
+   */
+  const CAMPO_DE_TEXTO = /^(text|search|email|tel|url|number|password)$/;
+  function confirmarLoEscrito() {
+    if (!actual.confirmaLoEscrito) return;
+    const a = doc.activeElement;
+    if (!a || !viewEl.contains(a) || !(a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && CAMPO_DE_TEXTO.test(a.type)))) return;
+    if (a.value === a.defaultValue) return;
+    reemplazando = true;
+    try { a.dispatchEvent(new Event('change', { bubbles: true })); } finally { reemplazando = false; }
+  }
+
   function render() {
     if (!actual) return;
+    if (reemplazando) { programarRender(); return; }
+    confirmarLoEscrito();
     const activo = doc.activeElement;
     const keepId = activo && viewEl.contains(activo) && activo.id ? activo.id : null;
     const sel = keepId && 'selectionStart' in activo ? activo.selectionStart : null;
     const y = root.scrollY;
-    viewEl.innerHTML = contenido();
+    pintar(contenido());
     if (keepId) {
       const el = doc.getElementById(keepId);
       if (el) {
@@ -92,7 +122,7 @@
     });
     doc.body.classList.remove('side-open');
     ui.close();
-    viewEl.innerHTML = contenido();
+    pintar(contenido());
     if (actual.montar && (!actual.modulo || datos.puede(actual.modulo))) actual.montar(ctx());
     contadores();
     if (cambio) { root.scrollTo(0, 0); viewEl.focus({ preventScroll: true }); }

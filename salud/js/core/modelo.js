@@ -308,6 +308,8 @@
     const motivo = (m) => (m ? { motivoId: m.motivoId, motivo: m.motivo, comentario: m.comentario || '', en: m.en } : m);
     // De la observación ve también lo que la administrativa le habilitó corregir
     if (x.observacion) x.observacion = Object.assign(motivo(x.observacion), { permisos: Array.isArray(f.observacion.permisos) ? f.observacion.permisos.slice() : [] });
+    // Y qué secciones ya cambió en esta observación: se controlan al reenviar aunque le saquen el permiso
+    if (f.correccion) x.correccion = Object.assign({ datos: !!f.correccion.datos, ddjj: !!f.correccion.ddjj }, Array.isArray(f.correccion.partes) ? { partes: f.correccion.partes.slice() } : {});
     if (x.observacionAnterior) x.observacionAnterior = motivo(x.observacionAnterior);
     if (x.rechazo) x.rechazo = motivo(x.rechazo);
     if (x.transiciones) x.transiciones = x.transiciones.map((t) => ({ de: t.de, a: t.a, en: t.en }));

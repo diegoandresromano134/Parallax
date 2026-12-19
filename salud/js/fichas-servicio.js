@@ -339,8 +339,11 @@
       const f = ficha(id);
       if (!f) throw falla('No existe esa Ficha.', 404);
       if (!propia(f) && datos.rol !== 'admin') throw falla('Solo el broker que la cargó la edita.', 403);
-      if (!V.brokerEditaDatos(f)) throw falla(f.estado === 'observada' ? V.SIN_DATOS_HABILITADOS : 'Una vez enviada, la Ficha no se puede editar: seguila en el tablero.', 409);
       const observada = f.estado === 'observada';
+      // La sección que el broker estaba editando ya no está habilitada (Auditoría cambió lo que puede corregir): no se guarda
+      const sec = b && typeof b.seccion === 'string' ? b.seccion : '';
+      if (observada && ['unidad'].concat(V.SECCIONES_DATOS).includes(sec) && !V.brokerPuedeCorregir(f, sec)) throw falla(V.seccionYaNoHabilitada(sec), 409);
+      if (!V.brokerEditaDatos(f)) throw falla(observada ? V.SIN_DATOS_HABILITADOS : 'Una vez enviada, la Ficha no se puede editar: seguila en el tablero.', 409);
       // Observada: de lo que llega solo se toma lo habilitado; el resto (y lo que firmó el afiliado) queda como estaba
       const d = V.fusionarCorreccion(f, datosDe(b));
       if (observada) {
@@ -351,9 +354,10 @@
       const antes = V.huellaPartes(f);
       Object.assign(f, d, { actualizadoEn: ahora() });
       const despues = V.huellaPartes(f);
-      if (observada && (antes.datos !== despues.datos || antes.ddjj !== despues.ddjj)) {
+      if (observada) {
+        // Qué secciones tocó (también la confirmación de la DDJJ): sus problemas frenan el reenvío
         V.marcarCorreccion(f, antes, { ahora: ahora(), por: quien() });
-        evento(f, 'Datos corregidos tras la observación', [antes.datos !== despues.datos ? 'datos' : '', antes.ddjj !== despues.ddjj ? 'pre-auditoría de la DDJJ' : ''].filter(Boolean).join(' y '));
+        if (antes.datos !== despues.datos || antes.ddjj !== despues.ddjj) evento(f, 'Datos corregidos tras la observación', [antes.datos !== despues.datos ? 'datos' : '', antes.ddjj !== despues.ddjj ? 'pre-auditoría de la DDJJ' : ''].filter(Boolean).join(' y '));
       }
       recalcular(f);
       return listo({ ficha: f });
@@ -697,8 +701,8 @@
     async sla() { return { demoradas: V.demoradas(db()).map((f) => ({ id: f.id, numero: f.numero, estado: f.estado, sla: V.sla(f, { db: db() }) })) }; },
     /** Aporte mínimo PMO: lo cambian solo Comercial y ventas y Dirección (queda quién y cuándo). */
     async aporteMinimo(monto) {
-      V.fijarAporteMinimo(db(), monto, quien(), { ahora: ahora() });
-      return listo({ aporteMinimo: V.aporteMinimoPmo(db()) });
+      const r = V.fijarAporteMinimo(db(), monto, quien(), { ahora: ahora() });
+      return listo({ aporteMinimo: V.aporteMinimoPmo(db()), sinCambios: !!r.sinCambios });
     },
     async eventos() { return { eventos: L('eventos').slice(-200).reverse() }; },
     async reintentar() { return { ok: true }; },

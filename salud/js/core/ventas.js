@@ -248,11 +248,21 @@
   /** Lo que habilitar el grupo familiar arrastra: la DDJJ y la documentación de los familiares que se sumen. */
   const ARRASTRA_GRUPO = ['ddjj', 'doc:partida', 'doc:dni_familiar'];
   const SECCIONES_DATOS = ['titular', 'grupo', 'laboral', 'ddjj'];
+  /** ¿Se generó (o se presentó) el formulario de traspaso? Lleva impresos los datos de la Ficha. */
+  const traspasoIniciado = (f) => !!f && !!f.traspaso && (!!f.traspaso.formularioId || !!f.traspaso.numeroTramite || ['formulario', 'en_tramite', 'rechazado'].includes(f.traspaso.estado));
+  /**
+   * ¿Ya empezó la gestión de ARCA? (Administración pidió la Clave Fiscal, se envió el QR o se generó el
+   * formulario de traspaso). Una Ficha anterior que traía la clave desde la carga no la empezó por eso. Sirve
+   * igual con la copia del broker, que trae `solicitadaEn`, `qrEnviadoEn` y el estado del traspaso.
+   */
+  const arcaIniciada = (f) => !!f && usaArca(f) && ((!!f.arca && (!!f.arca.solicitadaEn || !!f.arca.qrEnviadoEn || !!(f.arca.qr && f.arca.qr.enviadoEn))) || traspasoIniciado(f));
   /**
    * ¿La observación es (o sería) posterior a la aprobación médica? En el Estado 4 los datos ya no se cambian:
    * lo firmaron la auditora y el Médico Auditor (o el override) y ya empezó la gestión de ARCA. Solo documentos.
+   * También si la Ficha volvió a firmarse después de empezar la gestión de ARCA (por ejemplo, un documento
+   * nuevo tras una observación del Estado 4): el QR salió con esos datos y no se pueden cambiar.
    */
-  const observacionPosMedica = (f) => !!f && num((ESTADOS[f.estado === 'observada' ? f.estadoAntesDeObservar : f.estado] || {}).etapa) >= 4;
+  const observacionPosMedica = (f) => !!f && (num((ESTADOS[f.estado === 'observada' ? f.estadoAntesDeObservar : f.estado] || {}).etapa) >= 4 || arcaIniciada(f));
   const SIN_DATOS_POS_MEDICA = 'La observación es posterior a la aprobación médica: los datos ya no se cambian. Solo se pueden habilitar documentos.';
   /** Opciones que tilda la administrativa en esa Ficha: [{ id, nombre, grupo: 'datos' | 'docs' }]. */
   function opcionesCorreccion(f) {
@@ -281,6 +291,21 @@
     if (SECCIONES_DATOS.includes(parte) && observacionPosMedica(f)) return false;
     return permisosObservacion(f).includes(parte);
   }
+  /**
+   * Secciones que el broker cambió en esta observación (las guarda marcarCorreccion). Una corrección anterior
+   * a este registro solo dice si cambió datos o la DDJJ: cuenta como si hubiera cambiado todo eso.
+   */
+  const partesDeCorreccion = (c) => (Array.isArray(c.partes) ? c.partes : (c.datos ? ['unidad', 'titular', 'grupo', 'laboral'] : []).concat(c.ddjj ? ['ddjj'] : []));
+  /**
+   * Lo que el broker cambió en esta observación, con lo que arrastra el grupo familiar (un familiar nuevo
+   * necesita su DDJJ y su partida). Sus problemas frenan el reenvío aunque después le saquen el permiso.
+   * `arrastre: false`: solo las secciones que tocó (para mostrarlas).
+   */
+  function partesCambiadas(f, { arrastre = true } = {}) {
+    const r = new Set(partesDeCorreccion((f && f.correccion) || {}));
+    if (arrastre && r.has('grupo')) ARRASTRA_GRUPO.forEach((x) => r.add(x));
+    return Array.from(r);
+  }
   /** ¿Habilitaron algún documento? (la sección Documentación muestra el lápiz). */
   const brokerCorrigeDocs = (f) => !!f && (f.estado === 'borrador' || permisosObservacion(f).some((x) => /^doc:/.test(x)));
   /** Nombres de los permisos, para mostrarlos: «Datos del titular, CODEM y Sábana de aportes». */
@@ -293,6 +318,8 @@
   const textoCorrecciones = (f) => textoPermisos(f, permisosObservacion(f)) || 'Ninguna: el broker no cambia datos ni documentos';
   const SIN_DATOS_HABILITADOS = 'En esta observación Auditoría no te habilitó cambios en los datos: corregí solo lo habilitado y reenviala, o consultá por el chat.';
   const SIN_DOC_HABILITADO = 'Una vez enviada, solo se suben los documentos que Auditoría habilita al observarla.';
+  /** Auditoría sacó el permiso de la sección que el broker estaba editando: lo de esa sección no se guarda. */
+  const seccionYaNoHabilitada = (s) => `Auditoría cambió lo que podés corregir: «${SECCIONES_CORREGIBLES[s] || { unidad: 'Unidad de negocio y plan', docs: 'Documentación' }[s] || 'esa sección'}» ya no está habilitada. Lo que cambiaste ahí no se guardó.`;
   /** El titular no puede quedar sin nombre ni con un DNI o un CUIL/CUIT que no sirvan ('' si está bien). */
   function problemaIdentidadTitular(t) {
     const x = t || {};
@@ -433,7 +460,8 @@
    *   Directo: 1 → contrato y DDJJ → 3 → 4 cierre (sin Clave Fiscal ni QR)
    *   PMO (Celius y MyC): igual que el Híbrido, con el Contrato PMO.
    * En la etapa 4, «traspaso» es Administración: pide la Clave Fiscal («clave_fiscal», la completa
-   * el broker y vuelve a «traspaso») y después carga el QR, que la pasa a «por_aprobar».
+   * el broker y vuelve a «traspaso») y después carga el QR, que la pasa a «por_aprobar». Si la Ficha
+   * vuelve a firmarse en la etapa 4, retoma la gestión de ARCA donde había quedado.
    */
   function siguiente(f) {
     const m = modalidadDe(f);
@@ -445,9 +473,12 @@
       const etapas = etapasFirma(f);
       const i = etapas.indexOf(e.slice(6));
       if (i >= 0 && i < etapas.length - 1) return ESTADO_FIRMA[etapas[i + 1]];
-      // Si se volvió a firmar después de enviar el QR de ARCA (por ejemplo, un documento nuevo tras una
-      // observación del Estado 4), la gestión de ARCA ya terminó: sigue al cierre
-      return m.traspaso && estadoArca(f) !== 'finalizada' ? 'traspaso' : 'por_aprobar';
+      // Después de la última firma, Administración retoma la gestión de ARCA donde había quedado (si se volvió
+      // a firmar en el Estado 4, por ejemplo por un documento nuevo tras una observación): con la Clave Fiscal
+      // pedida y sin cargar, vuelve a esperar al broker; con el QR ya enviado, la gestión terminó y sigue al cierre
+      if (!m.traspaso) return 'por_aprobar';
+      const arca = estadoArca(f);
+      return arca === 'finalizada' ? 'por_aprobar' : arca === 'solicitada' ? 'clave_fiscal' : 'traspaso';
     }
     if (e === 'clave_fiscal') return 'traspaso';
     if (e === 'traspaso') return 'por_aprobar';
@@ -577,7 +608,8 @@
   const huellaPartes = (f) => ({
     datos: F.hashDe({ unidad: idUnidad(f.unidad), modalidad: f.modalidad || '', planId: f.planId || '', titular: sinEdad(f.titular), familiares: (f.familiares || []).map(sinEdad), laboral: f.laboral || {}, medioPago: f.medioPago || '' }),
     ddjj: F.hashDe({ personas: (f.ddjj || {}).personas || {}, observaciones: (f.ddjj || {}).observaciones || '' }),
-    // Una huella por sección, para saber cuáles tocó el broker
+    // Una huella por sección, para saber cuáles tocó el broker (la de la DDJJ incluye la confirmación)
+    ddjjSeccion: F.hashDe({ personas: (f.ddjj || {}).personas || {}, observaciones: (f.ddjj || {}).observaciones || '', completada: !!(f.ddjj || {}).completada }),
     titular: F.hashDe(sinEdad(f.titular)),
     grupo: F.hashDe((f.familiares || []).map(sinEdad)),
     laboral: F.hashDe(f.laboral || {})
@@ -590,12 +622,17 @@
   function marcarCorreccion(f, antes, { ahora = new Date().toISOString(), por = null } = {}) {
     const despues = huellaPartes(f);
     const c = f.correccion || {};
-    if (antes.datos !== despues.datos) c.datos = true;
-    if (antes.ddjj !== despues.ddjj) c.ddjj = true;
-    const partes = new Set(c.partes || []);
-    SECCIONES_DATOS.forEach((k) => { if (antes[k] !== undefined && antes[k] !== despues[k]) partes.add(k); });
-    if (partes.size) c.partes = SECCIONES_DATOS.filter((k) => partes.has(k));
-    if (c.datos || c.ddjj) f.correccion = Object.assign(c, { en: ahora, por });
+    // Lo que ya venía marcado (también una corrección anterior, que no guardaba las secciones)
+    const partes = new Set(partesDeCorreccion(c));
+    let cambio = false;
+    if (antes.datos !== despues.datos) { c.datos = true; cambio = true; }
+    if (antes.ddjj !== despues.ddjj) { c.ddjj = true; cambio = true; }
+    SECCIONES_DATOS.forEach((k) => {
+      const h = k === 'ddjj' ? 'ddjjSeccion' : k;
+      if (antes[h] !== undefined && antes[h] !== despues[h]) { partes.add(k); cambio = true; }
+    });
+    if (partes.size) c.partes = ['unidad'].concat(SECCIONES_DATOS).filter((k) => partes.has(k));
+    if (cambio) f.correccion = Object.assign(c, { en: ahora, por });
     return f.correccion || null;
   }
   /**
@@ -757,10 +794,11 @@
     const faltan = [];
     personasDe(f).forEach((p) => {
       const r = ((dj.personas || {})[p.clave] || {}).respuestas || {};
-      const quien = p.titular ? 'el titular' : nombreDe(p) || p.vinculo;
+      // «del titular» o «de Juan Pérez»
+      const de = p.titular ? 'del titular' : `de ${nombreDe(p) || p.vinculo}`;
       const sin = PREGUNTAS_DDJJ.filter((q) => !r[q.id] || typeof r[q.id].si !== 'boolean');
-      if (sin.length) faltan.push(`Respondé las ${sin.length} preguntas que faltan de ${quien}.`);
-      PREGUNTAS_DDJJ.filter((q) => r[q.id] && r[q.id].si && String(r[q.id].detalle || '').trim().length < 3).forEach((q) => faltan.push(`Contá el detalle de «${q.corto}» de ${quien}.`));
+      if (sin.length) faltan.push(`Respondé las ${sin.length} preguntas que faltan ${de}.`);
+      PREGUNTAS_DDJJ.filter((q) => r[q.id] && r[q.id].si && String(r[q.id].detalle || '').trim().length < 3).forEach((q) => faltan.push(`Contá el detalle de «${q.corto}» ${de}.`));
     });
     if (exigirObservaciones && String(dj.observaciones || '').trim().length < 2) faltan.push('Completá «Otras declaraciones / Observaciones» (si no hay nada, escribí «Ninguna»).');
     return { completa: !faltan.length, faltan };
@@ -879,7 +917,8 @@
    */
   function leerPesos(x) {
     if (typeof x === 'number') return x;
-    let s = String(x == null ? '' : x).replace(/[$\s\u00a0]/g, '');
+    if (typeof x !== 'string') return NaN;
+    let s = x.replace(/[$\s\u00a0]/g, '');
     if (!s) return NaN;
     if (s.includes(',')) s = s.replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.');
     else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
@@ -887,19 +926,22 @@
   }
   /** Piso del mínimo: frena los errores de tipeo (17 en lugar de 17.000). */
   const APORTE_MINIMO_PISO = 1000;
-  /** Monto nuevo: entero entre $ 1.000 y $ 10.000.000. */
+  /** Monto nuevo: entero entre $ 1.000 y $ 10.000.000 (se redondea al peso antes de controlarlo). */
   function validarAporteMinimo(monto) {
     const n = leerPesos(monto);
     if (!Number.isFinite(n) || n <= 0) throw falla(400, 'Indicá el monto en pesos, por ejemplo 17.000.');
-    if (n < APORTE_MINIMO_PISO) throw falla(400, `El aporte mínimo no puede ser menor a ${pesos(APORTE_MINIMO_PISO)}: revisá el monto (por ejemplo, 17.000).`);
-    if (n > 10000000) throw falla(400, 'El monto es demasiado alto.');
-    return Math.round(n);
+    const r = Math.round(n);
+    if (r < APORTE_MINIMO_PISO) throw falla(400, `El aporte mínimo no puede ser menor a ${pesos(APORTE_MINIMO_PISO)}: revisá el monto (por ejemplo, 17.000).`);
+    if (r > 10000000) throw falla(400, 'El monto es demasiado alto.');
+    return r;
   }
   /** Guarda el mínimo nuevo con quién y cuándo (y los últimos 20 cambios). Solo Comercial y ventas y Dirección. */
   function fijarAporteMinimo(db, monto, quien, { ahora = new Date().toISOString() } = {}) {
     if (!ajustaAporteMinimo(quien)) throw falla(403, 'El aporte mínimo PMO lo cambian solo Comercial y ventas y Dirección.');
     const n = validarAporteMinimo(monto);
     const ant = aporteMinimoPmo(db);
+    // El mismo monto no es un cambio: no se registra ni pisa quién y cuándo lo cambió
+    if (n === ant.monto) return { anterior: ant.monto, monto: n, sinCambios: true };
     const por = quienDe(quien);
     db.config = db.config || {};
     db.config.ventas = db.config.ventas || {};
@@ -969,7 +1011,7 @@
    */
   function validarEnvio(db, f, hoy = fechas.hoy()) {
     if (f.estado !== 'observada') return problemasEnvio(db, f, hoy).map((x) => x.texto);
-    const cambiadas = (f.correccion && f.correccion.partes) || [];
+    const cambiadas = partesCambiadas(f);
     const cuenta = (parte) => !!parte && (brokerPuedeCorregir(f, parte) || cambiadas.includes(parte));
     return problemasEnvio(db, f, hoy).filter((x) => x.parte === 'siempre' || cuenta(x.parte) || cuenta(x.tambien)).map((x) => x.texto);
   }
@@ -1290,7 +1332,7 @@
     edadDe, edadGuardada, problemaNacimiento, fechaIsoValida, personasDe, cotizar, requeridos, opcionales, documentacion, GRUPOS_DOC, subeBroker, brokerPuedeSubir, subeDiferidoInterno, parteDeDoc, docsDe, faltantes, cuitValido, dniDeCuit, dniNorm, dniValido, formatoCuit,
     identificadores, enListaNegra, entradasListaNegra, fasesDe, nombreEnrutamiento, etapasFirma, siguiente, stepper, turnoDe, asignar, esRechazada,
     MOTIVOS_BASE, TIPOS_MOTIVO, AVISO_SIN_COMENTARIO, motivos, resolverMotivo, motivoPorCodigo, validarMotivo, motivoParaBroker,
-    quienDe, avisoBroker, transicion, observar, reenviar, rechazar, brokerEditaDatos, SECCIONES_CORREGIBLES, SECCIONES_DATOS, observacionPosMedica, SIN_DATOS_POS_MEDICA, opcionesCorreccion, normalizarPermisos, permisosObservacion, brokerPuedeCorregir, brokerCorrigeDocs, textoPermisos, textoCorrecciones, SIN_DATOS_HABILITADOS, SIN_DOC_HABILITADO, problemaIdentidadTitular, PERMISOS_SUGERIDOS, permisosSugeridos, fusionarCorreccion, habilitarCorrecciones, huellaPartes, marcarCorreccion, destinoReenvio, anularFirmas, MOTIVOS_OVERRIDE, validarOverride,
+    quienDe, avisoBroker, transicion, observar, reenviar, rechazar, brokerEditaDatos, SECCIONES_CORREGIBLES, SECCIONES_DATOS, arcaIniciada, observacionPosMedica, SIN_DATOS_POS_MEDICA, partesCambiadas, seccionYaNoHabilitada, opcionesCorreccion, normalizarPermisos, permisosObservacion, brokerPuedeCorregir, brokerCorrigeDocs, textoPermisos, textoCorrecciones, SIN_DATOS_HABILITADOS, SIN_DOC_HABILITADO, problemaIdentidadTitular, PERMISOS_SUGERIDOS, permisosSugeridos, fusionarCorreccion, habilitarCorrecciones, huellaPartes, marcarCorreccion, destinoReenvio, anularFirmas, MOTIVOS_OVERRIDE, validarOverride,
     SLA_HORAS, sla, demoradas, validarClaveArca, usaArca, estadoArca, ESTADOS_ARCA, solicitarClave, cargarClave, mensajeQrArca,
     estadoDdjj, ddjjVigente, diferenciasDdjj, limpiarDdjj, cruceDni, fechaLeida, lecturasDe, recalcular,
     APORTE_MINIMO_PMO, APORTE_MINIMO_PISO, MODALIDADES_PMO, esPmo, ROLES_APORTE_MINIMO, ajustaAporteMinimo, aporteMinimoPmo, nombrePmo, problemaAporteMinimo, leerPesos, validarAporteMinimo, fijarAporteMinimo,

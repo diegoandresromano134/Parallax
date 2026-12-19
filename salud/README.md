@@ -153,8 +153,8 @@ Cada ingreso de un titular es una **Ficha**. El módulo atiende a las tres unida
 - **Borrador en solo lectura:** una Ficha «En carga» se revisa bloqueada; cada sección se corrige con su lápiz «Editar», con «Guardar cambios» o «Cancelar».
 - **Clave Fiscal ARCA:** no se pide en la carga. Cuando Administración la solicita (Estado 4), el broker recibe el aviso en el tablero y en el chat, y recién ahí la carga (cifrada con AES-256) o tilda «Autogestión realizada por el afiliado».
 - **Tablero de Estados:** buscador y filtros, actualizado en tiempo real. Una Ficha enviada ya no se edita.
-- **Correcciones de una Ficha observada:** el broker solo corrige lo que la administrativa tildó al observarla (secciones y documentos). La unidad, el plan y el medio de pago no cambian nunca después del envío, y después de la aprobación médica solo se habilitan documentos.
-- **Aporte mínimo PMO:** $ 17.000 por defecto, para el Plan Único de Care Salud y el PMO de Celius y MyC. Si el aporte por cápita no llega, la Ficha no se envía como PMO. El broker ve solo el monto; lo cambian solo Comercial y ventas y Dirección, desde la bandeja de Fichas, escrito como se lee («17.000»), y queda registrado quién y cuándo.
+- **Correcciones de una Ficha observada:** el broker solo corrige lo que la administrativa tildó al observarla (secciones y documentos). La unidad, el plan y el medio de pago no cambian nunca después del envío, y después de la aprobación médica (o una vez empezada la gestión de ARCA: Clave Fiscal pedida, formulario de traspaso o QR) solo se habilitan documentos. Lo que el broker ya cambió se controla igual al reenviar, aunque después le saquen el permiso.
+- **Aporte mínimo PMO:** $ 17.000 por defecto, para el Plan Único de Care Salud y el PMO de Celius y MyC. Si el aporte por cápita no llega, la Ficha no se envía como PMO. El broker ve solo el monto; lo cambian solo Comercial y ventas y Dirección, desde la bandeja de Fichas, escrito como se lee («17.000»), y queda registrado quién y cuándo (guardar el mismo monto no cuenta como cambio).
 
 **Estados.**
 - **1 · Ingresada / Administración de Auditoría.**
@@ -163,7 +163,7 @@ Cada ingreso de un titular es una **Ficha**. El módulo atiende a las tres unida
   - Híbrido y PMO: telefónica, contrato y DDJJ.
   - Directo: contrato y DDJJ.
 - **3 · Auditoría Médica:** primero sella la auditora con su hash y después aprueba el Médico Auditor con el suyo. El **override** permite que el Administrador Principal apruebe en su lugar, con un hash a su nombre.
-- **4 · Administración:** «Solicitar Clave Fiscal», QR de ARCA y cierre. El Directo saltea la Clave Fiscal y el QR.
+- **4 · Administración:** «Solicitar Clave Fiscal», QR de ARCA y cierre. El Directo saltea la Clave Fiscal y el QR. Si la Ficha vuelve a firmarse en esta etapa (por ejemplo, por un documento nuevo), retoma la Clave Fiscal donde estaba.
 
 **Observada y Rechazada.**
 - El motivo sale de un **desplegable obligatorio**, que edita solo el Administrador Principal. El comentario es opcional.

@@ -438,6 +438,124 @@ test('correcciones después de la revisión: posterior al médico solo documento
   assert.equal(db.config.ventas.aporteMinimoPmo.historial.length, 1, 'filtrar no toca la base');
 });
 
+test('correcciones, tercera revisión: al volver a firmar retoma la Clave Fiscal donde estaba y el formulario de traspaso cierra los datos', () => {
+  const db = modelo.baseVacia();
+  db.planes.push(...planes());
+  const aud = { id: 'a1', nombre: 'Ana Gómez', rol: 'auditor' };
+  const bro = { id: 'b1', nombre: 'Broker Uno', rol: 'broker' };
+  const pedida = '2026-03-01T12:00:00.000Z';
+  // Después de la última firma, la gestión de ARCA sigue donde había quedado
+  const tras = (arca) => V.siguiente(fichaBase({ modalidad: 'unico', planId: 'pu', estado: 'firma_medico', arca }));
+  assert.equal(tras(undefined), 'traspaso', 'sin pedir: Administración la pide');
+  assert.equal(tras({ estado: 'solicitada', solicitadaEn: pedida }), 'clave_fiscal', 'pedida y sin cargar: vuelve a esperar al broker');
+  assert.equal(tras({ estado: 'cargada', solicitadaEn: pedida, autogestion: true }), 'traspaso', 'recibida: Administración carga el QR');
+  assert.equal(tras({ estado: 'finalizada', solicitadaEn: pedida, qr: { enviadoEn: pedida } }), 'por_aprobar', 'con el QR enviado, al cierre');
+  assert.equal(V.siguiente(fichaBase({ modalidad: 'directo', planId: 'pd', estado: 'firma_medico' })), 'por_aprobar', 'el Directo no lleva QR');
+  // …y el broker puede cargar la clave que le habían pedido
+  const f = fichaBase({ modalidad: 'unico', planId: 'pu', estado: 'firma_medico', arca: { estado: 'solicitada', solicitadaEn: pedida } });
+  V.transicion(f, V.siguiente(f), aud);
+  V.cargarClave(f, bro, { autogestion: true });
+  assert.equal(f.estado, 'traspaso');
+  assert.equal(V.estadoArca(f), 'cargada');
+  // El formulario de traspaso lleva impresos los datos: con él generado (o presentado), solo documentos
+  const form = fichaBase({ estado: 'firma_auditora', traspaso: { estado: 'formulario', formularioId: 'd1', historial: [] } });
+  assert.equal(V.arcaIniciada(form), true);
+  assert.equal(V.observacionPosMedica(form), true);
+  assert.equal(V.arcaIniciada(fichaBase({ estado: 'firma_auditora', traspaso: { estado: 'en_tramite', numeroTramite: 'T-1' } })), true);
+  assert.equal(V.arcaIniciada(fichaBase({ estado: 'firma_auditora', traspaso: { estado: 'pendiente', historial: [] } })), false, 'sin formulario, no empezó');
+  V.observar(db, form, aud, { motivoId: 'obs-dni', permisos: ['titular', 'grupo', 'dni', 'doc:codem'] });
+  assert.deepEqual(form.observacion.permisos, ['dni', 'doc:codem']);
+  // La copia del broker trae solo el estado del traspaso: alcanza para lo mismo
+  const copia = modelo.fichaParaBroker(Object.assign({}, form, { broker: { id: 'b1', nombre: 'Broker Uno' } }), bro);
+  assert.deepEqual(copia.traspaso, { estado: 'formulario' });
+  assert.equal(V.arcaIniciada(copia), true);
+  assert.equal(V.brokerPuedeCorregir(copia, 'titular'), false);
+});
+
+test('correcciones, segunda revisión: con la gestión de ARCA empezada solo documentos, lo que arrastra el grupo y la confirmación de la DDJJ siguen contando, el mismo mínimo no se registra', () => {
+  const db = modelo.baseVacia();
+  db.planes.push(...planes());
+  const aud = { id: 'a1', nombre: 'Ana Gómez', rol: 'auditor' };
+  const bro = { id: 'b1', nombre: 'Broker Uno', rol: 'broker' };
+  // Si la Ficha vuelve a firmarse después de empezar la gestión de ARCA, sigue siendo posterior al médico
+  const qr = { estado: 'finalizada', solicitadaEn: '2026-03-01T12:00:00.000Z', qr: { enviadoEn: '2026-03-02T12:00:00.000Z' } };
+  const refirma = fichaBase({ estado: 'firma_auditora', arca: qr });
+  assert.equal(V.arcaIniciada(refirma), true);
+  assert.equal(V.observacionPosMedica(refirma), true, 'volvió a firmarse con el QR ya enviado');
+  assert.equal(V.observacionPosMedica(fichaBase({ estado: 'firma_auditora', arca: { estado: 'cargada', solicitadaEn: '2026-03-01T12:00:00.000Z' } })), true, 'con la clave ya pedida, también');
+  // Una Ficha anterior que traía la clave desde la carga no empezó la gestión por eso
+  assert.equal(V.observacionPosMedica(fichaBase({ estado: 'firma_auditora', arca: { autogestion: true } })), false);
+  assert.equal(V.arcaIniciada(fichaBase({ modalidad: 'directo', planId: 'pd', arca: qr })), false, 'el Génesis Directo no hace la gestión de ARCA');
+  V.observar(db, refirma, aud, { motivoId: 'obs-dni', permisos: ['titular', 'laboral', 'dni', 'doc:codem'] });
+  assert.deepEqual(refirma.observacion.permisos, ['dni', 'doc:codem'], 'solo documentos');
+  assert.equal(V.brokerEditaDatos(refirma), false);
+  // Un permiso de datos que ya estaba guardado tampoco sirve
+  const vieja = Object.assign(fichaBase({ estado: 'observada', arca: qr, observacion: { motivoId: 'obs-dni', permisos: ['titular', 'doc:codem'] } }), { estadoAntesDeObservar: 'firma_auditora' });
+  assert.equal(V.brokerPuedeCorregir(vieja, 'titular'), false);
+  // La copia del broker trae `solicitadaEn` y `qrEnviadoEn` (no el QR): da lo mismo
+  const copiaBroker = modelo.fichaParaBroker(Object.assign({}, vieja, { broker: { id: 'b1', nombre: 'Broker Uno' } }), bro);
+  assert.equal(copiaBroker.arca.qr, undefined);
+  assert.equal(V.brokerPuedeCorregir(copiaBroker, 'titular'), false);
+  assert.equal(V.brokerPuedeCorregir(copiaBroker, 'doc:codem'), true);
+
+  // Grupo familiar: un familiar nuevo necesita su DDJJ y su partida, aunque después le saquen el permiso
+  const g = fichaBase({ estado: 'en_auditoria', familiares: [], ddjj: { completada: true, personas: { titular: { respuestas: Object.fromEntries(V.PREGUNTAS_DDJJ.map((q) => [q.id, { si: false }])) } } } });
+  V.observar(db, g, aud, { motivoId: 'obs-doc', permisos: ['grupo'] });
+  assert.deepEqual(g.observacion.permisos, ['grupo', 'ddjj', 'doc:partida', 'doc:dni_familiar']);
+  let antes = V.huellaPartes(g);
+  g.familiares = [{ id: 'fam9', nombre: 'Tomás', apellido: 'Fernández', dni: '51222333', nacimiento: nac(6), vinculo: 'Hijo/a' }];
+  assert.deepEqual(V.marcarCorreccion(g, antes, { por: bro }).partes, ['grupo']);
+  V.habilitarCorrecciones(g, aud, []);
+  assert.deepEqual(V.partesCambiadas(g), ['grupo', 'ddjj', 'doc:partida', 'doc:dni_familiar']);
+  assert.deepEqual(V.partesCambiadas(g, { arrastre: false }), ['grupo']);
+  const pend = V.validarEnvio(db, g, hoy);
+  assert.ok(pend.includes('DDJJ: Respondé las 11 preguntas que faltan de Tomás Fernández.'), 'la DDJJ del familiar nuevo');
+  assert.ok(pend.some((x) => /Falta subir: Partidas/.test(x)), 'y su partida');
+  assert.ok(!pend.some((x) => /CODEM/.test(x)), 'lo demás ya lo controló Auditoría');
+  // El broker también lo sabe: su copia trae qué secciones cambió (sin cuándo ni quién)
+  const cb = modelo.fichaParaBroker(Object.assign({}, g, { broker: { id: 'b1', nombre: 'Broker Uno' } }), bro);
+  assert.deepEqual(cb.correccion, { datos: true, ddjj: false, partes: ['grupo'] });
+  assert.deepEqual(V.validarEnvio(db, cb, hoy), pend, 'el formulario del broker frena lo mismo que el servidor');
+
+  // Destildar «revisó la pre-auditoría» también es un cambio de la DDJJ (aunque no anula firmas)
+  const d = fichaBase({ estado: 'en_auditoria', ddjj: { completada: true, personas: { titular: { respuestas: Object.fromEntries(V.PREGUNTAS_DDJJ.map((q) => [q.id, { si: false }])) }, fam1: { respuestas: Object.fromEntries(V.PREGUNTAS_DDJJ.map((q) => [q.id, { si: false }])) } } } });
+  V.observar(db, d, aud, { motivoId: 'obs-ddjj', permisos: ['ddjj'] });
+  antes = V.huellaPartes(d);
+  d.ddjj = Object.assign({}, d.ddjj, { completada: false });
+  const c = V.marcarCorreccion(d, antes, { por: bro });
+  assert.deepEqual([c.partes, !!c.datos, !!c.ddjj], [['ddjj'], false, false]);
+  V.habilitarCorrecciones(d, aud, []);
+  assert.ok(V.validarEnvio(db, d, hoy).some((x) => /revisó la pre-auditoría/.test(x)), 'sin confirmar no se reenvía');
+  assert.equal(V.destinoReenvio(db, d).anular, false, 'confirmar o no la revisión no cambia lo firmado');
+  // Guardar sin cambiar nada no deja marca
+  const n = fichaBase({ estado: 'en_auditoria' });
+  V.observar(db, n, aud, { motivoId: 'obs-ddjj', permisos: ['ddjj'] });
+  assert.equal(V.marcarCorreccion(n, V.huellaPartes(n), { por: bro }), null);
+  // Una corrección anterior a este registro (sin secciones) cuenta como si hubiera cambiado los datos
+  const leg = Object.assign(fichaBase({ estado: 'observada', observacion: { motivoId: 'obs-doc', permisos: [] }, correccion: { datos: true, en: '2026-01-01T00:00:00.000Z' }, titular: Object.assign(fichaBase().titular, { email: 'mal' }) }), { estadoAntesDeObservar: 'en_auditoria' });
+  assert.deepEqual(V.partesCambiadas(leg), ['unidad', 'titular', 'grupo', 'laboral', 'ddjj', 'doc:partida', 'doc:dni_familiar']);
+  assert.ok(V.validarEnvio(db, leg, hoy).includes('El email del titular no es válido.'));
+  antes = V.huellaPartes(leg);
+  leg.laboral = Object.assign({}, leg.laboral, { aportePerCapita: 41000 });
+  assert.deepEqual(V.marcarCorreccion(leg, antes, { por: bro }).partes, ['unidad', 'titular', 'grupo', 'laboral'], 'conserva lo que ya traía');
+
+  // Auditoría sacó el permiso de la sección abierta: el aviso nombra la sección
+  assert.equal(V.seccionYaNoHabilitada('laboral'), 'Auditoría cambió lo que podés corregir: «Datos laborales y aporte» ya no está habilitada. Lo que cambiaste ahí no se guardó.');
+  assert.match(V.seccionYaNoHabilitada('docs'), /«Documentación»/);
+
+  // Aporte mínimo: se redondea antes de controlar; lo que no es texto ni número no se interpreta
+  assert.equal(V.validarAporteMinimo('999,5'), 1000);
+  assert.throws(() => V.validarAporteMinimo('999,4'), /no puede ser menor a/);
+  assert.ok([null, undefined, ['17000'], { monto: 17000 }, true].every((x) => Number.isNaN(V.leerPesos(x))));
+  // El mismo monto no es un cambio: no entra al historial ni pisa quién y cuándo lo cambió
+  const com = { id: 'c1', nombre: 'Comercial', rol: 'comercial' };
+  V.fijarAporteMinimo(db, '18.000', com, { ahora: '2026-03-01T12:00:00.000Z' });
+  const igual = V.fijarAporteMinimo(db, '$ 18.000', { id: 'x9', nombre: 'Otra persona', rol: 'admin' }, { ahora: '2026-03-05T12:00:00.000Z' });
+  assert.deepEqual(igual, { anterior: 18000, monto: 18000, sinCambios: true });
+  const am = db.config.ventas.aporteMinimoPmo;
+  assert.deepEqual([am.historial.length, am.actualizadoPor.nombre, am.actualizadoEn], [1, 'Comercial', '2026-03-01T12:00:00.000Z']);
+});
+
 test('lista negra: CUIT y DNI de todo el grupo; un CUIT bloqueado también bloquea su DNI', () => {
   const db = modelo.baseVacia();
   const f = fichaBase();
@@ -680,6 +798,12 @@ test('servidor: Híbrido de punta a punta con override y Clave Fiscal tardía, D
   // «17.000» son diecisiete mil; 17 es un error de tipeo
   assert.equal((await pedir(com, '/api/fichas/aporte-minimo', { method: 'PUT', json: { monto: '17.000' } })).data.aporteMinimo.monto, 17000);
   assert.equal((await pedir(com, '/api/fichas/aporte-minimo', { method: 'PUT', json: { monto: 17 } })).status, 400);
+  // Sin cuerpo, un error que se entiende (no un error del servidor); el mismo monto no se registra ni pisa quién lo cambió
+  assert.match((await pedir(com, '/api/fichas/aporte-minimo', { method: 'PUT', json: null })).data.error, /Indicá el monto en pesos/);
+  const am0 = JSON.parse(JSON.stringify(_db().config.ventas.aporteMinimoPmo));
+  const amIgual = await pedir(com, '/api/fichas/aporte-minimo', { method: 'PUT', json: { monto: '$ 17.000' } });
+  assert.equal(amIgual.data.sinCambios, true);
+  assert.deepEqual(_db().config.ventas.aporteMinimoPmo, am0, 'sin cambios: ni historial nuevo ni otra fecha');
   /** Avisos del bot que el broker ve en su canal privado. */
   const avisos = async (cookie, brokerId) => (await pedir(cookie, `/api/chat/conversaciones/${chatNucleo.idCanalBroker(brokerId)}/mensajes?limite=200`)).data.mensajes.filter((m) => m.tipo === 'bot');
   const docs = async (cookie, id, tipos) => { for (const tipo of tipos) assert.equal((await subir(cookie, id, tipo, pdf(tipo))).status, 201, tipo); };
@@ -788,6 +912,12 @@ test('servidor: Híbrido de punta a punta con override y Clave Fiscal tardía, D
   assert.deepEqual(cp.data.ficha.observacion.permisos, ['titular', 'ddjj', 'doc:codem']);
   assert.equal(cp.data.ficha.observacion.permisosPor.nombre, 'Auditora Mañana');
   assert.equal((await subir(bro1, id, 'codem', pdf('codem nuevo'))).status, 201, 'ahora sí: lo habilitaron');
+  // Si Auditoría sacó el permiso de la sección que el broker tenía abierta, lo de esa sección no se guarda y se le avisa
+  const ya = await pedir(bro1, `/api/fichas/${id}`, { method: 'PUT', json: Object.assign(fichaCarga({ siTitular: { cardio: 'Hipertensión controlada' }, titular: { domicilio: 'Av. Rivadavia 4321' }, laboral: { cuitEmpleador: cuit('30', '71234567'), aportePerCapita: 41000, obraSocialActual: 'OSDE' } }), { seccion: 'laboral' }) });
+  assert.equal(ya.status, 409);
+  assert.equal(ya.data.error, V.seccionYaNoHabilitada('laboral'));
+  assert.equal(_db().fichas[0].laboral.aportePerCapita, 40000);
+  assert.equal((await pedir(bro1, `/api/fichas/${id}`, { method: 'PUT', json: Object.assign(fichaCarga({ siTitular: { cardio: 'Hipertensión controlada' }, titular: { domicilio: 'Av. Rivadavia 4321' } }), { seccion: 'titular' }) })).status, 200, 'la que sigue habilitada, sí');
   assert.ok(corr.data.ficha.historial.some((h) => h.accion === 'Datos corregidos tras la observación' && h.por === 'Broker Uno'));
   assert.equal((await pedir(bro1, `/api/fichas/${id}/enviar`, { json: {} })).data.ficha.estado, 'en_auditoria', 'reenviada con datos corregidos: vuelve al Estado 1');
   // Aprobar el Estado 1 exige el control completo; queda quién lo aprobó y la huella de lo aprobado
@@ -1033,6 +1163,16 @@ test('servidor: Híbrido de punta a punta con override y Clave Fiscal tardía, D
   assert.equal((await pedir(aud, `/api/fichas/${id4}/firmar`, { json: { pin: '246810' } })).data.ficha.estado, 'firma_medico');
   assert.equal((await pedir(med, `/api/fichas/${id4}/firmar`, { json: { pin: '135790', dictamen: 'apto' } })).data.ficha.estado, 'traspaso');
   assert.equal((await pedir(aud, `/api/fichas/${id4}/solicitar-clave`, { json: {} })).data.ficha.estado, 'clave_fiscal');
+  // La observan con la clave pedida: el CODEM nuevo obliga a volver a firmar y, al terminar, vuelve a esperar la clave
+  const o4c = await pedir(aud, `/api/fichas/${id4}/observar`, { json: { motivoId: 'obs-codem', permisos: ['titular', 'doc:codem'] } });
+  assert.deepEqual(o4c.data.ficha.observacion.permisos, ['doc:codem'], 'con la gestión de ARCA empezada, solo documentos');
+  assert.equal((await subir(bro1, id4, 'codem', pdf('codem nuevo'))).status, 201);
+  assert.equal((await pedir(bro1, `/api/fichas/${id4}/enviar`, { json: {} })).data.ficha.estado, 'firma_auditora');
+  // Firma la otra auditora: cada usuario tiene un tope de 5 intentos con el PIN cada 15 minutos
+  const aud2 = await ingresar('aud2', 'clave-aud2-12345');
+  assert.equal((await pedir(aud2, '/api/firmas/clave', { json: { pin: '864200' } })).status, 200);
+  assert.equal((await pedir(aud2, `/api/fichas/${id4}/firmar`, { json: { pin: '864200' } })).data.ficha.estado, 'firma_medico');
+  assert.equal((await pedir(med, `/api/fichas/${id4}/firmar`, { json: { pin: '135790', dictamen: 'apto' } })).data.ficha.estado, 'clave_fiscal', 'la clave sigue pedida: no queda trabada en Administración');
   const ag = await pedir(bro1, `/api/fichas/${id4}/clave-fiscal`, { json: { autogestion: true } });
   assert.equal(ag.status, 200, JSON.stringify(ag.data));
   assert.equal(ag.data.ficha.arca.autogestion, true);
@@ -1040,6 +1180,21 @@ test('servidor: Híbrido de punta a punta con override y Clave Fiscal tardía, D
   const qr4 = await subir(aud, id4, 'qr_arca', PNG, 'image/png');
   assert.equal(qr4.data.qr.conAvisoClave, false);
   assert.ok(!/Clave Fiscal/.test(emails.at(-1).texto), 'autogestión: sin aviso de cambio de clave');
+  // Con el QR ya enviado, Auditoría la observa por el CODEM: el broker sube uno nuevo y, como cambió lo firmado, se vuelve a firmar
+  const o4 = await pedir(aud, `/api/fichas/${id4}/observar`, { json: { motivoId: 'obs-codem', permisos: ['titular', 'laboral', 'doc:codem'] } });
+  assert.deepEqual(o4.data.ficha.observacion.permisos, ['doc:codem'], 'después del médico, solo documentos');
+  assert.equal((await subir(bro1, id4, 'codem', pdf('codem corregido'))).status, 201);
+  assert.equal((await pedir(bro1, `/api/fichas/${id4}/enviar`, { json: {} })).data.ficha.estado, 'firma_auditora');
+  // Si la vuelven a observar mientras se firma de nuevo, los datos siguen cerrados: el QR salió con esos datos
+  const o4b = await pedir(aud, `/api/fichas/${id4}/observar`, { json: { motivoId: 'obs-dni', permisos: ['titular', 'laboral', 'dni'] } });
+  assert.equal(o4b.data.ficha.estadoAntesDeObservar, 'firma_auditora');
+  assert.deepEqual(o4b.data.ficha.observacion.permisos, ['dni']);
+  const put4 = await pedir(bro1, `/api/fichas/${id4}`, { method: 'PUT', json: Object.assign({}, unico, { titular: Object.assign({}, unico.titular, { dni: '33444556', cuit: cuit('27', '33444556') }) }) });
+  assert.equal(put4.status, 409);
+  assert.equal(_db().fichas.find((x) => x.id === id4).titular.dni, '33444555');
+  assert.equal((await pedir(bro1, `/api/fichas/${id4}/enviar`, { json: {} })).data.ficha.estado, 'firma_auditora');
+  assert.equal((await pedir(aud, `/api/fichas/${id4}/firmar`, { json: { pin: '246810' } })).data.ficha.estado, 'firma_medico');
+  assert.equal((await pedir(med, `/api/fichas/${id4}/firmar`, { json: { pin: '135790', dictamen: 'apto' } })).data.ficha.estado, 'por_aprobar', 'el QR ya salió: sigue al cierre');
   assert.equal((await pedir(aud, `/api/fichas/${id4}/aprobar`, { json: {} })).data.ficha.estado, 'aprobada');
   const traz4 = (await pedir(aud, `/api/fichas/${id4}`)).data.trazabilidad;
   assert.equal(fila(traz4, 'telefonica').texto, 'Videollamada aportada por el broker (Broker Uno)');
