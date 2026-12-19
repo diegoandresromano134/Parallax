@@ -29,7 +29,7 @@ El sistema guarda todo en archivos JSON con escritura atómica. El chat sigue el
 | Archivo | Contenido | Equivale a la tabla |
 |---|---|---|
 | `conversaciones.json` | Chats individuales y grupos: tipo, nombre, descripción, color, ícono, **integrantes con su rol en el grupo**, último número de mensaje (`seq`) y vista previa del último | `chat_conversaciones` + `chat_integrantes` |
-| `mensajes/<conversación>.jsonl` | Historial: un renglón por mensaje. Solo se agregan renglones; nunca se reescribe. Un borrado se agrega como evento y el original queda | `chat_mensajes` |
+| `mensajes/<conversación>.jsonl` | Historial: un renglón por mensaje. Solo se agregan renglones; nunca se reescribe. Los mensajes no se editan ni se eliminan | `chat_mensajes` |
 | `archivos/<id>` | Bytes de cada adjunto (imágenes, PDF, planillas, notas de voz) | almacenamiento de archivos |
 | `adjuntos.json` | Nombre, tipo real, tamaño, duración (audio), SHA-256, quién lo subió, a qué conversación pertenece | `chat_adjuntos` |
 | `lecturas.json` | Hasta qué mensaje leyó cada persona en cada conversación | `chat_integrantes.leido_hasta` |
@@ -103,10 +103,10 @@ CREATE TABLE chat_mensajes (
   texto           text CHECK (char_length(texto) <= 4000),
   adjunto_id      text REFERENCES chat_adjuntos (id),
   creado_en       timestamptz NOT NULL DEFAULT now(),
-  eliminado_en    timestamptz,                      -- «eliminar para todos» (se oculta; no se borra)
-  eliminado_por   text REFERENCES usuarios (id),
   UNIQUE (conversacion_id, seq)
 );
+-- Inmutable: ningún mensaje se edita ni se borra. Sin políticas de UPDATE ni de DELETE, y un trigger que los frena
+-- para todos (como chat_inmutable en docs/sql/modulo-comercial.sql).
 CREATE INDEX chat_mensajes_historial ON chat_mensajes (conversacion_id, seq DESC);
 
 -- Preferencias y última conexión (el estado en vivo NO va a la base: vive en memoria o en Redis)
@@ -145,7 +145,7 @@ UPDATE chat_integrantes SET leido_hasta = $seq WHERE conversacion_id = $1 AND us
 - Solo los integrantes de una conversación pueden leerla, escribir en ella o descargar sus archivos. El administrador tampoco lee chats ajenos.
 - Un `lector` no escribe.
 - Solo el rol `admin` puede crear, editar o eliminar grupos.
-- Solo el autor puede eliminar su mensaje, y solo dentro de los 60 minutos.
+- Ningún mensaje se edita ni se elimina, ni siquiera el propio recién escrito: el historial queda completo.
 
 ---
 
@@ -332,7 +332,7 @@ Las partes clave:
 | `{ t: 'mensaje', conv \| para, texto?, adjunto?, tmp }` | Enviar. `para` abre el chat individual la primera vez. `tmp` vuelve en la respuesta |
 | `{ t: 'leido', conv, seq }` | Leyó hasta ese mensaje (doble tilde azul para el resto) |
 | `{ t: 'escribiendo', conv }` | «está escribiendo…» (como mucho cada 2 s) |
-| `{ t: 'borrar', conv, id }` | Eliminar un mensaje propio para todos (hasta 60 min) |
+| `{ t: 'borrar', conv, id }` | Ya no se acepta: responde con un error, porque los mensajes no se editan ni se eliminan |
 | `{ t: 'ping' }` | Mantener viva la conexión |
 
 | Del servidor al navegador | Para qué |
@@ -340,7 +340,7 @@ Las partes clave:
 | `hola` | Estado completo al conectarse: personas y su presencia, chats, «sin leer», límites |
 | `presencia` | Cambió el estado de alguien |
 | `mensaje` | Mensaje nuevo, con el resumen del chat para esa persona |
-| `leido` · `escribiendo` · `borrado` | Tildes, «escribiendo…» y mensajes eliminados |
+| `leido` · `escribiendo` | Tildes y «escribiendo…» |
 | `conversacion` · `conversacion-eliminada` | Un grupo se creó o cambió, o la persona dejó de integrarlo |
 | `usuarios` | Cambió la lista de usuarios (alta, nombre, área, rol, baja) |
 | `error` | Algo no se pudo hacer (incluye el `tmp` para marcar el mensaje como no enviado) |
@@ -411,7 +411,7 @@ El esquema SQL de las salas, con el trigger que impide que un broker integre otr
   - Se sirven con `nosniff` y con una CSP `sandbox`, así que un archivo nunca puede ejecutar código dentro del sistema.
 - **Límites de uso.** Hasta 40 mensajes cada 20 segundos y 80 archivos por hora por persona. Cada mensaje del WebSocket ocupa como máximo 64 KB, y cada persona puede tener hasta 12 pestañas conectadas a la vez.
 - **Navegador.** El micrófono queda permitido solo para las páginas del sistema (`Permissions-Policy: microphone=(self)`). Los textos se escapan y los enlaces se abren con `rel="noopener noreferrer"`.
-- **Auditoría.** Las altas, cambios y bajas de grupos quedan en el registro de actividad. Los mensajes eliminados se ocultan para todos, pero el original queda en el historial del servidor. Los grupos eliminados se mueven a `eliminados/`.
+- **Auditoría.** Las altas, cambios y bajas de grupos quedan en el registro de actividad. Los mensajes no se editan ni se eliminan, así que el historial queda completo. Los que se eliminaron antes de este cambio siguen ocultos como «Mensaje eliminado», con el original en el historial del servidor. Los grupos eliminados se mueven a `eliminados/` con todo su historial.
 
 ## Demostración (sin servidor)
 

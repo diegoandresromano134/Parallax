@@ -756,8 +756,10 @@ INSERT INTO comisiones (ficha_id, broker_id, capitas, base, monto) VALUES ('1000
 INSERT INTO eventos (tipo, payload) VALUES ('ficha.aprobada', '{"numero": "FI-000003"}');
 INSERT INTO envios (ficha_id, canal, plantilla, destino, estado) VALUES ('10000000-0000-0000-0000-000000000024', 'whatsapp', 'qr_arca', '+5491100000000', 'enviado');
 COMMIT;
-\echo '    el sistema registra las comisiones y la lectura del CODEM de FI-000017 (ok); Contable liquida la de FI-000003 con el usuario'
-\echo '    de la aplicación (ok); el broker ve solo la suya y no la cambia (debe fallar):'
+\echo '    Auditoría aprueba FI-000003 y FI-000024, y el sistema registra sus comisiones y la lectura del CODEM de FI-000017 (ok);'
+\echo '    Contable liquida la de FI-000003 con el usuario de la aplicación (ok); el broker ve solo la suya y no la cambia (debe fallar):'
+SET app.usuario_rol = 'auditor'; SET app.usuario_id = '00000000-0000-0000-0000-0000000000a1';
+UPDATE fichas SET estado = 'aprobada' WHERE numero IN ('FI-000003', 'FI-000024');
 SET app.usuario_rol = 'sistema'; RESET app.usuario_id;
 INSERT INTO comisiones (ficha_id, broker_id, capitas, base, monto) VALUES
  ('10000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-0000000000b1', 1, 43000, 43000),
@@ -967,7 +969,8 @@ UPDATE fichas SET arca_iniciada_en = NULL WHERE numero = 'FI-000037';
 SELECT 'FI-000037: la fecha del primer pedido ' || (arca_iniciada_en = :'primer_pedido') || ', clave guardada ' || EXISTS (SELECT 1 FROM arca_claves c WHERE c.ficha_id = f.id)
 FROM fichas f WHERE numero = 'FI-000037';
 \echo '47. Chat con el usuario de la aplicación: broker1 no lee el canal de broker2 ni escribe ahí, y en el suyo no publica como el bot'
-\echo '    ni a nombre de otro (deben fallar); en su canal escribe a su nombre (ok), y no edita el de broker2 (0 filas):'
+\echo '    ni a nombre de otro (deben fallar); en su canal escribe a su nombre (ok); no edita el de broker2 (debe fallar: ningún'
+\echo '    mensaje se edita, 58), y lee solo su canal (ok):'
 SET app.usuario_rol = 'comercial'; SET app.usuario_id = '00000000-0000-0000-0000-0000000000c1';
 INSERT INTO salas_chat (id, tipo, broker_id) VALUES ('brk_2','broker','00000000-0000-0000-0000-0000000000b2');
 INSERT INTO sala_miembros VALUES ('brk_2','00000000-0000-0000-0000-0000000000b2','broker',0), ('brk_2','00000000-0000-0000-0000-0000000000c1','equipo',0);
@@ -1156,5 +1159,292 @@ SELECT 'siguen: DDJJ ' || (SELECT count(*) > 0 FROM ddjj_respuestas) || ', lectu
        || ', miembros ' || (SELECT count(*) > 0 FROM sala_miembros) || ', salas ' || (SELECT count(*) > 0 FROM salas_chat)
        || ', motivos ' || (SELECT count(*) > 0 FROM motivos)
        || ', integrantes ' || (SELECT count(*) > 0 FROM integrantes) || ', Fichas ' || (SELECT count(*) > 0 FROM fichas);
+\echo '54. Volver a firmar: las firmas no se borran, la ronda vigente sube de a una. FI-000045 de broker1 (Génesis Directo, con'
+\echo '    firma del afiliado) tiene la firma del afiliado y la de la auditora, y Auditoría la observa con «DDJJ». Con el usuario'
+\echo '    de la aplicación, broker1 anula las firmas sin reenviarla y borra a mano una respuesta del afiliado (deben fallar); la'
+\echo '    auditora las anula con la Ficha observada (debe fallar): de una observada, las anula el reenvío.'
+INSERT INTO usuarios (id, usuario, nombre, rol, hash_password) VALUES ('00000000-0000-0000-0000-0000000000e1','medi','Médica Auditora','medico','x');
+SET app.usuario_rol = 'auditor'; SET app.usuario_id = '00000000-0000-0000-0000-0000000000a1';
+INSERT INTO fichas (id, numero, broker_id, plan_unidad_id, estado, ddjj_aclaracion) VALUES
+ ('10000000-0000-0000-0000-000000000045','FI-000045','00000000-0000-0000-0000-0000000000b1','care:directo','firma_afiliado','Lucía Benítez');
+INSERT INTO integrantes (id, ficha_id, es_titular, orden, nombre, apellido, dni, cuit, nacionalidad) VALUES
+ ('30000000-0000-0000-0000-000000000045','10000000-0000-0000-0000-000000000045', true, 0, 'Lucía','Benítez','45111222','27451112220','Argentina');
+INSERT INTO ddjj_respuestas VALUES ('30000000-0000-0000-0000-000000000045','renal','broker', false, NULL),
+ ('30000000-0000-0000-0000-000000000045','renal','afiliado', false, NULL), ('30000000-0000-0000-0000-000000000045','cardio','afiliado', true, 'Soplo leve');
+INSERT INTO documentos (id, ficha_id, tipo, nombre, mime, tamano, sha256, storage_key) VALUES
+ ('20000000-0000-0000-0000-000000000451','10000000-0000-0000-0000-000000000045','ddjj_firmada','ddjj-firmada.pdf','application/pdf',10,repeat('d',64),'k45-ddjj');
+SET app.usuario_rol = 'sistema'; RESET app.usuario_id;
+INSERT INTO firmas_ficha (ficha_id, orden, tipo, hash_documento, hash_evidencia, hash_anterior, firmado_en, texto_firmado, firma, clave_publica, hash_eslabon, firmante_nombre, evidencia)
+ VALUES ('10000000-0000-0000-0000-000000000045',1,'afiliado',repeat('1',64),repeat('2',64),repeat('0',64),now(),'t','f','p',encode(sha256('FI-000045 1.1'),'hex'),'Lucía Benítez','{}');
+SET app.usuario_rol = 'auditor'; SET app.usuario_id = '00000000-0000-0000-0000-0000000000a1';
+UPDATE fichas SET estado = 'firma_auditora' WHERE numero = 'FI-000045';
+INSERT INTO firmas_ficha (ficha_id, orden, tipo, hash_documento, hash_evidencia, hash_anterior, firmado_en, texto_firmado, firma, clave_publica, hash_eslabon, firmante_id, firmante_nombre, evidencia)
+ VALUES ('10000000-0000-0000-0000-000000000045',2,'auditora',repeat('1',64),repeat('2',64),encode(sha256('FI-000045 1.1'),'hex'),now(),'t','f','p',encode(sha256('FI-000045 1.2'),'hex'),'00000000-0000-0000-0000-0000000000a1','Auditora','{}');
+UPDATE fichas SET estado = 'observada', observacion_motivo_id = 'obs-codem', observacion_permisos = '{ddjj}' WHERE numero = 'FI-000045';
+RESET app.usuario_rol; RESET app.usuario_id;
+BEGIN; SET LOCAL ROLE app_salud; SET LOCAL app.usuario_rol = 'broker'; SET LOCAL app.usuario_id = '00000000-0000-0000-0000-0000000000b1'; SET LOCAL app.detalle = 'Corrigió la DDJJ firmada';
+UPDATE fichas SET firmas_ronda = firmas_ronda + 1 WHERE numero = 'FI-000045';
+DELETE FROM ddjj_respuestas WHERE integrante_id = '30000000-0000-0000-0000-000000000045' AND pregunta_id = 'cardio' AND origen = 'afiliado';
+COMMIT;
+BEGIN; SET LOCAL app.usuario_rol = 'auditor'; SET LOCAL app.usuario_id = '00000000-0000-0000-0000-0000000000a1'; SET LOCAL app.detalle = 'Corrigió la DDJJ firmada';
+UPDATE fichas SET firmas_ronda = firmas_ronda + 1 WHERE numero = 'FI-000045';
+COMMIT;
+\echo '    broker1 corrige su respuesta y reenvía la Ficha anulando las firmas, con otro nombre en el pedido (ok): la anulación y'
+\echo '    el paso quedan a su nombre, se borran la aclaración y las respuestas del afiliado, la DDJJ firmada sigue en el legajo y'
+\echo '    las firmas anuladas siguen guardadas, con su ronda:'
+BEGIN; SET LOCAL ROLE app_salud; SET LOCAL app.usuario_rol = 'broker'; SET LOCAL app.usuario_id = '00000000-0000-0000-0000-0000000000b1';
+SET LOCAL app.usuario_nombre = 'Otro Nombre'; SET LOCAL app.detalle = 'Cambió lo que ya estaba firmado: se vuelve a firmar.';
+UPDATE ddjj_respuestas SET respuesta = true, detalle = 'Litiasis renal' WHERE integrante_id = '30000000-0000-0000-0000-000000000045' AND origen = 'broker';
+UPDATE fichas SET estado = 'enviada', firmas_ronda = firmas_ronda + 1 WHERE numero = 'FI-000045';
+COMMIT;
+SELECT 'FI-000045 ' || estado || ', ronda ' || firmas_ronda || ', aclaración ' || coalesce(ddjj_aclaracion, 'borrada')
+       || '; DDJJ: ' || (SELECT string_agg(r.origen || ' ' || r.pregunta_id || ' ' || r.respuesta, ', ' ORDER BY r.origen, r.pregunta_id) FROM ddjj_respuestas r WHERE r.integrante_id = '30000000-0000-0000-0000-000000000045')
+       || '; legajo: ' || (SELECT string_agg(d.tipo, ', ') FROM documentos d WHERE d.ficha_id = f.id)
+       || '; firmas: ' || (SELECT string_agg(w.ronda || '.' || w.orden || ' ' || w.tipo, ', ' ORDER BY w.ronda, w.orden) FROM firmas_ficha w WHERE w.ficha_id = f.id)
+FROM fichas f WHERE numero = 'FI-000045';
+SELECT 'anulada la ronda ' || ronda || ' (' || firmas || ' firmas) por ' || por_nombre || ' (' || por_rol || '): ' || motivo FROM firmas_anuladas WHERE ficha_id = '10000000-0000-0000-0000-000000000045';
+SELECT 'audit log: ' || de || ' -> ' || a || ' por ' || por_nombre || ' (' || por_rol || ')' FROM transiciones WHERE ficha_id = '10000000-0000-0000-0000-000000000045' ORDER BY id DESC LIMIT 1;
+\echo '    la cadena nueva empieza de cero. Auditoría la pasa a la firma del afiliado; el afiliado firma en el lugar 3, o en el 1'
+\echo '    encadenado con la ronda anulada (deben fallar); firma desde cero, aunque mande otra ronda, y vuelve a responder la DDJJ'
+\echo '    (ok: la ronda la pone la base); firman la auditora y la Médica Auditora (ok):'
+SET app.usuario_rol = 'auditor'; SET app.usuario_id = '00000000-0000-0000-0000-0000000000a1';
+UPDATE fichas SET estado = 'firma_afiliado' WHERE numero = 'FI-000045';
+SET app.usuario_rol = 'sistema'; RESET app.usuario_id;
+INSERT INTO firmas_ficha (ficha_id, orden, tipo, hash_documento, hash_evidencia, hash_anterior, firmado_en, texto_firmado, firma, clave_publica, hash_eslabon, firmante_nombre, evidencia)
+ VALUES ('10000000-0000-0000-0000-000000000045',3,'afiliado',repeat('1',64),repeat('2',64),encode(sha256('FI-000045 1.2'),'hex'),now(),'t','f','p',encode(sha256('FI-000045 2.1'),'hex'),'Lucía Benítez','{}');
+INSERT INTO firmas_ficha (ficha_id, orden, tipo, hash_documento, hash_evidencia, hash_anterior, firmado_en, texto_firmado, firma, clave_publica, hash_eslabon, firmante_nombre, evidencia)
+ VALUES ('10000000-0000-0000-0000-000000000045',1,'afiliado',repeat('1',64),repeat('2',64),encode(sha256('FI-000045 1.2'),'hex'),now(),'t','f','p',encode(sha256('FI-000045 2.1'),'hex'),'Lucía Benítez','{}');
+INSERT INTO firmas_ficha (ficha_id, ronda, orden, tipo, hash_documento, hash_evidencia, hash_anterior, firmado_en, texto_firmado, firma, clave_publica, hash_eslabon, firmante_nombre, evidencia)
+ VALUES ('10000000-0000-0000-0000-000000000045',9,1,'afiliado',repeat('1',64),repeat('2',64),repeat('0',64),now(),'t','f','p',encode(sha256('FI-000045 2.1'),'hex'),'Lucía Benítez','{}');
+INSERT INTO ddjj_respuestas VALUES ('30000000-0000-0000-0000-000000000045','renal','afiliado', true, 'Litiasis renal');
+UPDATE fichas SET ddjj_aclaracion = 'Lucía Benítez' WHERE numero = 'FI-000045';
+SET app.usuario_rol = 'auditor'; SET app.usuario_id = '00000000-0000-0000-0000-0000000000a1';
+UPDATE fichas SET estado = 'firma_auditora' WHERE numero = 'FI-000045';
+INSERT INTO firmas_ficha (ficha_id, orden, tipo, hash_documento, hash_evidencia, hash_anterior, firmado_en, texto_firmado, firma, clave_publica, hash_eslabon, firmante_id, firmante_nombre, evidencia)
+ VALUES ('10000000-0000-0000-0000-000000000045',2,'auditora',repeat('1',64),repeat('2',64),encode(sha256('FI-000045 2.1'),'hex'),now(),'t','f','p',encode(sha256('FI-000045 2.2'),'hex'),'00000000-0000-0000-0000-0000000000a1','Auditora','{}');
+UPDATE fichas SET estado = 'firma_medico' WHERE numero = 'FI-000045';
+SET app.usuario_rol = 'medico'; SET app.usuario_id = '00000000-0000-0000-0000-0000000000e1';
+INSERT INTO firmas_ficha (ficha_id, orden, tipo, hash_documento, hash_evidencia, hash_anterior, firmado_en, texto_firmado, firma, clave_publica, hash_eslabon, firmante_id, firmante_nombre, evidencia)
+ VALUES ('10000000-0000-0000-0000-000000000045',3,'medico',repeat('1',64),repeat('2',64),encode(sha256('FI-000045 2.2'),'hex'),now(),'t','f','p',encode(sha256('FI-000045 2.3'),'hex'),'00000000-0000-0000-0000-0000000000e1','Médica Auditora','{"dictamen": "apto"}');
+UPDATE fichas SET estado = 'por_aprobar' WHERE numero = 'FI-000045';
+SELECT 'FI-000045 ' || estado || ', ronda ' || firmas_ronda || '; firmas: ' || (SELECT string_agg(w.ronda || '.' || w.orden || ' ' || w.tipo || ' ' || w.firmante_nombre, ', ' ORDER BY w.ronda, w.orden) FROM firmas_ficha w WHERE w.ficha_id = f.id)
+FROM fichas f WHERE numero = 'FI-000045';
+\echo '55. El equipo reinicia las firmas («Reiniciar firmas»). FI-000045 está por aprobar, con la cadena completa: no las reinician'
+\echo '    Comercial ni el sistema, ni la Médica Auditora sin motivo o con uno corto, y la ronda no salta ni baja (deben fallar):'
+BEGIN; SET LOCAL app.usuario_rol = 'comercial'; SET LOCAL app.usuario_id = '00000000-0000-0000-0000-0000000000c1'; SET LOCAL app.detalle = 'Cambió la cartilla del plan';
+UPDATE fichas SET firmas_ronda = firmas_ronda + 1 WHERE numero = 'FI-000045';
+COMMIT;
+BEGIN; SET LOCAL app.usuario_rol = 'sistema'; SET LOCAL app.usuario_id = ''; SET LOCAL app.usuario_nombre = 'Sistema'; SET LOCAL app.detalle = 'Cambió la cartilla del plan';
+UPDATE fichas SET firmas_ronda = firmas_ronda + 1 WHERE numero = 'FI-000045';
+COMMIT;
+BEGIN; SET LOCAL app.usuario_rol = 'medico'; SET LOCAL app.usuario_id = '00000000-0000-0000-0000-0000000000e1'; SET LOCAL app.detalle = '';
+UPDATE fichas SET firmas_ronda = firmas_ronda + 1 WHERE numero = 'FI-000045';
+SET LOCAL app.detalle = '  ok  ';
+UPDATE fichas SET firmas_ronda = firmas_ronda + 1 WHERE numero = 'FI-000045';
+SET LOCAL app.detalle = 'Cambió la cartilla del plan';
+UPDATE fichas SET firmas_ronda = firmas_ronda + 2 WHERE numero = 'FI-000045';
+UPDATE fichas SET firmas_ronda = 1 WHERE numero = 'FI-000045';
+COMMIT;
+\echo '    la Médica Auditora las reinicia con motivo, y la Ficha vuelve a la firma del afiliado (ok): queda a su nombre, sin la'
+\echo '    aclaración ni las respuestas del afiliado; reiniciarlas otra vez, sin firmas en la ronda nueva (debe fallar):'
+BEGIN; SET LOCAL app.usuario_rol = 'medico'; SET LOCAL app.usuario_id = '00000000-0000-0000-0000-0000000000e1'; SET LOCAL app.detalle = 'Cambió la cartilla del plan';
+UPDATE fichas SET estado = 'firma_afiliado', firmas_ronda = firmas_ronda + 1 WHERE numero = 'FI-000045';
+UPDATE fichas SET firmas_ronda = firmas_ronda + 1 WHERE numero = 'FI-000045';
+COMMIT;
+SELECT 'FI-000045 ' || estado || ', ronda ' || firmas_ronda || ', aclaración ' || coalesce(ddjj_aclaracion, 'borrada')
+       || ', respuestas del afiliado ' || (SELECT count(*) FROM ddjj_respuestas WHERE integrante_id = '30000000-0000-0000-0000-000000000045' AND origen = 'afiliado')
+       || '; anuladas: ' || (SELECT string_agg('ronda ' || a.ronda || ' (' || a.firmas || ') por ' || a.por_nombre || ' (' || a.por_rol || ')', ', ' ORDER BY a.ronda) FROM firmas_anuladas a WHERE a.ficha_id = f.id)
+       || '; firmas guardadas ' || (SELECT count(*) FROM firmas_ficha w WHERE w.ficha_id = f.id)
+       || ', vigentes ' || (SELECT count(*) FROM firmas_ficha w WHERE w.ficha_id = f.id AND w.ronda = f.firmas_ronda)
+FROM fichas f WHERE numero = 'FI-000045';
+\echo '    nunca en una Ficha cerrada ni en un borrador, ni al cerrarla: Dirección anula las de FI-000003 (aprobada) o las del'
+\echo '    borrador FI-000038, o aprueba FI-000045 anulando sus firmas (deben fallar):'
+BEGIN; SET LOCAL app.usuario_rol = 'admin'; SET LOCAL app.usuario_id = '00000000-0000-0000-0000-00000000000a'; SET LOCAL app.detalle = 'Cambió la cartilla del plan';
+UPDATE fichas SET firmas_ronda = firmas_ronda + 1 WHERE numero = 'FI-000003';
+UPDATE fichas SET firmas_ronda = firmas_ronda + 1 WHERE numero = 'FI-000038';
+UPDATE fichas SET estado = 'aprobada', firmas_ronda = firmas_ronda + 1 WHERE numero = 'FI-000045';
+COMMIT;
+\echo '56. Con override. FI-000002 (de broker2, Plan Único) tiene la firma de la auditora y el override de Dirección: no reinician'
+\echo '    la cadena la auditora ni la Médica Auditora (deben fallar); el Administrador Principal sí (ok), y la cadena nueva empieza'
+\echo '    de cero con la auditora y otro override (ok):'
+BEGIN; SET LOCAL app.usuario_rol = 'auditor'; SET LOCAL app.usuario_id = '00000000-0000-0000-0000-0000000000a1'; SET LOCAL app.detalle = 'El afiliado cambió de plan';
+UPDATE fichas SET firmas_ronda = firmas_ronda + 1 WHERE numero = 'FI-000002';
+COMMIT;
+BEGIN; SET LOCAL app.usuario_rol = 'medico'; SET LOCAL app.usuario_id = '00000000-0000-0000-0000-0000000000e1'; SET LOCAL app.detalle = 'El afiliado cambió de plan';
+UPDATE fichas SET firmas_ronda = firmas_ronda + 1 WHERE numero = 'FI-000002';
+COMMIT;
+BEGIN; SET LOCAL app.usuario_rol = 'admin'; SET LOCAL app.usuario_id = '00000000-0000-0000-0000-00000000000a'; SET LOCAL app.detalle = 'El afiliado cambió de plan';
+UPDATE fichas SET estado = 'firma_auditora', firmas_ronda = firmas_ronda + 1 WHERE numero = 'FI-000002';
+COMMIT;
+SET app.usuario_rol = 'auditor'; SET app.usuario_id = '00000000-0000-0000-0000-0000000000a1';
+INSERT INTO firmas_ficha (ficha_id, orden, tipo, hash_documento, hash_evidencia, hash_anterior, firmado_en, texto_firmado, firma, clave_publica, hash_eslabon, firmante_id, firmante_nombre, evidencia)
+ VALUES ('10000000-0000-0000-0000-000000000002',1,'auditora',repeat('1',64),repeat('2',64),repeat('0',64),now(),'t','f','p',encode(sha256('FI-000002 2.1'),'hex'),'00000000-0000-0000-0000-0000000000a1','Auditora','{}');
+UPDATE fichas SET estado = 'firma_medico' WHERE numero = 'FI-000002';
+SET app.usuario_rol = 'admin'; SET app.usuario_id = '00000000-0000-0000-0000-00000000000a';
+INSERT INTO firmas_ficha (ficha_id, orden, tipo, hash_documento, hash_evidencia, hash_anterior, firmado_en, texto_firmado, firma, clave_publica, hash_eslabon, firmante_id, firmante_nombre, evidencia)
+ VALUES ('10000000-0000-0000-0000-000000000002',2,'override',repeat('1',64),repeat('2',64),encode(sha256('FI-000002 2.1'),'hex'),now(),'t','f','p',encode(sha256('FI-000002 2.2'),'hex'),'00000000-0000-0000-0000-00000000000a','Diego Andrés Romano','{"reemplaza":"medico"}');
+UPDATE fichas SET estado = 'traspaso' WHERE numero = 'FI-000002';
+SELECT 'FI-000002 ' || estado || ', ronda ' || firmas_ronda || '; firmas: ' || (SELECT string_agg(w.ronda || '.' || w.orden || ' ' || w.tipo || ' ' || w.firmante_nombre, ', ' ORDER BY w.ronda, w.orden) FROM firmas_ficha w WHERE w.ficha_id = f.id)
+FROM fichas f WHERE numero = 'FI-000002';
+\echo '    Auditoría la observa por el CODEM, y broker2 la reenvía sin anular las firmas (ok: siguen vigentes); ya enviada, la'
+\echo '    auditora no reinicia las firmas (debe fallar); observada otra vez, broker2 la reenvía y anula la cadena, aunque tenga'
+\echo '    override (ok):'
+SET app.usuario_rol = 'auditor'; SET app.usuario_id = '00000000-0000-0000-0000-0000000000a1';
+UPDATE fichas SET estado = 'observada', observacion_motivo_id = 'obs-codem', observacion_permisos = '{doc:codem}' WHERE numero = 'FI-000002';
+RESET app.usuario_rol; RESET app.usuario_id;
+BEGIN; SET LOCAL ROLE app_salud; SET LOCAL app.usuario_rol = 'broker'; SET LOCAL app.usuario_id = '00000000-0000-0000-0000-0000000000b2';
+UPDATE fichas SET estado = 'enviada' WHERE numero = 'FI-000002';
+COMMIT;
+BEGIN; SET LOCAL app.usuario_rol = 'auditor'; SET LOCAL app.usuario_id = '00000000-0000-0000-0000-0000000000a1'; SET LOCAL app.detalle = 'El afiliado cambió de plan';
+UPDATE fichas SET firmas_ronda = firmas_ronda + 1 WHERE numero = 'FI-000002';
+UPDATE fichas SET estado = 'observada', observacion_motivo_id = 'obs-codem', observacion_permisos = '{doc:codem}' WHERE numero = 'FI-000002';
+COMMIT;
+BEGIN; SET LOCAL ROLE app_salud; SET LOCAL app.usuario_rol = 'broker'; SET LOCAL app.usuario_id = '00000000-0000-0000-0000-0000000000b2';
+SET LOCAL app.detalle = 'Cambió un documento firmado: se vuelve a firmar.';
+UPDATE fichas SET estado = 'enviada', firmas_ronda = firmas_ronda + 1 WHERE numero = 'FI-000002';
+COMMIT;
+SELECT 'FI-000002 ' || estado || ', ronda ' || firmas_ronda || '; anuladas: ' || (SELECT string_agg('ronda ' || a.ronda || ' (' || a.firmas || ') por ' || a.por_nombre || ' (' || a.por_rol || ')', ', ' ORDER BY a.ronda) FROM firmas_anuladas a WHERE a.ficha_id = f.id)
+FROM fichas f WHERE numero = 'FI-000002';
+\echo '57. Las anulaciones las anota solo la base: agregar una, cambiarla, borrarla o vaciar la tabla (deben fallar, también para'
+\echo '    Dirección). Con el usuario de la aplicación y permiso de lectura, broker1 no las lee (0 filas) y Auditoría sí (ok); la'
+\echo '    ronda que manda broker1 al crear su borrador FI-000046 no cuenta: empieza en la 1 (ok):'
+SET app.usuario_rol = 'admin'; SET app.usuario_id = '00000000-0000-0000-0000-00000000000a';
+INSERT INTO firmas_anuladas (ficha_id, ronda, firmas, por_id, por_nombre, por_rol, motivo) VALUES
+ ('10000000-0000-0000-0000-000000000045', 9, 1, '00000000-0000-0000-0000-00000000000a', 'Diego Andrés Romano', 'admin', 'Anulada a mano');
+UPDATE firmas_anuladas SET motivo = 'Otro motivo' WHERE ficha_id = '10000000-0000-0000-0000-000000000045';
+DELETE FROM firmas_anuladas WHERE ficha_id = '10000000-0000-0000-0000-000000000045';
+TRUNCATE firmas_anuladas;
+RESET app.usuario_rol; RESET app.usuario_id;
+GRANT SELECT, INSERT, UPDATE, DELETE ON firmas_anuladas TO app_salud;
+BEGIN; SET LOCAL ROLE app_salud; SET LOCAL app.usuario_rol = 'broker'; SET LOCAL app.usuario_id = '00000000-0000-0000-0000-0000000000b1';
+SELECT 'broker1 lee anulaciones: ' || count(*) || ' filas' FROM firmas_anuladas;
+INSERT INTO fichas (id, numero, broker_id, plan_unidad_id, firmas_ronda) VALUES ('10000000-0000-0000-0000-000000000046','FI-000046','00000000-0000-0000-0000-0000000000b1','care:directo', 7);
+SELECT 'su borrador FI-000046 empieza en la ronda ' || firmas_ronda FROM fichas WHERE numero = 'FI-000046';
+COMMIT;
+BEGIN; SET LOCAL ROLE app_salud; SET LOCAL app.usuario_rol = 'auditor'; SET LOCAL app.usuario_id = '00000000-0000-0000-0000-0000000000a1';
+SELECT 'Auditoría lee: ' || string_agg(f.numero || ' ronda ' || a.ronda || ' por ' || a.por_nombre, ', ' ORDER BY f.numero, a.ronda) FROM firmas_anuladas a JOIN fichas f ON f.id = a.ficha_id;
+COMMIT;
+\echo '58. El chat es inmutable: ningún mensaje se edita ni se borra, para nadie. Con el usuario de la aplicación, broker1'
+\echo '    escribe en su canal un mensaje con otra fecha (ok: queda con la fecha de ahora); cambiarle el texto o la fecha, o'
+\echo '    borrarlo, aunque sea suyo y recién escrito (deben fallar):'
+BEGIN; SET LOCAL ROLE app_salud; SET LOCAL app.usuario_rol = 'broker'; SET LOCAL app.usuario_id = '00000000-0000-0000-0000-0000000000b1';
+INSERT INTO mensajes (sala_id, seq, autor_id, tipo, texto, creado_en) VALUES
+ ('brk_1', 3, '00000000-0000-0000-0000-0000000000b1', 'texto', 'Adjunto el CODEM', now() - interval '3 hours');
+SELECT 'broker1 escribe: con la fecha de ahora ' || (creado_en = now()) FROM mensajes WHERE sala_id = 'brk_1' AND seq = 3;
+UPDATE mensajes SET texto = 'Adjunto el CODEM corregido' WHERE sala_id = 'brk_1' AND seq = 3;
+UPDATE mensajes SET creado_en = now() + interval '1 day' WHERE sala_id = 'brk_1' AND seq = 3;
+DELETE FROM mensajes WHERE sala_id = 'brk_1' AND seq = 3;
+COMMIT;
+\echo '    Comercial, con el usuario de la aplicación, no edita ni borra el suyo, el de broker1 ni el del bot; el sistema no'
+\echo '    corrige un aviso del bot (deben fallar):'
+BEGIN; SET LOCAL ROLE app_salud; SET LOCAL app.usuario_rol = 'comercial'; SET LOCAL app.usuario_id = '00000000-0000-0000-0000-0000000000c1';
+UPDATE mensajes SET texto = 'Aprobada' WHERE sala_id = 'brk_1' AND seq = 2;
+DELETE FROM mensajes WHERE sala_id = 'brk_2' AND seq = 1;
+UPDATE mensajes SET texto = 'Otra cosa' WHERE sala_id = 'brk_1' AND seq = 3;
+DELETE FROM mensajes WHERE sala_id = 'brk_1' AND seq = 1;
+COMMIT;
+BEGIN; SET LOCAL ROLE app_salud; SET LOCAL app.usuario_rol = 'sistema'; SET LOCAL app.usuario_nombre = 'Sistema';
+UPDATE mensajes SET ficha = ficha || '{"comentario": "corregido"}' WHERE sala_id = 'brk_1' AND seq = 1;
+COMMIT;
+\echo '    tampoco el dueño de las tablas con el rol de Dirección: editar, borrar uno o vaciar el canal de broker1 (deben fallar).'
+\echo '    Los mensajes siguen todos, como se escribieron (ok):'
+SET app.usuario_rol = 'admin'; SET app.usuario_id = '00000000-0000-0000-0000-00000000000a';
+UPDATE mensajes SET texto = 'Cambiado por Dirección' WHERE sala_id = 'brk_1' AND seq = 2;
+DELETE FROM mensajes WHERE sala_id = 'brk_1' AND seq = 3;
+DELETE FROM mensajes WHERE sala_id = 'brk_1';
+RESET app.usuario_rol; RESET app.usuario_id;
+SELECT 'mensajes: ' || string_agg(sala_id || ' ' || seq || ' ' || tipo || ' «' || left(texto, 24) || '»', ', ' ORDER BY sala_id, seq) FROM mensajes;
+\echo '59. Comisiones: las crea solo la aprobación de la Ficha (el sistema). Dirección aprueba FI-000043 de broker2 (ok). Con el'
+\echo '    usuario de la aplicación, no crean su comisión Contable, Comercial ni Dirección, ni el sistema crea una para la observada'
+\echo '    FI-000042 (deben fallar); el sistema crea la de FI-000043 aunque la mande liquidada (ok: queda pendiente), y no crea'
+\echo '    otra para la misma Ficha (debe fallar):'
+SET app.usuario_rol = 'admin'; SET app.usuario_id = '00000000-0000-0000-0000-00000000000a';
+UPDATE fichas SET estado = 'aprobada' WHERE numero = 'FI-000043';
+RESET app.usuario_rol; RESET app.usuario_id;
+BEGIN; SET LOCAL ROLE app_salud; SET LOCAL app.usuario_rol = 'contable'; SET LOCAL app.usuario_id = '00000000-0000-0000-0000-0000000000d1';
+INSERT INTO comisiones (ficha_id, broker_id, capitas, base, monto) VALUES ('10000000-0000-0000-0000-000000000043', '00000000-0000-0000-0000-0000000000b2', 2, 42000, 84000);
+COMMIT;
+BEGIN; SET LOCAL ROLE app_salud; SET LOCAL app.usuario_rol = 'comercial'; SET LOCAL app.usuario_id = '00000000-0000-0000-0000-0000000000c1';
+INSERT INTO comisiones (ficha_id, broker_id, capitas, base, monto) VALUES ('10000000-0000-0000-0000-000000000043', '00000000-0000-0000-0000-0000000000b2', 2, 42000, 84000);
+COMMIT;
+BEGIN; SET LOCAL ROLE app_salud; SET LOCAL app.usuario_rol = 'admin'; SET LOCAL app.usuario_id = '00000000-0000-0000-0000-00000000000a';
+INSERT INTO comisiones (ficha_id, broker_id, capitas, base, monto) VALUES ('10000000-0000-0000-0000-000000000043', '00000000-0000-0000-0000-0000000000b2', 2, 42000, 84000);
+COMMIT;
+BEGIN; SET LOCAL ROLE app_salud; SET LOCAL app.usuario_rol = 'sistema'; SET LOCAL app.usuario_nombre = 'Sistema';
+INSERT INTO comisiones (ficha_id, broker_id, capitas, base, monto) VALUES ('10000000-0000-0000-0000-000000000042', '00000000-0000-0000-0000-0000000000b1', 1, 42000, 42000);
+INSERT INTO comisiones (ficha_id, broker_id, capitas, base, monto, estado, liquidada_en) VALUES
+ ('10000000-0000-0000-0000-000000000043', '00000000-0000-0000-0000-0000000000b2', 2, 42000, 84000, 'liquidada', now());
+SELECT 'el sistema crea la de FI-000043: ' || estado || ', liquidada ' || coalesce(liquidada_en::text, 'nunca') FROM comisiones WHERE ficha_id = '10000000-0000-0000-0000-000000000043';
+INSERT INTO comisiones (ficha_id, broker_id, capitas, base, monto) VALUES ('10000000-0000-0000-0000-000000000043', '00000000-0000-0000-0000-0000000000b2', 2, 42000, 84000);
+COMMIT;
+\echo '    liquidar: Comercial no liquida, y Contable no cambia el monto ni salta de pendiente a pagada (deben fallar); Contable'
+\echo '    liquida la de FI-000043 aunque mande otra fecha y otro usuario (ok: los anota la base), y no la vuelve a pendiente (debe'
+\echo '    fallar); Dirección liquida la de FI-000024 y paga la de FI-000003 (ok), y no la vuelve a liquidada (debe fallar):'
+BEGIN; SET LOCAL ROLE app_salud; SET LOCAL app.usuario_rol = 'comercial'; SET LOCAL app.usuario_id = '00000000-0000-0000-0000-0000000000c1';
+UPDATE comisiones SET estado = 'liquidada' WHERE ficha_id = '10000000-0000-0000-0000-000000000043';
+COMMIT;
+BEGIN; SET LOCAL ROLE app_salud; SET LOCAL app.usuario_rol = 'contable'; SET LOCAL app.usuario_id = '00000000-0000-0000-0000-0000000000d1';
+UPDATE comisiones SET monto = 90000 WHERE ficha_id = '10000000-0000-0000-0000-000000000043';
+UPDATE comisiones SET estado = 'pagada' WHERE ficha_id = '10000000-0000-0000-0000-000000000043';
+UPDATE comisiones SET estado = 'liquidada', liquidada_en = now() - interval '1 day', liquidada_por = '00000000-0000-0000-0000-0000000000a1'
+ WHERE ficha_id = '10000000-0000-0000-0000-000000000043';
+UPDATE comisiones SET estado = 'pendiente' WHERE ficha_id = '10000000-0000-0000-0000-000000000043';
+COMMIT;
+BEGIN; SET LOCAL ROLE app_salud; SET LOCAL app.usuario_rol = 'admin'; SET LOCAL app.usuario_id = '00000000-0000-0000-0000-00000000000a';
+UPDATE comisiones SET estado = 'liquidada' WHERE ficha_id = '10000000-0000-0000-0000-000000000024';
+UPDATE comisiones SET estado = 'pagada' WHERE ficha_id = '10000000-0000-0000-0000-000000000003';
+UPDATE comisiones SET estado = 'liquidada' WHERE ficha_id = '10000000-0000-0000-0000-000000000003';
+COMMIT;
+\echo '    borrar una comisión: Contable con el usuario de la aplicación, y Dirección como dueña de las tablas (deben fallar). La'
+\echo '    cola queda con quién liquidó cada una, y Consulta la lee (ok):'
+BEGIN; SET LOCAL ROLE app_salud; SET LOCAL app.usuario_rol = 'contable'; SET LOCAL app.usuario_id = '00000000-0000-0000-0000-0000000000d1';
+DELETE FROM comisiones WHERE ficha_id = '10000000-0000-0000-0000-000000000044';
+COMMIT;
+SET app.usuario_rol = 'admin'; SET app.usuario_id = '00000000-0000-0000-0000-00000000000a';
+DELETE FROM comisiones WHERE ficha_id = '10000000-0000-0000-0000-000000000044';
+RESET app.usuario_rol; RESET app.usuario_id;
+SELECT 'cola: ' || string_agg(c.ficha_numero || ' ' || c.estado || coalesce(' (liquidó ' || u.nombre
+       || CASE WHEN c.liquidada_en > now() - interval '1 hour' THEN ', hoy)' ELSE ', otro día)' END, ''), ', ' ORDER BY c.ficha_numero)
+FROM comisiones c LEFT JOIN usuarios u ON u.id = c.liquidada_por;
+BEGIN; SET LOCAL ROLE app_salud; SET LOCAL app.usuario_rol = 'consulta'; SET LOCAL app.usuario_id = '00000000-0000-0000-0000-0000000000f1';
+SELECT 'Consulta ve: ' || string_agg(ficha_numero || ' ' || estado, ', ' ORDER BY ficha_numero) FROM comisiones;
+COMMIT;
+\echo '60. Quién queda en el audit log lo pone la base, con el nombre y el rol de usuarios. Dirección pasa FI-000030 a Auditoría'
+\echo '    aunque el pedido traiga otro nombre (ok: queda Diego Andrés Romano). Si la sesión no coincide, el cambio de estado no'
+\echo '    pasa: el rol de auditora con el usuario de broker1, un usuario que no existe o uno dado de baja, la auditora sin'
+\echo '    usuario y el sistema sin nombre (deben fallar):'
+SELECT max(id) AS ultimo_paso FROM transiciones \gset
+INSERT INTO usuarios (id, usuario, nombre, rol, hash_password, activo) VALUES ('00000000-0000-0000-0000-0000000000a2','audi2','Auditora de Baja','auditor','x', false);
+BEGIN; SET LOCAL app.usuario_rol = 'admin'; SET LOCAL app.usuario_id = '00000000-0000-0000-0000-00000000000a'; SET LOCAL app.usuario_nombre = 'Alguien';
+UPDATE fichas SET estado = 'en_auditoria' WHERE numero = 'FI-000030';
+COMMIT;
+BEGIN; SET LOCAL app.usuario_rol = 'auditor'; SET LOCAL app.usuario_id = '00000000-0000-0000-0000-0000000000b1';
+UPDATE fichas SET estado = 'auditoria_medica' WHERE numero = 'FI-000030';
+SET LOCAL app.usuario_id = '00000000-0000-0000-0000-0000000000ff';
+UPDATE fichas SET estado = 'auditoria_medica' WHERE numero = 'FI-000030';
+SET LOCAL app.usuario_id = '00000000-0000-0000-0000-0000000000a2';
+UPDATE fichas SET estado = 'auditoria_medica' WHERE numero = 'FI-000030';
+SET LOCAL app.usuario_id = '';
+UPDATE fichas SET estado = 'auditoria_medica' WHERE numero = 'FI-000030';
+SET LOCAL app.usuario_rol = 'sistema'; SET LOCAL app.usuario_nombre = ' ';
+UPDATE fichas SET estado = 'auditoria_medica' WHERE numero = 'FI-000030';
+COMMIT;
+\echo '    el afiliado firma en la página pública y el sistema pasa FI-000045 a la firma de la auditora con su nombre (ok: sin'
+\echo '    usuario, quedan el nombre del pedido y el rol del sistema). Con la sesión de otro usuario, Dirección no reinicia esas'
+\echo '    firmas y Contable no liquida la comisión de FI-000044 (deben fallar):'
+BEGIN; SET LOCAL app.usuario_rol = 'sistema'; SET LOCAL app.usuario_id = ''; SET LOCAL app.usuario_nombre = 'Lucía Benítez';
+INSERT INTO firmas_ficha (ficha_id, orden, tipo, hash_documento, hash_evidencia, hash_anterior, firmado_en, texto_firmado, firma, clave_publica, hash_eslabon, firmante_nombre, evidencia)
+ VALUES ('10000000-0000-0000-0000-000000000045',1,'afiliado',repeat('1',64),repeat('2',64),repeat('0',64),now(),'t','f','p',encode(sha256('FI-000045 3.1'),'hex'),'Lucía Benítez','{}');
+UPDATE fichas SET estado = 'firma_auditora', ddjj_aclaracion = 'Lucía Benítez' WHERE numero = 'FI-000045';
+COMMIT;
+BEGIN; SET LOCAL app.usuario_rol = 'admin'; SET LOCAL app.usuario_id = '00000000-0000-0000-0000-0000000000a1'; SET LOCAL app.detalle = 'Cambió la cartilla del plan';
+UPDATE fichas SET firmas_ronda = firmas_ronda + 1 WHERE numero = 'FI-000045';
+COMMIT;
+BEGIN; SET LOCAL ROLE app_salud; SET LOCAL app.usuario_rol = 'contable'; SET LOCAL app.usuario_id = '00000000-0000-0000-0000-0000000000a1';
+UPDATE comisiones SET estado = 'liquidada' WHERE ficha_id = '10000000-0000-0000-0000-000000000044';
+COMMIT;
+SELECT 'audit log: ' || string_agg(f.numero || ' ' || t.de || ' -> ' || t.a || ' por ' || t.por_nombre || ' (' || t.por_rol
+       || CASE WHEN t.por_id IS NULL THEN ', sin usuario' ELSE '' END || ')', '; ' ORDER BY t.id)
+FROM transiciones t JOIN fichas f ON f.id = t.ficha_id WHERE t.id > :ultimo_paso;
 \set ON_ERROR_ROLLBACK off
 RESET app.usuario_rol; RESET app.usuario_id;

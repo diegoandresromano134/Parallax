@@ -98,8 +98,8 @@ END $$ LANGUAGE plpgsql;
 CREATE TRIGGER plantilla_solo_con_contrato BEFORE INSERT OR UPDATE ON plantillas_contrato
   FOR EACH ROW EXECUTE FUNCTION exige_plan_con_contrato();
 
--- Lo que anota la base desde sus triggers (el historial del aporte mínimo, el audit log de 1.8) no se escribe a mano,
--- ni se modifica ni se borra
+-- Lo que anota la base desde sus triggers (el historial del aporte mínimo, las firmas anuladas de 1.7, el audit log
+-- de 1.8) no se escribe a mano, ni se modifica ni se borra
 CREATE FUNCTION solo_la_base() RETURNS trigger AS $$
 BEGIN
   IF TG_OP <> 'INSERT' OR pg_trigger_depth() < 2 THEN
@@ -202,6 +202,8 @@ CREATE TABLE fichas (
   pre_dictamen      jsonb,
   ddjj_observaciones text,                           -- «Otras declaraciones / Observaciones»
   ddjj_aclaracion    text,                           -- aclaración de la firma del afiliado
+  -- La ronda vigente de las firmas: la base la sube de a una al anularlas, y la cadena nueva empieza de cero (1.7)
+  firmas_ronda       int NOT NULL DEFAULT 1 CHECK (firmas_ronda >= 1),
 
   afiliado_id       uuid,                            -- alta en el padrón al aprobarse
   enviada_en        timestamptz,
@@ -328,6 +330,8 @@ BEGIN
         IF 'laboral' = ANY (OLD.observacion_permisos) THEN libres := libres || laborales; END IF;
         -- «Otras declaraciones / Observaciones» es parte de la DDJJ
         IF 'ddjj' = ANY (OLD.observacion_permisos) THEN libres := libres || ARRAY['ddjj_observaciones']; END IF;
+        -- Al reenviarla, si cambió lo firmado, anula las firmas en el mismo cambio (ficha_ronda_firmas, 1.7)
+        IF NEW.estado = 'enviada' THEN libres := libres || ARRAY['firmas_ronda']; END IF;
       END IF;
       IF (to_jsonb(NEW) - libres) IS DISTINCT FROM (to_jsonb(OLD) - libres) THEN
         RAISE EXCEPTION 'Una vez enviada, el broker cambia solo lo que habilitó Auditoría';
@@ -376,7 +380,8 @@ END $$ LANGUAGE plpgsql;
 CREATE TRIGGER ficha_correccion_broker BEFORE UPDATE ON fichas FOR EACH ROW EXECUTE FUNCTION correccion_del_broker();
 
 -- Alta de la Ficha por el broker: en borrador, a su nombre y solo con los datos de la carga. Lo interno
--- (observación, rechazo, pre-dictamen, firma, alta en el padrón, ARCA) arranca vacío y las fechas las pone la base.
+-- (observación, rechazo, pre-dictamen, firma, alta en el padrón, ARCA) arranca vacío, y las fechas y la ronda de
+-- firmas las pone la base.
 CREATE FUNCTION alta_del_broker() RETURNS trigger AS $$
 DECLARE carga text[] := ARRAY['id', 'numero', 'broker_id', 'plan_unidad_id', 'plan_comercial_id', 'cuit_empleador',
                               'razon_social_empleador', 'aporte_per_capita', 'obra_social_actual', 'ddjj_observaciones'];
@@ -388,7 +393,7 @@ BEGIN
      OR NEW.observacion_permisos <> '{}' OR NEW.correccion_partes <> '{}'
      -- todo lo demás, vacío
      OR jsonb_strip_nulls(to_jsonb(NEW) - carga - ARRAY['estado', 'estado_desde', 'creado_en', 'arca_autogestion',
-                          'avisar_cambio_clave', 'observacion_permisos', 'correccion_partes']) <> '{}' THEN
+                          'avisar_cambio_clave', 'observacion_permisos', 'correccion_partes', 'firmas_ronda']) <> '{}' THEN
     RAISE EXCEPTION 'El broker crea la Ficha en borrador, a su nombre y solo con los datos de la carga';
   END IF;
   RETURN NEW;
@@ -458,6 +463,10 @@ BEGIN
     -- Quitar un integrante se lleva sus respuestas, también las del afiliado (integrante_del_broker ya lo controló):
     -- en cascada o en la misma sentencia que lo quita. Si el integrante sigue en la base, pasa por los controles de abajo
     IF TG_OP = 'DELETE' AND NOT integrante_existe(integ) THEN
+      RETURN OLD;
+    END IF;
+    -- Las del afiliado las borra solo la base, al anular las firmas (ficha_ronda_firmas, 1.7): a mano no pasan
+    IF TG_OP = 'DELETE' AND OLD.origen = 'afiliado' AND pg_trigger_depth() > 1 THEN
       RETURN OLD;
     END IF;
     IF TG_OP = 'UPDATE' AND NEW.integrante_id IS DISTINCT FROM OLD.integrante_id THEN
@@ -719,7 +728,8 @@ CREATE TYPE tipo_firma AS ENUM ('afiliado', 'auditora', 'medico', 'override');
 CREATE TABLE firmas_ficha (
   id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   ficha_id        uuid NOT NULL REFERENCES fichas ON DELETE RESTRICT,
-  orden           int  NOT NULL,                     -- 1, 2, 3 (el Plan Único no tiene firma del afiliado)
+  ronda           int  NOT NULL,                     -- la ronda vigente de la Ficha al firmar: la pone la base
+  orden           int  NOT NULL,                     -- 1, 2, 3 en su ronda (el Plan Único no tiene firma del afiliado)
   tipo            tipo_firma NOT NULL,
   hash_documento  char(64) NOT NULL,                 -- SHA-256 del documento canónico de la Ficha
   hash_evidencia  char(64) NOT NULL,                 -- SHA-256 de la evidencia canonizada (abajo)
@@ -733,7 +743,7 @@ CREATE TABLE firmas_ficha (
   firmante_id     uuid REFERENCES usuarios,          -- NULL solo para el afiliado
   firmante_nombre text NOT NULL,                     -- override: 'Diego Andrés Romano'
   evidencia       jsonb NOT NULL,
-  UNIQUE (ficha_id, orden)
+  UNIQUE (ficha_id, ronda, orden)
 );
 
 -- Append-only: una firma no se edita ni se borra (la misma función protege la lista negra y el audit log)
@@ -743,15 +753,20 @@ CREATE TRIGGER firmas_inmutables BEFORE UPDATE OR DELETE ON firmas_ficha
   FOR EACH ROW EXECUTE FUNCTION solo_agregar();
 CREATE TRIGGER firmas_sin_vaciar BEFORE TRUNCATE ON firmas_ficha FOR EACH STATEMENT EXECUTE FUNCTION sin_vaciar();
 
--- Encadenado, orden por plan, auditora y médico con su rol, override solo del Administrador Principal
+-- Encadenado, orden por plan, auditora y médico con su rol, override solo del Administrador Principal. Cuenta solo
+-- la ronda vigente de la Ficha, que la base le pone a cada firma: después de anular las firmas, la cadena nueva
+-- empieza de cero (orden 1, encadenada con '000…0'), como eslabon() en el núcleo.
 CREATE FUNCTION validar_firma() RETURNS trigger AS $$
 DECLARE
-  p planes_unidad; e estado_ficha; ant char(64); n int; esperado tipo_firma; r rol_usuario;
+  f fichas; p planes_unidad; ant char(64); n int; esperado tipo_firma; r rol_usuario;
 BEGIN
-  SELECT pu.* INTO p FROM fichas f JOIN planes_unidad pu ON pu.id = f.plan_unidad_id WHERE f.id = NEW.ficha_id;
-  SELECT estado INTO e FROM fichas WHERE id = NEW.ficha_id;
-  SELECT hash_eslabon INTO ant FROM firmas_ficha WHERE ficha_id = NEW.ficha_id ORDER BY orden DESC LIMIT 1;
-  SELECT count(*) INTO n FROM firmas_ficha WHERE ficha_id = NEW.ficha_id;
+  -- Primero la Ficha: una anulación al mismo tiempo espera a esta firma, o esta firma ya cae en la ronda nueva
+  PERFORM 1 FROM fichas WHERE id = NEW.ficha_id FOR NO KEY UPDATE;
+  SELECT * INTO f FROM fichas WHERE id = NEW.ficha_id;
+  SELECT * INTO p FROM planes_unidad WHERE id = f.plan_unidad_id;
+  NEW.ronda := f.firmas_ronda;
+  SELECT hash_eslabon INTO ant FROM firmas_ficha WHERE ficha_id = NEW.ficha_id AND ronda = NEW.ronda ORDER BY orden DESC LIMIT 1;
+  SELECT count(*) INTO n FROM firmas_ficha WHERE ficha_id = NEW.ficha_id AND ronda = NEW.ronda;
   IF NEW.orden <> n + 1 THEN RAISE EXCEPTION 'La firma % va en el lugar %', NEW.tipo, n + 1; END IF;
   IF NEW.hash_anterior <> coalesce(ant, repeat('0', 64)) THEN RAISE EXCEPTION 'La firma no encadena con la anterior'; END IF;
 
@@ -766,7 +781,7 @@ BEGIN
   IF NEW.tipo = 'medico'   AND r IS DISTINCT FROM 'medico'  THEN RAISE EXCEPTION 'La aprobación es del Médico Auditor'; END IF;
   IF NEW.tipo = 'override' THEN
     IF r IS DISTINCT FROM 'admin' THEN RAISE EXCEPTION 'El override lo hace solo el Administrador Principal'; END IF;
-    IF e <> 'firma_medico' THEN RAISE EXCEPTION 'El override reemplaza la aprobación del Médico Auditor'; END IF;
+    IF f.estado <> 'firma_medico' THEN RAISE EXCEPTION 'El override reemplaza la aprobación del Médico Auditor'; END IF;
     IF NEW.firmante_nombre <> (SELECT nombre FROM usuarios WHERE id = NEW.firmante_id) THEN
       RAISE EXCEPTION 'El hash del override va a nombre del Administrador Principal';
     END IF;
@@ -777,6 +792,90 @@ BEGIN
   RETURN NEW;
 END $$ LANGUAGE plpgsql;
 CREATE TRIGGER firmas_validas BEFORE INSERT ON firmas_ficha FOR EACH ROW EXECUTE FUNCTION validar_firma();
+
+-- Volver a firmar (anularFirmas en el núcleo). Las firmas no se borran: la ronda vigente de la Ficha sube de a una
+-- (UPDATE fichas SET firmas_ronda = firmas_ronda + 1) y la cadena nueva empieza de cero. Cada anulación queda anotada
+-- con quién (quien_opera, 1.8), cuándo y por qué. La anota solo la base, y no se cambia ni se borra.
+CREATE TABLE firmas_anuladas (
+  ficha_id   uuid NOT NULL REFERENCES fichas,
+  ronda      int  NOT NULL,                          -- la ronda que se anuló
+  firmas     int  NOT NULL CHECK (firmas > 0),       -- cuántas firmas tenía
+  por_id     uuid NOT NULL REFERENCES usuarios,
+  por_nombre text NOT NULL,
+  por_rol    text NOT NULL,
+  en         timestamptz NOT NULL DEFAULT now(),
+  motivo     text NOT NULL CHECK (length(motivo) >= 5),
+  PRIMARY KEY (ficha_id, ronda)
+);
+CREATE TRIGGER anuladas_inmutables BEFORE UPDATE OR DELETE ON firmas_anuladas
+  FOR EACH ROW EXECUTE FUNCTION solo_agregar();
+CREATE TRIGGER anuladas_solo_la_base BEFORE INSERT ON firmas_anuladas FOR EACH ROW EXECUTE FUNCTION solo_la_base();
+CREATE TRIGGER anuladas_sin_vaciar BEFORE TRUNCATE ON firmas_anuladas FOR EACH STATEMENT EXECUTE FUNCTION sin_vaciar();
+
+-- Quién anula, como en el núcleo. El broker de la Ficha, solo al reenviarla observada, aunque la cadena tenga
+-- override (el servidor lo pide cuando cambió lo firmado: destinoReenvio). La auditora, el Médico Auditor o Dirección,
+-- en las etapas de firma y en el Estado 4 («Reiniciar firmas»); si la cadena tiene override, solo Dirección. Y
+-- Dirección, al reenviar una observada. Siempre con motivo (app.detalle), y nunca en un borrador ni en una Ficha
+-- cerrada. Al anular, la base borra lo que dependía de las firmas: la aclaración y las respuestas del afiliado (lo que
+-- declaró queda en la DDJJ firmada del legajo). En el alta, la ronda es 1. Corre como dueña de las tablas: cuenta las
+-- firmas también con un broker, que no las lee (1.9).
+CREATE FUNCTION ronda_de_firmas() RETURNS trigger AS $$
+DECLARE
+  r      text := coalesce(current_setting('app.usuario_rol', true), '');
+  motivo text := btrim(current_setting('app.detalle', true));
+  n int; con_override boolean; q record;
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    NEW.firmas_ronda := 1;
+    RETURN NEW;
+  END IF;
+  IF NEW.firmas_ronda IS NOT DISTINCT FROM OLD.firmas_ronda THEN
+    RETURN NEW;
+  END IF;
+  IF NEW.firmas_ronda IS DISTINCT FROM OLD.firmas_ronda + 1 THEN
+    RAISE EXCEPTION 'La ronda de firmas sube de a una: de % a %', OLD.firmas_ronda, OLD.firmas_ronda + 1;
+  END IF;
+  IF OLD.estado IN ('borrador', 'aprobada', 'rechazada', 'desistida') THEN
+    RAISE EXCEPTION 'Las firmas de una Ficha en % no se anulan', OLD.estado;
+  END IF;
+  -- Se anulan para volver a firmar, como en el núcleo: la Ficha no se cierra en el mismo cambio
+  IF NEW.estado IN ('borrador', 'aprobada', 'rechazada', 'desistida') THEN
+    RAISE EXCEPTION 'Las firmas se anulan para volver a firmar: la Ficha no pasa a % en el mismo cambio', NEW.estado;
+  END IF;
+  SELECT count(*), coalesce(bool_or(tipo = 'override'), false) INTO n, con_override
+    FROM firmas_ficha WHERE ficha_id = OLD.id AND ronda = OLD.firmas_ronda;
+  IF n = 0 THEN
+    RAISE EXCEPTION 'La Ficha % no tiene firmas vigentes para anular', OLD.numero;
+  END IF;
+  IF es_broker() THEN
+    -- Que la Ficha es suya ya lo controló ficha_correccion_broker
+    IF NOT (OLD.estado = 'observada' AND NEW.estado = 'enviada') THEN
+      RAISE EXCEPTION 'El broker anula las firmas solo al reenviar su Ficha observada';
+    END IF;
+  ELSIF r NOT IN ('auditor', 'medico', 'admin') THEN
+    RAISE EXCEPTION 'Las firmas las anulan la auditora, el Médico Auditor o Dirección; el broker, solo al reenviar';
+  ELSIF OLD.estado = 'observada' THEN
+    IF r <> 'admin' OR NEW.estado = 'observada' THEN
+      RAISE EXCEPTION 'De una Ficha observada, las firmas se anulan solo al reenviarla: el broker o Dirección';
+    END IF;
+  ELSIF OLD.estado NOT IN ('firma_afiliado', 'firma_auditora', 'firma_medico', 'traspaso', 'por_aprobar') THEN
+    RAISE EXCEPTION 'Las firmas se reinician en las etapas de firma o en el Estado 4, no en %', OLD.estado;
+  ELSIF con_override AND r <> 'admin' THEN
+    RAISE EXCEPTION 'La cadena tiene override: las firmas las reinicia solo el Administrador Principal';
+  END IF;
+  IF motivo IS NULL OR length(motivo) < 5 THEN
+    RAISE EXCEPTION 'Anular las firmas lleva un motivo de 5 caracteres o más (app.detalle)';
+  END IF;
+  SELECT * INTO q FROM quien_opera();
+  INSERT INTO firmas_anuladas (ficha_id, ronda, firmas, por_id, por_nombre, por_rol, motivo)
+  VALUES (OLD.id, OLD.firmas_ronda, n, q.por_id, q.por_nombre, q.por_rol, motivo);
+  NEW.ddjj_aclaracion := NULL;
+  DELETE FROM ddjj_respuestas d USING integrantes i
+   WHERE i.id = d.integrante_id AND i.ficha_id = OLD.id AND d.origen = 'afiliado';
+  RETURN NEW;
+END $$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp;
+-- Corre después de ficha_correccion_broker (los triggers van por orden alfabético), que ya controló al broker
+CREATE TRIGGER ficha_ronda_firmas BEFORE INSERT OR UPDATE ON fichas FOR EACH ROW EXECUTE FUNCTION ronda_de_firmas();
 
 -- Desplegable obligatorio de Observada y Rechazada. Lo edita solo el Administrador Principal.
 -- No se borran: se desactivan (las Fichas viejas siguen mostrando su motivo).
@@ -863,8 +962,8 @@ CREATE TABLE transiciones (
   ficha_id uuid NOT NULL REFERENCES fichas,
   de       estado_ficha,
   a        estado_ficha NOT NULL,
-  por_id   uuid REFERENCES usuarios,                -- NULL: el afiliado (firma pública) o el sistema
-  por_nombre text NOT NULL,
+  por_id   uuid REFERENCES usuarios,                -- NULL: el sistema (la firma pública del afiliado, la IA, los procesos)
+  por_nombre text NOT NULL,                         -- el nombre y el rol los pone la base (quien_opera, abajo)
   por_rol  text NOT NULL,
   en       timestamptz NOT NULL DEFAULT now(),
   detalle  text
@@ -875,13 +974,42 @@ CREATE TRIGGER transiciones_inmutables BEFORE UPDATE OR DELETE ON transiciones
 -- la tabla: el usuario de la aplicación no escribe el audit log
 CREATE TRIGGER transiciones_solo_la_base BEFORE INSERT ON transiciones FOR EACH ROW EXECUTE FUNCTION solo_la_base();
 CREATE TRIGGER transiciones_sin_vaciar BEFORE TRUNCATE ON transiciones FOR EACH STATEMENT EXECUTE FUNCTION sin_vaciar();
-CREATE FUNCTION registrar_transicion() RETURNS trigger AS $$
+-- Quién opera, para lo que anota la base: el audit log, las firmas anuladas (1.7) y quién liquidó una comisión
+-- (1.11). Con usuario, el nombre y el rol salen de usuarios, como quienDe() en el núcleo: el usuario tiene que existir,
+-- estar activo y operar con su rol; si no, la sesión no coincide y la base cierra. Sin usuario opera solo 'sistema' (la
+-- firma pública del afiliado, la IA y los procesos de fondo), con el nombre que manda el pedido (app.usuario_nombre).
+CREATE FUNCTION quien_opera(OUT por_id uuid, OUT por_nombre text, OUT por_rol text) AS $$
+DECLARE u usuarios;
 BEGIN
+  por_id  := nullif(current_setting('app.usuario_id', true), '')::uuid;
+  por_rol := coalesce(current_setting('app.usuario_rol', true), '');
+  IF por_id IS NULL THEN
+    IF por_rol <> 'sistema' THEN
+      RAISE EXCEPTION 'Sin usuario en la sesión opera solo el sistema, no %', coalesce(nullif(por_rol, ''), 'un pedido sin rol');
+    END IF;
+    por_nombre := nullif(btrim(current_setting('app.usuario_nombre', true)), '');
+    IF por_nombre IS NULL THEN
+      RAISE EXCEPTION 'Falta el nombre de quien opera sin usuario (app.usuario_nombre)';
+    END IF;
+    RETURN;
+  END IF;
+  SELECT * INTO u FROM usuarios WHERE id = por_id;
+  IF u.id IS NULL OR NOT u.activo THEN
+    RAISE EXCEPTION 'El usuario de la sesión no existe o no está activo';
+  END IF;
+  IF u.rol::text <> por_rol THEN
+    RAISE EXCEPTION 'La sesión no coincide: el pedido opera como «%» y el usuario es %', por_rol, u.rol;
+  END IF;
+  por_nombre := u.nombre;
+END $$ LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public, pg_temp;
+REVOKE EXECUTE ON FUNCTION quien_opera() FROM PUBLIC;   -- la llaman funciones de la base que corren como dueñas (1.9)
+CREATE FUNCTION registrar_transicion() RETURNS trigger AS $$
+DECLARE q record;
+BEGIN
+  SELECT * INTO q FROM quien_opera();
   NEW.estado_desde := now();
   INSERT INTO transiciones (ficha_id, de, a, por_id, por_nombre, por_rol, detalle)
-  VALUES (NEW.id, OLD.estado, NEW.estado, nullif(current_setting('app.usuario_id', true), '')::uuid,
-          current_setting('app.usuario_nombre', true), current_setting('app.usuario_rol', true),
-          current_setting('app.detalle', true));
+  VALUES (NEW.id, OLD.estado, NEW.estado, q.por_id, q.por_nombre, q.por_rol, current_setting('app.detalle', true));
   PERFORM pg_notify('ficha_estado', json_build_object('ficha', NEW.id, 'broker', NEW.broker_id, 'estado', NEW.estado)::text);
   RETURN NEW;
 END $$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp;
@@ -903,11 +1031,11 @@ CREATE VIEW fichas_demoradas WITH (security_invoker = true) AS
   FROM fichas f JOIN sla_estados s ON s.estado = f.estado
   WHERE now() > f.estado_desde + make_interval(hours => s.horas);
 
--- Quién opera lo dice cada pedido (SET LOCAL app.usuario_rol, app.usuario_id y app.usuario_nombre, que va al audit
--- log). Los poderes del equipo los dan solo sus roles y 'sistema' (la firma pública del afiliado, la IA y los procesos
--- de fondo). Cualquier otro valor, vacío o sin definir (una conexión del pool que quedó sin rol, un error de tipeo,
--- un rol de otro módulo) cuenta como broker, y sin usuario no es dueño de ninguna Ficha: si el código se equivoca,
--- la base cierra.
+-- Quién opera lo dice cada pedido (SET LOCAL app.usuario_rol y app.usuario_id; sin usuario, el sistema manda también
+-- app.usuario_nombre, que va al audit log: quien_opera, 1.8). Los poderes del equipo los dan solo sus roles y 'sistema'
+-- (la firma pública del afiliado, la IA y los procesos de fondo). Cualquier otro valor, vacío o sin definir (una
+-- conexión del pool que quedó sin rol, un error de tipeo, un rol de otro módulo) cuenta como broker, y sin usuario no
+-- es dueño de ninguna Ficha: si el código se equivoca, la base cierra.
 CREATE FUNCTION es_equipo() RETURNS boolean LANGUAGE sql STABLE AS $$
   SELECT coalesce(current_setting('app.usuario_rol', true), '') IN ('admin', 'comercial', 'auditor', 'medico', 'sistema') $$;
 CREATE FUNCTION es_broker() RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT NOT es_equipo() $$;
@@ -941,11 +1069,13 @@ CREATE POLICY claves_internas ON arca_claves FOR ALL
   USING (NOT es_broker());
 CREATE POLICY claves_del_broker ON arca_claves FOR INSERT
   WITH CHECK (EXISTS (SELECT 1 FROM fichas f WHERE f.id = ficha_id AND f.broker_id = yo()));
--- Lo interno no lo ve: la lista negra, las firmas y su evidencia, las lecturas de la IA, quién cambió el aporte
--- mínimo y las consultas de la clave. Los controles que los leen corren como dueños de las tablas (bloquear_lista_negra,
--- aporte_minimo, clave_guardada). Del audit log ve solo el de sus Fichas (el servidor le muestra el paso y la hora).
+-- Lo interno no lo ve: la lista negra, las firmas y su evidencia, las firmas anuladas, las lecturas de la IA, quién
+-- cambió el aporte mínimo y las consultas de la clave. Los controles que los leen corren como dueños de las tablas
+-- (bloquear_lista_negra, aporte_minimo, clave_guardada, ronda_de_firmas). Del audit log ve solo el de sus Fichas (el
+-- servidor le muestra el paso y la hora).
 ALTER TABLE lista_negra             ENABLE ROW LEVEL SECURITY;
 ALTER TABLE firmas_ficha            ENABLE ROW LEVEL SECURITY;
+ALTER TABLE firmas_anuladas         ENABLE ROW LEVEL SECURITY;
 ALTER TABLE lecturas_ia             ENABLE ROW LEVEL SECURITY;
 ALTER TABLE parametros_ventas       ENABLE ROW LEVEL SECURITY;
 ALTER TABLE aporte_minimo_historial ENABLE ROW LEVEL SECURITY;
@@ -953,6 +1083,7 @@ ALTER TABLE arca_consultas          ENABLE ROW LEVEL SECURITY;
 ALTER TABLE transiciones            ENABLE ROW LEVEL SECURITY;
 CREATE POLICY lista_negra_interna ON lista_negra             USING (NOT es_broker());
 CREATE POLICY firmas_internas     ON firmas_ficha            USING (NOT es_broker());
+CREATE POLICY anuladas_internas   ON firmas_anuladas         USING (NOT es_broker());
 CREATE POLICY lecturas_internas   ON lecturas_ia             USING (NOT es_broker());
 CREATE POLICY parametros_internos ON parametros_ventas       USING (NOT es_broker());
 CREATE POLICY historial_interno   ON aporte_minimo_historial USING (NOT es_broker());
@@ -963,7 +1094,8 @@ CREATE POLICY transiciones_ver ON transiciones FOR SELECT     -- las escribe sol
 -- 2) El rol del broker no toca las tablas internas: lee solo vistas recortadas.
 --    Las vistas corren con los permisos de su dueño, por eso el filtro por broker va adentro.
 CREATE ROLE rol_broker NOLOGIN;
-REVOKE ALL ON fichas, integrantes, ddjj_respuestas, documentos, lecturas_ia, firmas_ficha, lista_negra, arca_claves FROM rol_broker;
+REVOKE ALL ON fichas, integrantes, ddjj_respuestas, documentos, lecturas_ia, firmas_ficha, firmas_anuladas, lista_negra,
+  arca_claves FROM rol_broker;
 
 CREATE VIEW fichas_broker WITH (security_barrier) AS          -- sin pre-dictamen, override ni dictamen médico
   SELECT id, numero, plan_unidad_id, estado, estado_desde, arca_autogestion, observacion_motivo_id,
@@ -978,7 +1110,7 @@ GRANT SELECT ON fichas_broker, documentos_broker, aporte_minimo_vigente TO rol_b
 -- 3) Lo que anotan el equipo y la base, el broker no lo escribe nunca, ni en sus Fichas. Vale también sin las
 --    políticas (el dueño de las tablas con app.usuario_rol de broker). Pasa lo que hacen los triggers de la base
 --    (pg_trigger_depth() > 1), como el borrado en cascada de la lectura de un documento que quitó de su borrador.
---    Los argumentos son roles de otros módulos que también escriben la tabla (Contable, en las comisiones, 1.11).
+--    Los argumentos son roles de otros módulos que también escriben la tabla (Contable, que liquida las comisiones, 1.11).
 CREATE FUNCTION nada_del_broker() RETURNS trigger AS $$
 BEGIN
   IF es_broker() AND pg_trigger_depth() < 2
@@ -1041,8 +1173,7 @@ CREATE TABLE mensajes (
   texto     text,
   adjunto   jsonb,                                   -- {id, nombre, mime, tamano, sha256, duracion}
   ficha     jsonb,                                   -- solo 'bot': {fichaId, numero, afiliado, cuit, estado:{id,etiqueta,color}, motivo, comentario}
-  borrado   boolean NOT NULL DEFAULT false,
-  creado_en timestamptz NOT NULL DEFAULT now(),
+  creado_en timestamptz NOT NULL DEFAULT now(),      -- lo pone la base (chat_inmutable, abajo)
   UNIQUE (sala_id, seq),
   CHECK ((tipo = 'bot') = (autor_id IS NULL)),
   CHECK (tipo <> 'bot' OR (ficha ? 'afiliado' AND ficha ? 'cuit' AND ficha ? 'estado'))
@@ -1053,8 +1184,9 @@ CREATE TABLE presencia_usuarios (
   manual     boolean NOT NULL DEFAULT false,         -- «No molestar» elegido a mano
   visto_en   timestamptz
 );
--- Del chat participa todo el personal. Un broker (o una sesión sin un rol del personal) lee solo su canal, escribe
--- ahí a su nombre (nunca como el bot ni como el sistema), edita solo lo suyo y no borra; de los integrantes ve su fila
+-- Del chat participa todo el personal. Un broker (o una sesión sin un rol del personal) lee solo su canal y escribe
+-- ahí a su nombre (nunca como el bot ni como el sistema); de los integrantes ve su fila. Los mensajes no se editan ni
+-- se borran, para nadie (chat_inmutable, abajo)
 CREATE FUNCTION es_personal() RETURNS boolean LANGUAGE sql STABLE AS $$
   SELECT coalesce(current_setting('app.usuario_rol', true), '') IN ('admin', 'comercial', 'auditor', 'medico', 'contable',
          'rrhh', 'prestaciones', 'legales', 'telemedico', 'consulta', 'sistema') $$;
@@ -1065,14 +1197,23 @@ CREATE POLICY mensajes_ver ON mensajes FOR SELECT
 CREATE POLICY mensajes_escribir ON mensajes FOR INSERT
   WITH CHECK (es_personal() OR (autor_id = yo() AND tipo NOT IN ('bot', 'sistema')
               AND EXISTS (SELECT 1 FROM salas_chat s WHERE s.id = sala_id AND s.broker_id = yo())));
-CREATE POLICY mensajes_editar ON mensajes FOR UPDATE
-  USING (es_personal() OR autor_id = yo())
-  WITH CHECK (es_personal() OR (autor_id = yo() AND tipo NOT IN ('bot', 'sistema')
-              AND EXISTS (SELECT 1 FROM salas_chat s WHERE s.id = sala_id AND s.broker_id = yo())));
-CREATE POLICY mensajes_borrar ON mensajes FOR DELETE USING (es_personal());
 CREATE POLICY miembros_propios ON sala_miembros USING (es_personal() OR usuario_id = yo());
 CREATE TRIGGER mensajes_sin_vaciar BEFORE TRUNCATE ON mensajes      FOR EACH STATEMENT EXECUTE FUNCTION sin_vaciar();
 CREATE TRIGGER miembros_sin_vaciar BEFORE TRUNCATE ON sala_miembros FOR EACH STATEMENT EXECUTE FUNCTION sin_vaciar();
+
+-- El chat es inmutable, como en el servidor: ningún mensaje se edita ni se borra, para nadie (su autor, el equipo,
+-- el bot ni el dueño de las tablas). Frena por sentencia, así falla también cuando las políticas no dejan ver ninguna
+-- fila (por eso no hay políticas de UPDATE ni de DELETE). La fecha la pone la base, mande lo que mande quien escribe.
+CREATE FUNCTION chat_inmutable() RETURNS trigger AS $$
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    NEW.creado_en := now();
+    RETURN NEW;
+  END IF;
+  RAISE EXCEPTION 'Los mensajes del chat no se editan ni se borran';
+END $$ LANGUAGE plpgsql;
+CREATE TRIGGER mensajes_con_fecha  BEFORE INSERT ON mensajes FOR EACH ROW EXECUTE FUNCTION chat_inmutable();
+CREATE TRIGGER mensajes_inmutables BEFORE UPDATE OR DELETE ON mensajes FOR EACH STATEMENT EXECUTE FUNCTION chat_inmutable();
 
 -- Email y WhatsApp al afiliado: contrato + DDJJ, código de firma, QR de ARCA
 CREATE TABLE envios (
@@ -1104,7 +1245,10 @@ CREATE TABLE comisiones (
                CHECK (periodo ~ '^\d{4}-(0[1-9]|1[0-2])$'),   -- el mes del alta, como comisionDe en el núcleo
   broker_id uuid NOT NULL REFERENCES usuarios,
   capitas int NOT NULL, base numeric(12,2) NOT NULL, monto numeric(12,2) NOT NULL,
-  estado text NOT NULL DEFAULT 'pendiente'                     -- cola de liquidación
+  estado text NOT NULL DEFAULT 'pendiente'                     -- cola de liquidación (abajo)
+         CHECK (estado IN ('pendiente', 'liquidada', 'pagada')),
+  liquidada_en  timestamptz,                                    -- cuándo y quién la liquidó: los anota la base
+  liquidada_por uuid REFERENCES usuarios
 );
 -- El número de la Ficha y su modalidad los copia la base al crear la comisión, y no se cambian: Contable trabaja la
 -- cola sin leer las Fichas, que no ve (1.9)
@@ -1121,8 +1265,53 @@ BEGIN
 END $$ LANGUAGE plpgsql;
 CREATE TRIGGER comisiones_con_la_ficha BEFORE INSERT OR UPDATE ON comisiones
   FOR EACH ROW EXECUTE FUNCTION comision_de_la_ficha();
--- Es interno: el broker no lo escribe (ni con el dueño de las tablas) y ve solo sus comisiones. La cola de
--- liquidación la trabaja también Contable (finanzas), y Consulta la lee, sin cambiarla (como en el núcleo)
+-- La comisión la crea la aprobación de la Ficha (el consumidor 'comisiones' de ficha.aprobada, que corre como
+-- 'sistema'): una por Ficha, y solo si está aprobada. La pantalla de Comisiones solo liquida: Contable y Dirección
+-- pasan el estado de a un paso, de pendiente a liquidada y de liquidada a pagada, y la base anota cuándo y quién la
+-- liquidó (quien_opera, 1.8). Nada más cambia (el número y la modalidad los mantiene comision_de_la_ficha), y no se
+-- borra. Corre después de comisiones_con_la_ficha y de comisiones_sin_broker (los triggers van por orden alfabético).
+CREATE FUNCTION validar_comision() RETURNS trigger AS $$
+DECLARE r text := coalesce(current_setting('app.usuario_rol', true), '');
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    RAISE EXCEPTION 'Las comisiones no se borran';
+  END IF;
+  IF TG_OP = 'INSERT' THEN
+    IF r <> 'sistema' THEN
+      RAISE EXCEPTION 'Las comisiones las crea la aprobación de la Ficha (el sistema), no %', coalesce(nullif(r, ''), 'un pedido sin rol');
+    END IF;
+    -- Primero la Ficha: si alguien la está cambiando de estado, espera y la ve como queda
+    PERFORM 1 FROM fichas WHERE id = NEW.ficha_id AND estado = 'aprobada' FOR NO KEY UPDATE;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'La comisión es de una Ficha aprobada';
+    END IF;
+    NEW.estado        := 'pendiente';
+    NEW.liquidada_en  := NULL;
+    NEW.liquidada_por := NULL;
+    RETURN NEW;
+  END IF;
+  IF r NOT IN ('contable', 'admin') THEN
+    RAISE EXCEPTION 'Las comisiones las liquidan solo Contable y Dirección';
+  END IF;
+  IF (to_jsonb(NEW) - ARRAY['estado', 'liquidada_en', 'liquidada_por'])
+     IS DISTINCT FROM (to_jsonb(OLD) - ARRAY['estado', 'liquidada_en', 'liquidada_por']) THEN
+    RAISE EXCEPTION 'De una comisión cambia solo el estado';
+  END IF;
+  IF NEW.estado = OLD.estado OR (OLD.estado = 'liquidada' AND NEW.estado = 'pagada') THEN
+    NEW.liquidada_en  := OLD.liquidada_en;
+    NEW.liquidada_por := OLD.liquidada_por;
+  ELSIF OLD.estado = 'pendiente' AND NEW.estado = 'liquidada' THEN
+    NEW.liquidada_en  := now();
+    NEW.liquidada_por := (SELECT q.por_id FROM quien_opera() q);
+  ELSE
+    RAISE EXCEPTION 'La comisión avanza de a un paso, de pendiente a liquidada y a pagada: no de % a %', OLD.estado, NEW.estado;
+  END IF;
+  RETURN NEW;
+END $$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp;
+CREATE TRIGGER comisiones_validas BEFORE INSERT OR UPDATE OR DELETE ON comisiones
+  FOR EACH ROW EXECUTE FUNCTION validar_comision();
+-- Es interno: el broker no lo escribe (ni con el dueño de las tablas) y ve solo sus comisiones. La cola la liquidan
+-- Contable (finanzas) y Dirección, y Consulta la lee, sin cambiarla (como en el núcleo)
 ALTER TABLE envios           ENABLE ROW LEVEL SECURITY;
 ALTER TABLE eventos          ENABLE ROW LEVEL SECURITY;
 ALTER TABLE eventos_entregas ENABLE ROW LEVEL SECURITY;

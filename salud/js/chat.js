@@ -395,8 +395,7 @@
       const d = conFoto(leer() || db(), f);
       const out = Object.assign({}, ev);
       if (ev.convId) { const c = d.convs[ev.convId]; if (c) out.conv = resumen(d, c); else if (ev.t !== 'conversacion-eliminada') return; }
-      if (ev.t === 'borrado' && out.conv) out.resumen = out.conv;
-      if (ev.t === 'borrado' || ev.t === 'leido' || ev.t === 'escribiendo') out.conv = ev.convId;
+      if (ev.t === 'leido' || ev.t === 'escribiendo') out.conv = ev.convId;
       if (ev.t === 'mensaje' && ev.tmpDe !== yo.id) delete out.tmp;
       if (ev.convId && d.convs[ev.convId] && !visible(d.convs[ev.convId])) return;
       if (esBrokerYo && ev.t === 'mensaje') out.mensaje = vistaMsj(ev.mensaje);
@@ -564,18 +563,8 @@
             if (conv) canal && canal.postMessage({ tipo: 'evento', ev: { t: 'escribiendo', convId: conv.id, userId: yo.id }, miembros: conv.miembros.map((x) => x.userId).filter((x) => x !== yo.id), foto: foto(d, conv.id) });
             return true;
           }
-          if (m.t === 'borrar') {
-            const d = db(); const conv = d.convs[m.conv];
-            const msg = conv && (d.mensajes[conv.id] || []).find((x) => x.id === m.id);
-            if (!msg || msg.eliminado) return true;
-            if (msg.autor !== yo.id) throw new Error('Solo podés eliminar tus propios mensajes.');
-            if (Date.now() - Date.parse(msg.fecha) > 60 * 60000) throw new Error('Solo se pueden eliminar mensajes de los últimos 60 minutos.');
-            Object.assign(msg, { eliminado: true, texto: '', adjunto: null });
-            if (conv.ultimo && conv.ultimo.seq === msg.seq) conv.ultimo = N.resumenUltimo(msg);
-            guardar(d);
-            emitir({ t: 'borrado', convId: conv.id, id: msg.id, seq: msg.seq }, conv.miembros.map((x) => x.userId), d);
-            return true;
-          }
+          // El chat es inmutable: ningún mensaje se edita ni se elimina (como en el servidor)
+          if (m.t === 'borrar') throw new Error('Los mensajes del chat no se editan ni se eliminan.');
         } catch (e) {
           setTimeout(() => h.evento({ t: 'error', mensaje: e.message, tmp: m.tmp }), 30);
         }
@@ -809,14 +798,6 @@
         E.hist.delete(m.id);
         if (E.convId === m.id) { volverALista(); if (m.motivo) ui.toast(m.motivo, 'warn'); }
         programarPintar();
-        break;
-      }
-      case 'borrado': {
-        if (m.resumen) E.convs.set(m.resumen.id, m.resumen);
-        const h = E.hist.get(m.conv);
-        const x = h && h.lista.find((y) => y.id === m.id);
-        if (x) Object.assign(x, { eliminado: true, texto: '', adjunto: null });
-        programarPintar(m.conv === E.convId);
         break;
       }
       case 'error': {
@@ -1256,10 +1237,8 @@
     const cuerpo = m.eliminado
       ? `<p class="chat-msj-texto is-eliminado">${icon('x', 'i-sm')} ${mio ? 'Eliminaste este mensaje' : 'Mensaje eliminado'}</p>`
       : `${adjuntoHtml(m.adjunto)}${m.texto ? `<p class="chat-msj-texto">${enlazar(m.texto)}</p>` : ''}`;
-    const borrable = mio && !m.eliminado && !m._estado && Date.now() - Date.parse(m.fecha) < 60 * 60000;
     return `<div class="chat-msj${mio ? ' es-mio' : ''}${seguido ? ' es-seguido' : ''}${m._estado ? ` is-${m._estado}` : ''}" data-id="${esc(m.id)}">
       ${autor}<div class="chat-msj-globo">${cuerpo}<span class="chat-msj-meta"><time datetime="${esc(m.fecha)}">${hora(m.fecha)}</time>${mio && !m.eliminado ? tildes(m, c) : ''}</span></div>
-      ${borrable ? `<button type="button" class="chat-msj-borrar" data-c="borrar" data-id="${esc(m.id)}" title="Eliminar para todos" aria-label="Eliminar mensaje">${icon('trash', 'i-sm')}</button>` : ''}
       ${m._estado === 'error' ? `<button type="button" class="chat-reintentar" data-c="reintentar" data-tmp="${esc(m.tmp)}">${icon('refresh', 'i-sm')} Reintentar</button>` : ''}
     </div>`;
   }
@@ -1733,10 +1712,6 @@
       else if (c === 'abrir-adj') bajar(b.dataset.adj, !SALUD.descargas);
       else if (c === 'reintentar') reintentar(b.dataset.tmp);
       else if (c === 'ver-ficha') { root.location.hash = `#fichas-${b.dataset.ficha}`; if (esMovil()) alternarPanel(false); }
-      else if (c === 'borrar') {
-        if (!b.classList.contains('is-confirmar')) { b.classList.add('is-confirmar'); b.title = 'Hacé clic otra vez para eliminarlo para todos'; setTimeout(() => b.classList.remove('is-confirmar'), 3500); return; }
-        E.t.enviar({ t: 'borrar', conv: E.convId, id: b.dataset.id });
-      }
     });
     R.visor.addEventListener('click', (e) => {
       const b = e.target.closest('[data-c="bajar-visor"]');

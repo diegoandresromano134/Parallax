@@ -232,13 +232,14 @@ test('chat en tiempo real: presencia, mensajes, lecturas, grupos, permisos y adj
   await wa.esperar((m) => m.t === 'conversacion-eliminada' && m.id === grupoId);
   assert.ok(fs.readdirSync(path.join(DATA, 'chat', 'eliminados')).some((f) => f.startsWith(grupoId)));
 
-  // Borrar un mensaje propio: se oculta para los dos
+  // El chat es inmutable: nadie elimina un mensaje, ni el propio recién escrito
   wa.mandar({ t: 'borrar', conv: dm, id: enviado.mensaje.id });
-  const borrado = await wl.esperar((m) => m.t === 'borrado' && m.id === enviado.mensaje.id);
-  assert.equal(borrado.conv, dm);
+  await wa.esperar((m) => m.t === 'error' && /no se editan ni se eliminan/.test(m.mensaje));
   const hist2 = await pedir(lucia, `/api/chat/conversaciones/${dm}/mensajes`);
-  assert.equal(hist2.data.mensajes[0].eliminado, true);
-  assert.equal(hist2.data.mensajes[0].texto, '');
+  const original = hist2.data.mensajes.find((x) => x.id === enviado.mensaje.id);
+  assert.ok(original && !original.eliminado, 'el mensaje sigue en el historial');
+  assert.equal(original.texto, 'Hola Lucía, ¿pudiste ver la credencial de García?');
+  assert.ok(!wl.eventos.some((m) => m.t === 'borrado'), 'nadie recibe un aviso de borrado');
 
   // Cerrar sesión corta el WebSocket y la persona pasa a rojo
   const cerrado = new Promise((r) => wl.on('close', (code) => r(code)));

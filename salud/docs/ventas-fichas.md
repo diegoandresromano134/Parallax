@@ -486,7 +486,7 @@ const internos = {
 | Génesis Híbrido | $ 8.000 por cápita + 80 % del bolsillo del primer mes | 2 cápitas, bolsillo $ 60.000 → $ 64.000 |
 | Génesis Directo | 100 % del bolsillo del primer mes | bolsillo $ 120.000 → $ 120.000 |
 
-Finanzas las liquida en *Finanzas → Comisiones de brokers*: crea una factura en *Facturas de gastos* por broker (categoría "Comisiones de venta") y se paga como cualquier gasto.
+Finanzas las liquida en *Finanzas → Comisiones de brokers*: crea una factura en *Facturas de gastos* por broker (categoría "Comisiones de venta") y se paga como cualquier gasto. Nadie crea ni borra una comisión a mano, ni le cambia el monto: el servidor solo acepta liquidarla, de a un paso (de `a_liquidar` a `liquidada`, con su factura, y de `liquidada` a `pagada`).
 
 ### 4.3 Webhook externo: esquema
 

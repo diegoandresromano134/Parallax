@@ -455,6 +455,17 @@ function applyOp(op, user) {
   if (!modelo.puedeEscribir(user.rol, op.col)) throw new Error('Tu usuario no tiene permiso para modificar estos datos.');
   if (op.col === 'documentos' && op.op !== 'update') throw new Error('Los archivos se suben y se eliminan desde su propia sección.');
   const list = db[op.col];
+  // Comisiones: las crea la aprobación de cada Ficha y no se borran. Desde acá solo se liquidan (Contable y Dirección),
+  // de a un paso: de «a liquidar» a liquidada (con su factura en Gastos) y de liquidada a pagada. Como en el esquema SQL.
+  if (op.col === 'comisiones') {
+    if (op.op !== 'update') throw new Error('Las comisiones las genera la aprobación de cada Ficha y no se borran: desde acá solo se liquidan.');
+    const c = list.find((x) => x.id === op.id);
+    const p = op.patch && typeof op.patch === 'object' ? op.patch : {};
+    const liquida = c && c.estado === 'a_liquidar' && p.estado === 'liquidada';
+    const paga = c && c.estado === 'liquidada' && p.estado === 'pagada';
+    const otros = Object.keys(p).filter((k) => !(k === 'estado' || k === 'actualizadoEn' || (liquida && (k === 'gastoId' || k === 'liquidadaEn'))));
+    if (c && ((!liquida && !paga) || otros.length)) throw new Error('De una comisión solo se registra la liquidación: de «a liquidar» a liquidada, y de liquidada a pagada.');
+  }
   // Sin la firma del Director médico no se paga: liquidaciones de prestadores y compras de medicamentos, insumos y prestaciones
   if (op.col === 'movimientos' && (op.op === 'insert' || op.op === 'update')) {
     const mov = op.op === 'insert' ? op.rec : Object.assign({}, list.find((x) => x.id === op.id) || {}, op.patch || {});

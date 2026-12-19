@@ -418,25 +418,6 @@ body.con-chat .toast-stack { bottom: 96px; }
 .chat-tilde .i { width: 15px; height: 15px; }
 .chat-tilde.is-leido { color: #4fb7ff; }
 .chat-tilde.is-error { color: var(--chat-rojo); }
-.chat-msj-borrar {
-  position: absolute;
-  top: 50%;
-  left: -32px;
-  transform: translateY(-50%);
-  width: 26px;
-  height: 26px;
-  display: grid;
-  place-items: center;
-  border: 0;
-  border-radius: 8px;
-  background: var(--surface-3);
-  color: var(--muted);
-  cursor: pointer;
-  opacity: 0;
-  transition: opacity 0.15s;
-}
-.chat-msj:hover .chat-msj-borrar, .chat-msj-borrar:focus-visible { opacity: 1; }
-.chat-msj-borrar.is-confirmar { opacity: 1; background: var(--magenta-deep); color: #fff; }
 .chat-reintentar { margin-top: 3px; padding: 2px 8px; border: 0; border-radius: 6px; background: rgba(255, 93, 108, 0.14); color: var(--chat-rojo); font: 500 11.5px var(--font-ui); cursor: pointer; display: inline-flex; gap: 4px; align-items: center; }
 
 /* Adjuntos */
@@ -550,7 +531,6 @@ body.con-chat .toast-stack { bottom: 96px; }
 @media (max-width: 640px) {
   .chat-burbuja { width: 54px; height: 54px; }
   .chat-msj { max-width: 90%; }
-  .chat-msj-borrar { opacity: 1; left: -30px; }
   .chat-adm-caras { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {

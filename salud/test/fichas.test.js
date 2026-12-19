@@ -1057,6 +1057,20 @@ test('servidor: Híbrido de punta a punta con override y Clave Fiscal tardía, D
   await pedir(admin, `/api/eventos/${ap.data.evento.id}/reintentar`, { json: {} });
   assert.equal(_db().afiliados.filter((a) => a.fichaId === id).length, 1, 'reintentar no duplica el alta');
   assert.equal(_db().comisiones.filter((x) => x.fichaId === id).length, 1);
+  // Comisiones: las crea la aprobación y no se borran. Desde la API general solo se liquidan, de a un paso
+  const opsCom = (ops) => pedir(admin, '/api/ops', { json: { ops } });
+  const comAntes = JSON.stringify(_db().comisiones);
+  assert.equal((await opsCom([{ op: 'insert', col: 'comisiones', rec: { id: 'com-trucha', fichaId: id, monto: 1, estado: 'a_liquidar' } }])).status, 400, 'nadie crea una comisión a mano');
+  assert.equal((await opsCom([{ op: 'remove', col: 'comisiones', id: com1.id }])).status, 400, 'nadie borra una comisión');
+  assert.equal((await opsCom([{ op: 'update', col: 'comisiones', id: com1.id, patch: { monto: 1 } }])).status, 400, 'el monto no se toca');
+  assert.equal((await opsCom([{ op: 'update', col: 'comisiones', id: com1.id, patch: { estado: 'pagada' } }])).status, 400, 'no se paga sin liquidar');
+  assert.equal(JSON.stringify(_db().comisiones), comAntes, 'los intentos rechazados no cambian nada');
+  const liq = await opsCom([{ op: 'update', col: 'comisiones', id: com1.id, patch: { estado: 'liquidada', gastoId: 'g-com-1', liquidadaEn: '2026-12-19', actualizadoEn: new Date().toISOString() } }]);
+  assert.equal(liq.status, 200, JSON.stringify(liq.data));
+  assert.equal((await opsCom([{ op: 'update', col: 'comisiones', id: com1.id, patch: { estado: 'a_liquidar' } }])).status, 400, 'una liquidada no vuelve atrás');
+  assert.equal((await opsCom([{ op: 'update', col: 'comisiones', id: com1.id, patch: { estado: 'pagada' } }])).status, 200, 'de liquidada a pagada');
+  assert.equal(_db().comisiones.find((x) => x.id === com1.id).estado, 'pagada');
+  assert.equal(_db().comisiones.find((x) => x.id === com1.id).monto, 8000 * 2 + 0.8 * 80000);
   // Registro de auditoría completo y avisos del bot en cada cambio
   const tr = _db().fichas[0].transiciones;
   assert.deepEqual(tr.map((x) => x.a), ['enviada', 'en_auditoria', 'observada', 'en_auditoria', 'auditoria_telefonica', 'firma_afiliado', 'firma_auditora', 'firma_medico', 'traspaso', 'clave_fiscal', 'traspaso', 'por_aprobar', 'aprobada']);

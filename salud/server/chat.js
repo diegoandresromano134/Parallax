@@ -21,8 +21,8 @@
    · Mensajes, archivos e historial: ver docs/chat-interno.md.
    · Datos en data/chat/:
        conversaciones.json   grupos y chats individuales (integrantes y roles)
-       mensajes/<conv>.jsonl historial (un renglón por mensaje; los borrados
-                             se agregan como evento, el original queda)
+       mensajes/<conv>.jsonl historial (un renglón por mensaje; solo se agrega:
+                             los mensajes no se editan ni se eliminan)
        archivos/<id>         adjuntos (imágenes, documentos, notas de voz)
        adjuntos.json         datos de cada adjunto
        lecturas.json         hasta qué mensaje leyó cada persona
@@ -103,6 +103,7 @@ function crearChat(o) {
         if (!linea.trim()) return;
         let r;
         try { r = JSON.parse(linea); } catch (e) { return; } // renglón dañado: se saltea
+        // Eliminados antes de que el chat fuera inmutable: siguen ocultos (el original queda en el archivo)
         if (r.op === 'borrar') { const m = porId.get(r.id); if (m) Object.assign(m, { eliminado: true, eliminadoEn: r.fecha }); return; }
         porId.set(r.id, r);
         lista.push(r);
@@ -375,7 +376,8 @@ function crearChat(o) {
           aMiembros(conv, (dest) => (dest === user.id ? null : { t: 'escribiendo', conv: conv.id, userId: esBrokerId(dest) ? nucleo.autorParaBroker(user.id, dest) : user.id }));
           return;
         }
-        case 'borrar': return borrarMensaje(user, m);
+        // El chat es inmutable: ningún mensaje se edita ni se elimina, ni el propio (como en el esquema SQL)
+        case 'borrar': throw err(403, 'Los mensajes del chat no se editan ni se eliminan.');
         default: return;
       }
     } catch (e) {
@@ -440,22 +442,6 @@ function crearChat(o) {
     conv.miembros.forEach((x) => { if (x.userId !== conv.brokerId && leidoPor(x.userId, conv.id) >= antes) marcarLeido(x.userId, conv, msg.seq); });
     aMiembros(conv, (dest) => ({ t: 'mensaje', mensaje: vistaMensaje(msg, dest), conv: resumen(conv, dest) }));
     return msg;
-  }
-
-  const BORRAR_MIN = 60;
-  function borrarMensaje(user, m) {
-    const conv = convs.get(String(m.conv || ''));
-    if (!accesible(conv, user.id)) throw err(404, 'La conversación no existe.');
-    const msg = leerHistorial(conv.id).find((x) => x.id === m.id);
-    if (!msg || msg.eliminado) return;
-    if (msg.autor !== user.id) throw err(403, 'Solo podés eliminar tus propios mensajes.');
-    if (Date.now() - Date.parse(msg.fecha) > BORRAR_MIN * 60000) throw err(400, `Solo se pueden eliminar mensajes de los últimos ${BORRAR_MIN} minutos.`);
-    const fecha = new Date().toISOString();
-    fs.appendFileSync(archivoMensajes(conv.id), `${JSON.stringify({ op: 'borrar', id: msg.id, por: user.id, fecha })}\n`);
-    Object.assign(msg, { eliminado: true, eliminadoEn: fecha });
-    if (msg.adjunto) { const a = adjuntos.get(msg.adjunto.id); if (a) { a.eliminado = true; guardarAdjuntos(); } }
-    if (conv.ultimo && conv.ultimo.seq === msg.seq) { conv.ultimo = nucleo.resumenUltimo(publico(msg)); guardarConvs(); }
-    aMiembros(conv, (uidM) => ({ t: 'borrado', conv: conv.id, id: msg.id, seq: msg.seq, resumen: resumen(conv, uidM) }));
   }
 
   /* ---------- Conexión WebSocket ---------- */
