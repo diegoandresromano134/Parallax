@@ -12,6 +12,36 @@
   const esc = h.esc;
   SALUD.forms = SALUD.forms || {};
   const L = modelo.LISTAS;
+  const IMP = SALUD.afiliadosImportar;
+  const P = SALUD.padron;
+  const veImportador = () => !!(IMP && P && P.veImportador(datos.rol));
+  /** Convenio corporativo. En los afiliados que vienen de una Ficha, «empresa» guarda la unidad de negocio: no son convenios. */
+  const convenio = (a) => (a.empresa && a.origen !== 'ficha' ? a.empresa : '');
+  /** Afiliados que tocó un lote del padrón ARCA/SSS (altas, bajas y los que continúan). */
+  function afiliadosDelLote(loteId) {
+    const l = datos.all('importacionesPadron').find((x) => x.id === loteId);
+    if (!l) return null;
+    const aplica = (f) => f.afiliadoId && (f.clase === 'alta' || (f.clase === 'baja' && f.subtipo === 'efectiva') || (f.clase === 'continua' && f.subtipo !== 'integrante'));
+    return { lote: l, ids: new Set((l.filas || []).filter(aplica).map((f) => f.afiliadoId)) };
+  }
+  /** Estado en la tabla: la baja muestra el motivo y, si la informó el padrón, la credencial pendiente de baja. */
+  const estadoCelda = (a) => {
+    if (a.estado === 'activo') return ui.badge('Activo', 'cyan');
+    if (a.estado === 'suspendido') return ui.badge('Suspendido', 'magenta', true);
+    return `<span class="afi-estado">${ui.badge(`Baja ${h.fecha(a.baja)}`, 'outline')}${a.motivoBaja ? `<span class="sub-line">${esc(a.motivoBaja)}</span>` : ''}${a.pendienteBajaCredencial ? '<span class="badge badge-amber">Pendiente baja de credencial</span>' : ''}</span>`;
+  };
+  /** Lo que informó el padrón de ARCA/SSS: confirmación, último aporte y baja. */
+  function padronInfo(a) {
+    const pa = a.padronArca, ua = a.ultimoAporte, bp = a.bajaPadron;
+    if (!pa && !ua && !bp && !a.pendienteBajaCredencial) return '';
+    const periodo = (x) => (P && x ? P.etiquetaPeriodo(x) : x || '');
+    const partes = [];
+    if (pa && pa.estado === 'confirmado') partes.push(`Confirmado por el padrón · lote ${esc(pa.lote || '')} (${esc(periodo(pa.periodo))})`);
+    if (ua && ua.monto != null) partes.push(`Último aporte informado: <strong class="money">${h.$(ua.monto)}</strong>${ua.capitas > 1 && ua.porCapita != null ? ` · ${h.$(ua.porCapita)} por cápita` : ''} · ${esc(periodo(ua.periodo))}`);
+    if (bp) partes.push(`Baja informada por el padrón el ${h.fecha(bp.fecha)} · ${esc(bp.motivo || '')}${bp.textoArchivo ? ` («${esc(bp.textoArchivo)}»)` : ''} · lote ${esc(bp.lote || '')}`);
+    if (a.pendienteBajaCredencial) partes.push('<span class="badge badge-amber">Pendiente baja de credencial</span>');
+    return `<dt>Padrón ARCA/SSS</dt><dd>${partes.join('<br>')}</dd>`;
+  }
 
   function proximoNumero() {
     const n = Math.max(10000, ...datos.all('afiliados').map((a) => Number(String(a.numero || '').replace(/\D/g, '')) || 0).filter((x) => x < 900000)) + 1;
@@ -128,7 +158,7 @@
     const deuda = util.sum(items.filter((x) => x.e.estado === 'vencido'), (x) => x.e.saldo);
     const puede = datos.escribe('afiliados');
     ui.modal({
-      title: a.empresa || `${a.apellido}, ${a.nombre}`,
+      title: convenio(a) || `${a.apellido}, ${a.nombre}`,
       sub: `${esc(a.numero)} · ${esc(h.nombre.plan(a.planId))} · ${c.capitas} ${c.capitas === 1 ? 'cápita' : 'cápitas'} · afiliado hace ${esc(ant.texto)}`,
       size: 'wide',
       noFooter: true,
@@ -139,7 +169,7 @@
           ${fin ? ui.kpi({ label: 'Deuda vencida', value: h.$(deuda), hint: `${items.filter((x) => x.e.estado === 'vencido').length} cuotas vencidas`, ic: 'alert', tone: deuda ? 'magenta' : '' }) : ''}
           ${ui.kpi({ label: 'Estado', value: a.estado === 'activo' ? 'Activo' : a.estado === 'suspendido' ? 'Suspendido' : 'Baja', hint: a.baja ? `Baja ${h.fecha(a.baja)} · ${esc(a.motivoBaja || '')}` : `Alta ${h.fecha(a.alta)}`, ic: 'heart', tone: a.estado !== 'activo' ? 'magenta' : '' })}
         </div>
-        <dl class="kv mt"><dt>Contacto</dt><dd>${esc([a.telefono, a.email].filter(Boolean).join(' · ') || '—')}</dd><dt>Domicilio</dt><dd>${esc([a.domicilio, a.localidad].filter(Boolean).join(', ') || '—')}</dd><dt>Medio de pago</dt><dd>${esc(a.medioPago || '—')}</dd><dt>Asesor</dt><dd>${esc(h.nombre.persona(a.vendedorId) || '—')}</dd>${a.notas ? `<dt>Notas</dt><dd>${esc(a.notas)}</dd>` : ''}</dl>
+        <dl class="kv mt"><dt>Contacto</dt><dd>${esc([a.telefono, a.email].filter(Boolean).join(' · ') || '—')}</dd><dt>Domicilio</dt><dd>${esc([a.domicilio, a.localidad].filter(Boolean).join(', ') || '—')}</dd><dt>Medio de pago</dt><dd>${esc(a.medioPago || '—')}</dd>${padronInfo(a)}<dt>Asesor</dt><dd>${esc(h.nombre.persona(a.vendedorId) || '—')}</dd>${a.notas ? `<dt>Notas</dt><dd>${esc(a.notas)}</dd>` : ''}</dl>
         ${c.detalle && !a.cuotaFija ? `<h3 class="ficha-title mt">${icon('users', 'i-sm')} Grupo y cuota por integrante</h3><ul class="mini-list">${c.detalle.map((x) => `<li><span>${esc(x.nombre)} · ${esc(x.vinculo || '')}${x.edad != null ? ` · ${x.edad} años` : ''}</span><span class="money">${h.$$(x.precio)}</span></li>`).join('')}</ul>` : ''}
         ${fin ? `<h3 class="ficha-title mt">${icon('receipt', 'i-sm')} Cuenta corriente</h3>${ui.table({ cols: [{ label: 'Período', cell: (x) => esc(h.mes(calc.periodoDe(x.v))) }, { label: 'Concepto', primary: true, cell: (x) => esc(x.v.concepto) }, { label: 'Vence', cell: (x) => h.fecha(x.v.vencimiento) }, { label: 'Total', cls: 'num', cell: (x) => h.plata(x.v.total) }, { label: 'Saldo', cls: 'num', cell: (x) => h.plata(x.e.saldo) }, { label: 'Estado', cell: (x) => h.estado(x.e, 'venta') }], rows: items.slice(0, 18), empty: 'Sin comprobantes.' })}` : ''}
         ${h.adjuntos({ entidad: 'afiliado', id })}
@@ -160,7 +190,10 @@
   SALUD.vistas.afiliados = {
     titulo: 'Afiliados',
     modulo: 'comercial',
+    /** El padrón es de Comercial; la pestaña del importador la ven Dirección (opera), Comercial y Prestacional (consultan). */
+    accesible: (sub) => (sub === 'importar' ? veImportador() : datos.puede('comercial')),
     render(ctx) {
+      if (ctx.sub === 'importar' && IMP) return IMP.render(ctx);
       const st = ctx.state;
       st.estado = st.estado == null ? 'activo' : st.estado;
       st.limite = st.limite || 100;
@@ -169,11 +202,14 @@
       const fin = datos.puede('finanzas');
       const deuda = {};
       if (fin) calc.porCobrar(db).items.forEach(({ v, estado }) => { if (v.terceroTipo === 'afiliado' && estado.estado === 'vencido') deuda[v.terceroId] = (deuda[v.terceroId] || 0) + estado.saldo; });
-      const lista = datos.all('afiliados').filter((a) => (!st.estado || a.estado === st.estado) && (!st.plan || a.planId === st.plan) && (!st.deuda || deuda[a.id] > 0) && (!st.tipo || (st.tipo === 'corp' ? !!a.empresa : !a.empresa))
-        && h.coincide(st.q, a.nombre, a.apellido, `${a.nombre} ${a.apellido}`, a.numero, a.dni, a.empresa, a.telefono)).sort((x, y) => String(x.empresa || x.apellido).localeCompare(String(y.empresa || y.apellido), 'es'));
+      const delLote = st.lote ? afiliadosDelLote(st.lote) : null;
+      if (st.lote && !delLote) st.lote = '';
+      const lista = datos.all('afiliados').filter((a) => (!st.estado || a.estado === st.estado) && (!st.plan || a.planId === st.plan) && (!st.deuda || deuda[a.id] > 0) && (!st.tipo || (st.tipo === 'corp' ? !!convenio(a) : !convenio(a))) && (!delLote || delLote.ids.has(a.id))
+        && h.coincide(st.q, a.nombre, a.apellido, `${a.nombre} ${a.apellido}`, a.numero, a.dni, a.cuit, a.empresa, a.telefono)).sort((x, y) => String(convenio(x) || x.apellido).localeCompare(String(convenio(y) || y.apellido), 'es'));
       const puede = datos.escribe('afiliados');
       return `
         ${h.pagina({ titulo: 'Afiliados', sub: 'Padrón de socios de la prepaga: titulares, grupos familiares y convenios con empresas.', acciones: `<button class="btn btn-sm" data-action="exportar">${icon('download', 'i-sm')} Exportar padrón</button>${h.btn('afiliados', 'nuevo', 'Nuevo afiliado', 'user-plus')}` })}
+        ${veImportador() ? `<nav class="tabs" role="tablist"><a class="tab is-active" role="tab" aria-selected="true" href="#afiliados">${icon('users', 'i-sm')} Padrón de afiliados</a><a class="tab tab-padron" role="tab" aria-selected="false" href="#afiliados-importar">${icon('upload', 'i-sm')} Importar Altas y Bajas (ARCA / SSS)</a></nav>` : ''}
         <div class="grid grid-kpi">
           ${ui.kpi({ label: 'Afiliados activos', value: h.num(rc.afiliadosActivos), hint: `${h.num(rc.capitas)} cápitas · ${rc.suspendidos} suspendidos`, ic: 'heart' })}
           ${ui.kpi({ label: `Altas · ${h.mesCorto(h.periodoActual())}`, value: h.num(rc.altas), hint: `${rc.capitasAlta} cápitas`, ic: 'user-plus' })}
@@ -181,20 +217,21 @@
           ${ui.kpi({ label: 'Cuota promedio por cápita', value: h.$(rc.cuotaPromedioPorCapita), hint: `Facturación mensual estimada ${h.M(rc.facturacionMensualEstimada)}`, ic: 'coins' })}
         </div>
         <div class="toolbar">
-          ${h.buscador(st.q, 'Buscar por nombre, número, DNI o empresa…')}
+          ${h.buscador(st.q, 'Buscar por nombre, número, DNI, CUIL o empresa…')}
           <select class="select sm" data-change="estado" aria-label="Estado"><option value="">Todos los estados</option>${[['activo', 'Activos'], ['suspendido', 'Suspendidos'], ['baja', 'Bajas']].map(([k, n]) => `<option value="${k}"${st.estado === k ? ' selected' : ''}>${n}</option>`).join('')}</select>
           <select class="select sm" data-change="plan" aria-label="Plan"><option value="">Todos los planes</option>${h.op.planes().map((o) => `<option value="${o.value}"${st.plan === o.value ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}</select>
           <select class="select sm" data-change="tipo" aria-label="Tipo"><option value="">Individuales y convenios</option><option value="ind"${st.tipo === 'ind' ? ' selected' : ''}>Individuales y familiares</option><option value="corp"${st.tipo === 'corp' ? ' selected' : ''}>Convenios corporativos</option></select>
           ${fin ? `<label class="check"><input type="checkbox" data-change="deuda"${st.deuda ? ' checked' : ''}><span>Solo con deuda</span></label>` : ''}
         </div>
+        ${delLote ? `<div class="chips"><span class="chip is-on">${icon('history', 'i-sm')} Afiliados del lote <strong>${esc(delLote.lote.numero)}</strong> · ${esc(delLote.lote.unidadNombre)} · ${esc(delLote.lote.periodoNombre)}</span><button type="button" class="chip" data-action="sin-lote">${icon('x', 'i-sm')} Ver todo el padrón</button></div>` : ''}
         ${ui.table({
           cols: [
-            { label: 'Afiliado', primary: true, cell: (a) => `<button class="link" data-action="ficha" data-id="${a.id}">${esc(a.empresa || `${a.apellido}, ${a.nombre}`)}</button><span class="sub-line">${esc(a.numero)}${a.empresa ? ' · convenio' : a.nacimiento ? ` · ${calc.fechas.edad(a.nacimiento)} años` : ''}</span>` },
+            { label: 'Afiliado', primary: true, cell: (a) => `<button class="link" data-action="ficha" data-id="${a.id}">${esc(convenio(a) || `${a.apellido}, ${a.nombre}`)}</button><span class="sub-line">${esc(a.numero)}${convenio(a) ? ' · convenio' : a.nacimiento ? ` · ${calc.fechas.edad(a.nacimiento)} años` : ''}</span>` },
             { label: 'Plan', cell: (a) => `${esc(h.nombre.plan(a.planId))}<span class="sub-line">${calc.capitasDe(a)} ${calc.capitasDe(a) === 1 ? 'cápita' : 'cápitas'}</span>` },
             { label: 'Cuota', cls: 'num', cell: (a) => h.plata0(calc.cuotaAfiliado(db, a).total) },
             { label: 'Alta', cell: (a) => `${h.fecha(a.alta)}<span class="sub-line">${esc(a.medioPago || '')}</span>` },
             fin ? { label: 'Deuda vencida', cls: 'num', cell: (a) => (deuda[a.id] ? h.plata0(deuda[a.id], 'neg') : '<span class="muted">—</span>') } : null,
-            { label: 'Estado', cell: (a) => (a.estado === 'activo' ? ui.badge('Activo', 'cyan') : a.estado === 'suspendido' ? ui.badge('Suspendido', 'magenta', true) : ui.badge(`Baja ${h.fecha(a.baja)}`, 'outline')) },
+            { label: 'Estado', cell: estadoCelda },
             { label: '', cls: 'right', mlabel: '', cell: (a) => `<span class="tiny-btns">${ui.iconBtn('ficha', 'eye', 'Ficha', `data-id="${a.id}"`)}${puede ? ui.iconBtn('editar', 'edit', 'Editar', `data-id="${a.id}"`) : ''}</span>` }
           ].filter(Boolean),
           rows: lista.slice(0, st.limite),
@@ -203,19 +240,22 @@
         })}
         ${lista.length > st.limite ? `<div class="center mt"><button class="btn btn-sm" data-action="mas">Mostrar más (${lista.length - st.limite})</button></div>` : `<p class="muted small mt">${lista.length} afiliados.</p>`}`;
     },
-    acciones: {
+    acciones: Object.assign({
       nuevo: () => SALUD.forms.afiliado(),
       editar: (el) => SALUD.forms.afiliado(el.dataset.id),
       ficha: (el) => ficha(el.dataset.id),
       mas: (el, e, ctx) => { ctx.state.limite += 200; ctx.render(); },
+      'sin-lote': (el, e, ctx) => { ctx.state.lote = ''; ctx.state.estado = 'activo'; ctx.render(); },
       exportar: () => h.csv('padron-de-afiliados.csv', [['Número', 'Apellido / razón social', 'Nombre', 'DNI', 'Nacimiento', 'Plan', 'Cápitas', 'Cuota mensual', 'Alta', 'Baja', 'Motivo de baja', 'Estado', 'Medio de pago', 'Teléfono', 'Email', 'Empresa']].concat(datos.all('afiliados').map((a) => [a.numero, a.apellido, a.nombre, a.dni || '', a.nacimiento ? h.fecha(a.nacimiento) : '', h.nombre.plan(a.planId), calc.capitasDe(a), h.csvNum(calc.cuotaAfiliado(datos.db, a).total), h.fecha(a.alta), a.baja ? h.fecha(a.baja) : '', a.motivoBaja || '', a.estado, a.medioPago || '', a.telefono || '', a.email || '', a.empresa || ''])))
-    },
-    cambios: {
+    }, IMP ? IMP.acciones : {}),
+    cambios: Object.assign({
       estado: (el, e, ctx) => { ctx.state.estado = el.value; ctx.render(); },
       plan: (el, e, ctx) => { ctx.state.plan = el.value; ctx.render(); },
       tipo: (el, e, ctx) => { ctx.state.tipo = el.value; ctx.render(); },
       deuda: (el, e, ctx) => { ctx.state.deuda = el.checked; ctx.render(); }
-    },
-    entradas: { buscar: (el, e, ctx) => { ctx.state.q = el.value; ctx.render(); } }
+    }, IMP ? IMP.cambios : {}),
+    entradas: Object.assign({ buscar: (el, e, ctx) => { ctx.state.q = el.value; ctx.render(); } }, IMP ? IMP.entradas : {}),
+    /** Arrastrar y soltar el archivo en la pestaña del importador. */
+    montar(ctx) { if (ctx.sub === 'importar' && IMP) IMP.montar(ctx); }
   };
 })(window);

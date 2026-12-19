@@ -7,16 +7,16 @@
    semilla → mismos datos). Todos los nombres son inventados.
    ========================================================================== */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./modelo.js'), require('./calculos.js'), require('./prestacional.js'), require('./credenciales.js'), require('./firmas.js'), require('./juridico.js'), require('./voz.js'), require('./atencion.js'), require('./ventas.js'), require('./normativa.js'), require('./rnas.js'));
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./modelo.js'), require('./calculos.js'), require('./prestacional.js'), require('./credenciales.js'), require('./firmas.js'), require('./juridico.js'), require('./voz.js'), require('./atencion.js'), require('./ventas.js'), require('./normativa.js'), require('./rnas.js'), require('./padron.js'));
   else {
     root.SALUD = root.SALUD || {};
-    root.SALUD.demo = factory(root.SALUD.modelo, root.SALUD.calculos, root.SALUD.prestacional, root.SALUD.credenciales, root.SALUD.firmas, root.SALUD.juridico, root.SALUD.voz, root.SALUD.atencion, root.SALUD.ventas, root.SALUD.normativa, root.SALUD.rnas);
+    root.SALUD.demo = factory(root.SALUD.modelo, root.SALUD.calculos, root.SALUD.prestacional, root.SALUD.credenciales, root.SALUD.firmas, root.SALUD.juridico, root.SALUD.voz, root.SALUD.atencion, root.SALUD.ventas, root.SALUD.normativa, root.SALUD.rnas, root.SALUD.padron);
   }
-})(typeof self !== 'undefined' ? self : this, function (modelo, calc, prest, cred, firmas, juridico, voz, atencion, ventas, normativa, rnas) {
+})(typeof self !== 'undefined' ? self : this, function (modelo, calc, prest, cred, firmas, juridico, voz, atencion, ventas, normativa, rnas, padron) {
   'use strict';
 
   /** Versión de los datos de ejemplo: si cambia, la demostración regenera los guardados en el navegador. */
-  const VERSION = 13; // 2: legajos, vacaciones, legales y prestacional · 3: credenciales digitales · 4: firmas de la Dirección médica · 5: expedientes y buzón de Legales · 6: asistente telefónico, autorizaciones y telemedicina · 7: Ventas y Auditoría de Fichas · 8: Clave Fiscal al final, domicilio completo y trazabilidad por nombre · 9: Celius y MyC (antes Celsius y MIC) · 10: código de plan MyC-PMO · 11: correcciones que habilita Auditoría al observar y aporte mínimo PMO · 12: etapas con nombre claro, broker y auditora con nombre y apellido · 13: obra social del padrón RNAS y modalidad de pago de la cuota
+  const VERSION = 14; // 2: legajos, vacaciones, legales y prestacional · 3: credenciales digitales · 4: firmas de la Dirección médica · 5: expedientes y buzón de Legales · 6: asistente telefónico, autorizaciones y telemedicina · 7: Ventas y Auditoría de Fichas · 8: Clave Fiscal al final, domicilio completo y trazabilidad por nombre · 9: Celius y MyC (antes Celsius y MIC) · 10: código de plan MyC-PMO · 11: correcciones que habilita Auditoría al observar y aporte mínimo PMO · 12: etapas con nombre claro, broker y auditora con nombre y apellido · 13: obra social del padrón RNAS y modalidad de pago de la cuota · 14: importaciones de altas y bajas del padrón ARCA/SSS
 
   const { fechas, r2 } = calc;
 
@@ -692,6 +692,7 @@
     if (juridico) juridicoDemo(db, { hoy, id, ts });
     if (voz && cred) atencionDemo(db, { hoy, id, ts, semilla, at: atencion });
     if (ventas && normativa && cred) ventasDemo(db, { hoy, id, ts });
+    if (padron && ventas) padronDemo(db, { hoy, id });
     return db;
   }
 
@@ -1376,6 +1377,37 @@
       if (!r.error) aplicar(r.ops.map((op) => (op.col === 'renovacionesCredencial' ? Object.assign({}, op, { patch: Object.assign({}, op.patch, { revisadoEn: `${fechas.sumarDias(hoy, -5)}T10:30:00.000Z` }) }) : op)));
     }
     void ts;
+  }
+
+  /* ---------- Padrón de ARCA/SSS: lotes ya importados para el historial ----------
+     La primera carga de Celius y de MyC (hace dos meses) y el padrón del mes pasado de Care Salud, importados
+     por Dirección con el mismo archivo de ejemplo del botón «Probar»: así el historial no arranca vacío y el
+     ejemplo de este mes muestra cambios de aporte. */
+  function padronDemo(db, { hoy, id }) {
+    const actual = fechas.periodo(hoy);
+    const usuario = { id: 'demo-admin', nombre: 'Diego Andrés Romano', usuario: 'direccion' };
+    const bloqueoLegal = (a) => (juridico ? juridico.cambioBloqueado(db, a, { estado: 'baja' }, hoy) : null);
+    [
+      { unidad: 'celius', meses: -2, dias: -44, hora: '13:12' },
+      { unidad: 'myc', meses: -2, dias: -44, hora: '13:31' },
+      { unidad: 'care', meses: -1, dias: -14, hora: '12:48' }
+    ].forEach((x) => {
+      const periodo = fechas.sumarMeses(actual, x.meses);
+      // Los afiliados que entraron después de ese período todavía no estaban en el padrón: no cuentan ni se cruzan
+      const fin = fechas.ultimoDia(periodo);
+      const futuros = db.afiliados.filter((a) => a.estado === 'activo' && a.alta && a.alta > fin);
+      futuros.forEach((a) => { a.estado = 'futuro'; });
+      try {
+        const ej = padron.ejemplo(db, { unidad: x.unidad, periodo, tipo: 'consolidado', hoy, bloqueoLegal });
+        const lectura = padron.leerTexto(ej.texto, { codificacion: 'UTF-8', disenos: padron.disenosDe(db) });
+        padron.importarLectura(db, lectura, {
+          unidad: x.unidad, periodo, tipo: 'consolidado', hoy, nombre: ej.nombre.replace('-ejemplo', ''), tamano: ej.texto.length,
+          hash: cred ? cred.hex(cred.sha256(ej.texto)) : '', usuario, nuevoId: id, ahora: `${fechas.sumarDias(hoy, x.dias)}T${x.hora}:00.000Z`, bloqueoLegal
+        });
+      } finally {
+        futuros.forEach((a) => { if (a.estado === 'futuro') a.estado = 'activo'; });
+      }
+    });
   }
 
   return { generar, VERSION };

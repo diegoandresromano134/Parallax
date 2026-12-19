@@ -46,6 +46,7 @@ const { crearAtencion } = require('./atencion.js');
 const { crearFichas } = require('./fichas.js');
 const { crearEventos } = require('./eventos.js');
 const { crearNormativa } = require('./normativa.js');
+const { crearPadron } = require('./padron.js');
 const whatsappFichas = require('./whatsapp.js');
 const juridicoCore = require('../js/core/juridico.js');
 
@@ -400,6 +401,8 @@ const fichas = crearFichas({
 });
 Object.assign(internosEventos, fichas.internos);
 const normativa = crearNormativa({ db: () => db, guardar: saveDb, registrar, uid, limitado: limited, dir: path.join(DATA_DIR, 'normativa'), agente, http: { json, fail, readJsonBody } });
+/* ---------- Afiliados: importador de altas y bajas del padrón (ARCA / SSS) ---------- */
+const padron = crearPadron({ db: () => db, guardar: saveDb, registrar, uid, limitado: limited, http: { json, fail, readJsonBody } });
 const urlPublica = (req) => process.env.SALUD_URL_PUBLICA || `${String(req.headers['x-forwarded-proto'] || 'http').split(',')[0]}://${req.headers.host}`;
 
 /* ---------- Archivos estáticos ---------- */
@@ -690,6 +693,9 @@ async function handleApi(req, res, url) {
   /* ----- Ventas: Fichas, eventos y base normativa ----- */
   if (p === 'fichas' || p.startsWith('fichas/') || p === 'eventos' || p.startsWith('eventos/')) return fichas.api(req, res, url, p, user, urlPublica(req));
   if (p === 'normativa' || p.startsWith('normativa/')) return normativa.api(req, res, url, p, user);
+
+  /* ----- Afiliados: altas y bajas del padrón ARCA/SSS (aplica Dirección) ----- */
+  if (p === 'padron' || p.startsWith('padron/')) return padron.api(req, res, url, p, user);
 
   /* ----- Atención al afiliado en su nombre y telemedicina (profesionales) ----- */
   if (p.startsWith('atencion/')) return atencion.apiPanel(req, res, url, p.slice('atencion/'.length), user, { comercialEscribe: modelo.puedeEscribir(user.rol, 'afiliados'), tele: modelo.puede(user.rol, 'telemedicina'), teleEscribe: !!rol.escritura && !(rol.lectura || []).includes('telemedicina'), telemedico: user.rol === 'telemedico', autorizacionesEscribe: modelo.puedeEscribir(user.rol, 'autorizaciones') });

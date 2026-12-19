@@ -40,8 +40,11 @@
     };
   }
 
+  /** Si el usuario puede ver la pantalla actual. Una vista puede decidirlo por pestaña (accesible(sub)); si no, manda su módulo. */
+  const accesible = () => (actual.accesible ? actual.accesible(sub) : !actual.modulo || datos.puede(actual.modulo));
+
   function contenido() {
-    if (actual.modulo && !datos.puede(actual.modulo)) return h.pagina({ titulo: actual.titulo }) + h.bloqueo(actual.modulo);
+    if (!accesible()) return h.pagina({ titulo: actual.titulo }) + h.bloqueo(actual.modulo && datos.puede(actual.modulo) ? null : actual.modulo);
     return actual.render(ctx());
   }
 
@@ -90,7 +93,7 @@
       }
     }
     root.scrollTo(0, y);
-    if (actual.montar) actual.montar(ctx());
+    if (actual.montar && accesible()) actual.montar(ctx());
     contadores();
   }
 
@@ -115,14 +118,14 @@
     $('#crumb-modulo').textContent = actual.modulo ? modelo.MODULOS[actual.modulo].corto || modelo.MODULOS[actual.modulo].nombre : 'Gestión';
     doc.querySelectorAll('.side-link').forEach((a) => {
       // Un enlace con data-sub marca solo esa sección; el principal, el resto de la ruta
-      const on = a.dataset.route === ruta && (a.dataset.sub ? a.dataset.sub === sub : !doc.querySelector(`.side-link[data-route="${ruta}"][data-sub="${sub}"]`));
+      const on = a.dataset.route === ruta && (a.dataset.sub ? a.dataset.sub === sub : !doc.querySelector(`.side-link[data-route="${ruta}"][data-sub="${sub}"]:not([hidden])`));
       a.classList.toggle('is-active', on);
       if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     });
     doc.body.classList.remove('side-open');
     ui.close();
     pintar(contenido());
-    if (actual.montar && (!actual.modulo || datos.puede(actual.modulo))) actual.montar(ctx());
+    if (actual.montar && accesible()) actual.montar(ctx());
     contadores();
     if (cambio) { root.scrollTo(0, 0); viewEl.focus({ preventScroll: true }); }
   }
@@ -277,9 +280,10 @@
     ui.toast(`Ahora ves el sistema como ${datos.rolInfo.nombre}.`);
     // Un rol con pantalla de entrada propia empieza en ella
     if (inicioDelRol()) { if (ruta !== inicioDelRol() || sub) root.location.hash = `#${inicioDelRol()}`; }
-    else if (actual && actual.modulo && !datos.puede(actual.modulo)) root.location.hash = '#inicio';
+    else if (actual && !accesible()) root.location.hash = sub && (!actual.modulo || datos.puede(actual.modulo)) ? `#${ruta}` : '#inicio';
     // Una Ficha o una pestaña del rol anterior puede no ser del nuevo: vuelve a la pantalla principal de esa sección
-    else if (sub) root.location.hash = `#${ruta}`;
+    // (salvo en las vistas que deciden por pestaña quién la ve, como el importador del padrón)
+    else if (sub && !actual.accesible) root.location.hash = `#${ruta}`;
   });
 
   doc.addEventListener('click', (e) => {

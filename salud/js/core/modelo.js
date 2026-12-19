@@ -63,7 +63,7 @@
       corto: 'Comercial',
       colecciones: ['oportunidades', 'afiliados', 'planes', 'profesionales', 'consultorios',
         'credenciales', 'renovacionesCredencial', 'tokensCredencial', 'validacionesCredencial', 'avisosCredencial',
-        'mascotas', 'llamadas']
+        'mascotas', 'llamadas', 'importacionesPadron']
     }
   };
   const GENERALES = ['tareas', 'documentos'];
@@ -80,7 +80,13 @@
     // Registro de llamadas del asistente telefónico y registros de salud del afiliado (con su consentimiento)
     'llamadas', 'registrosSalud', 'consultasTele',
     // Fichas de venta: todo cambio pasa por el embudo del servidor (fases, firmas, lista negra)
-    'fichas', 'listaNegra', 'firmasFicha', 'normativa', 'eventos', 'motivosFicha'];
+    'fichas', 'listaNegra', 'firmasFicha', 'normativa', 'eventos', 'motivosFicha',
+    // Lotes de altas y bajas del padrón ARCA/SSS: los aplica el servidor (lee el archivo de nuevo y cruza)
+    'importacionesPadron'];
+
+  /** Importador de altas y bajas del padrón ARCA/SSS: lo opera Dirección; Comercial y Prestacional lo consultan. */
+  const PADRON_ROLES = { operan: ['admin'], consultan: ['comercial', 'prestaciones'] };
+  const vePadronArca = (rol) => PADRON_ROLES.operan.includes(rol) || PADRON_ROLES.consultan.includes(rol);
 
   /** Colecciones del legajo: solo las modifica Recursos humanos. */
   const LEGAJO = ['personal', 'ausencias', 'legales'];
@@ -375,12 +381,16 @@
       else if (c === 'fichas' && (rolDe(rol) || {}).broker) out[c] = list.filter((f) => usuario && f.broker && f.broker.id === usuario.id).map((f) => fichaParaBroker(f, usuario));
       else if (['listaNegra', 'normativa', 'eventos', 'firmasFicha', 'motivosFicha'].includes(c) && (rolDe(rol) || {}).broker) out[c] = c === 'firmasFicha' ? list.filter((x) => usuario && (db.fichas || []).some((f) => f.id === x.fichaId && f.broker && f.broker.id === usuario.id)).map((x) => ({ id: x.id, fichaId: x.fichaId, etapa: x.etapa === 'override' ? 'medico' : x.etapa, firmadoEn: x.firmadoEn, orden: x.orden })) : [];
       else if (c === 'fichas') out[c] = list.map(sinSecretosFicha);
+      // Historial de lotes del padrón ARCA/SSS: solo Dirección, Comercial y Prestacional
+      else if (c === 'importacionesPadron' && !vePadronArca(rol)) out[c] = [];
       // Notas clínicas de telemedicina: solo para los profesionales de telemedicina
       else if (c === 'consultasTele' && !(rolDe(rol) || {}).modulos.includes('telemedicina')) out[c] = [];
       else if (c === 'consultasTele' && rol !== 'telemedico') out[c] = list.map((x) => Object.assign({}, x, { nota: x.nota ? { reservado: true } : null }));
       else if (c === 'ausencias' && !salud) out[c] = list.map((a) => { const x = {}; AUSENCIA_BASICA.forEach((k) => { if (a[k] !== undefined) x[k] = a[k]; }); x.conCertificado = !!a.certificadoId; return x; });
       else out[c] = list;
     });
+    // Prestacional consulta el historial de lotes del padrón aunque no tenga el módulo Comercial
+    if (!out.importacionesPadron && vePadronArca(rol)) out.importacionesPadron = Array.isArray(db.importacionesPadron) ? db.importacionesPadron : [];
     // El broker cotiza: recibe la lista de planes vigentes (sin el resto de Comercial)
     if ((rolDe(rol) || {}).broker) out.planes = (Array.isArray(db.planes) ? db.planes : []).filter((p) => p.activo !== false);
     // Del aporte mínimo PMO, el broker recibe solo la regla (el monto): ni quién la cambió ni el historial
@@ -577,6 +587,8 @@
     sinClaveArca,
     sinSecretosFicha,
     SOLO_SERVIDOR,
+    PADRON_ROLES,
+    vePadronArca,
     editaLegajos,
     veSalud,
     esDocSalud,

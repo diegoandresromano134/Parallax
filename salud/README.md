@@ -111,6 +111,13 @@ Tablero que se adapta al rol: ingresos, egresos, resultado, **siniestralidad**, 
 ### Comercial
 - **CRM.** Tablero por etapas con arrastrar y soltar (nuevo, contactado, cotización, negociación, ganado, perdido), lista, valor mensual y pipeline ponderado, asesor, próxima acción con fecha, historial de actividades (llamadas, WhatsApp, reuniones, cotizaciones), motivos de pérdida, meta mensual de cápitas y **alta del afiliado** desde la oportunidad ganada.
 - **Afiliados.** Padrón de titulares, grupos familiares y convenios corporativos; cuota calculada por **franja de edad** con bonificaciones; altas, bajas con motivo, suspensiones; cuenta corriente y deuda.
+- **Importar Altas y Bajas (ARCA / SSS).** Pestaña de Afiliados para el padrón que informan ARCA y la Superintendencia:
+  - **Carga:** unidad de negocio, período, tipo de padrón (consolidado, solo altas o solo bajas) y el archivo: TXT separado o de ancho fijo, CSV, o Excel `.xlsx` o `.xls`. También se puede probar con un archivo de ejemplo.
+  - **Vista previa:** cruza por CUIL o DNI con el padrón y las Fichas aprobadas, sin cambiar nada. Muestra altas (con Ficha, sin ficha previa y reingresos), bajas por motivo, variación neta del padrón, aportes con la alerta del mínimo PMO y, aparte, los registros con error.
+  - **Confirmar:** da las altas, las bajas (con «Pendiente baja de credencial») y actualiza el último aporte. Con el servidor, el archivo se vuelve a leer antes de aplicar.
+  - **Historial:** cada lote queda con fecha y hora, usuario, unidad, período, archivo, altas, bajas y variación neta, y su detalle.
+
+  La opera Dirección; Comercial y Prestacional la consultan. Detalle técnico: [docs/padron-arca-sss.md](docs/padron-arca-sss.md).
 - **Planes de salud.** Catálogo con cobertura, copagos, IVA y precios por edad; actualización masiva de precios por porcentaje.
 - **Credenciales digitales.** Para los afiliados activos y su grupo familiar:
   - **carrusel apilado 3D**: deslizando a la izquierda pasa al cónyuge, a cada hijo y vuelve al titular;
@@ -230,6 +237,8 @@ Detalle técnico:
 Auditoría de Fichas y Comercial y ventas tienen su propio menú (`menu` en `js/core/modelo.js`). Auditoría entra directo a «Fichas y auditoría» y solo ve Fichas y auditoría, Consulta normativa y Agenda y tareas. Comercial y ventas entra directo al CRM; su menú empieza por CRM · Oportunidades, Seguimiento de Fichas, Brokers y Afiliados. Lo que no está en el menú de un rol sigue abriéndose desde los enlaces de sus pantallas.
 
 El servidor envía a cada usuario solo los datos de sus módulos y rechaza cualquier cambio fuera de ellos. Los archivos adjuntos siguen el mismo permiso (un recibo de haberes solo lo descarga quien ve Personal).
+
+El **importador de altas y bajas del padrón** (ARCA / SSS) lo opera Dirección. Comercial y ventas y Prestacional ven la pestaña y el historial de lotes, sin cargar ni confirmar.
 
 Solo **Dirección médica** firma liquidaciones y compras médicas: Dirección (admin) ve las firmas pero no firma por el médico. Las **credenciales digitales** son de Comercial; las valida también Prestacional.
 
@@ -400,6 +409,7 @@ salud/
   css/legales.css               Legales: buzón, plazos
   css/atencion.css              App del afiliado, telemedicina y asistente telefónico
   css/ventas.css · firma.css    Ventas: stepper, semáforo, cadena de firmas; firma del afiliado en el celular
+  css/padron.css                Afiliados: importador de altas y bajas (carga, tarjetas, tabla e historial)
   firma.html                    Página pública de firma del afiliado (enlace por WhatsApp o email)
   img/icono.svg                 Ícono de la aplicación
   js/lib/util.js                Formatos es-AR, fechas, CSV, validación de CUIT
@@ -419,6 +429,7 @@ salud/
   js/core/ventas.js             Fichas: modalidades, cotizador, embudo, lista negra, pre-dictamen, cadena de firmas, comisión, Clave Fiscal, trazabilidad
   js/core/medios.js             Fichas: ¿el archivo tiene video? (la videollamada del broker, solo video)
   js/core/normativa.js          Consulta normativa: fragmentos, BM25 en español y base inicial
+  js/core/padron.js             Padrón ARCA/SSS: lectura de TXT, CSV y Excel, cruce, resumen, lote y archivo de ejemplo
   js/lib/qrcode.js              Generador de QR (qrcode-generator, MIT)
   js/core/demo.js               Datos de demostración (12 meses, empresa ficticia)
   js/core/datos.js              Datos, sesión y archivos en el navegador (servidor o demo)
@@ -433,6 +444,7 @@ salud/
   js/app-pantallas.js           App: inicio, cartilla, trámites, salud y telemedicina (triage, sala de espera, video)
   js/voz-servicio.js            Asistente telefónico: configuración y probador del flujo
   js/fichas-servicio.js         Fichas: servidor o demostración (subida con progreso, acciones, normativa)
+  js/padron-servicio.js         Importador del padrón: vista previa en el navegador y confirmación (servidor o demostración)
   js/firma-afiliado.js          Firma del afiliado: documentos, código, trazo, selfie y constancia
   js/app.js                     Enrutador y armazón
   server/server.js              Servidor (Node.js)
@@ -445,6 +457,7 @@ salud/
   server/atencion.js            App del afiliado (API) y telemedicina: fila, video LiveKit, historia con consentimiento
   server/voz.js                 Asistente telefónico: webhooks de Vapi y Retell, verificación y registro de llamadas
   server/fichas.js              Ventas: middleware del embudo, archivos pesados y en espera, lectura con IA, firmas, Clave Fiscal, QR y aprobación
+  server/padron.js              Padrón ARCA/SSS: relee el archivo, aplica el lote y lo guarda en el historial
   server/eventos.js             Eventos y webhooks firmados (outbox con reintentos)
   server/normativa.js           Consulta normativa: búsqueda híbrida y respuesta con citas
   server/pdf.js                 PDF sin dependencias (contrato, DDJJ, formulario con QR)
