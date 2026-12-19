@@ -107,7 +107,8 @@ BEGIN
   END IF;
   RETURN NEW;
 END $$ LANGUAGE plpgsql;
--- TRUNCATE no pasa por los triggers de cada fila: las tablas que controlan sus borrados no se vacían (también 1.5 a 1.8)
+-- TRUNCATE no pasa por los triggers de cada fila ni por las políticas: con sin_vaciar, no vacía ninguna tabla que
+-- controla sus borrados (el aporte mínimo y su historial, abajo, y las de 1.4 a 1.11)
 CREATE FUNCTION sin_vaciar() RETURNS trigger AS $$
 BEGIN RAISE EXCEPTION 'La tabla % no se vacía: cada borrado pasa por sus controles', TG_TABLE_NAME; END $$ LANGUAGE plpgsql;
 
@@ -159,6 +160,7 @@ CREATE VIEW aporte_minimo_vigente AS SELECT aporte_minimo_pmo FROM parametros_ve
 -- El mínimo que controla el envío (1.4): lo lee también con un broker, que no ve la tabla
 CREATE FUNCTION aporte_minimo() RETURNS numeric LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp
   AS $$ SELECT aporte_minimo_pmo FROM parametros_ventas $$;
+REVOKE EXECUTE ON FUNCTION aporte_minimo() FROM PUBLIC;   -- la usan los triggers: la ejecuta solo el usuario de la aplicación (1.9)
 
 CREATE TABLE fichas (
   id                uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -169,7 +171,7 @@ CREATE TABLE fichas (
   plantilla_id      uuid REFERENCES plantillas_contrato,   -- la versión que firmó el afiliado
   estado            estado_ficha NOT NULL DEFAULT 'borrador',
   estado_desde      timestamptz  NOT NULL DEFAULT now(),   -- reloj del SLA
-  estado_antes_de_observar estado_ficha,                    -- lo anota la base al observar: a dónde vuelve cuando el broker reenvía
+  estado_antes_de_observar estado_ficha,                    -- lo anota la base al observar: de qué paso viene (al reenviar, el broker la deja en enviada; 1.4)
 
   -- Datos laborales (planes con aportes)
   cuit_empleador     char(11) CHECK (cuit_empleador ~ '^\d{11}$'),
@@ -246,7 +248,8 @@ CREATE TABLE integrantes (
   CHECK (nacimiento IS NULL OR edad IS NULL
          OR edad = date_part('year', age(nacimiento))::int
          OR edad = date_part('year', age(nacimiento))::int + 1),
-  UNIQUE (ficha_id, dni)
+  UNIQUE (ficha_id, dni),
+  UNIQUE (id, ficha_id)                                -- los documentos de un integrante son de su misma Ficha (1.6)
 );
 CREATE UNIQUE INDEX un_titular ON integrantes (ficha_id) WHERE es_titular;
 -- CUIL coherente con el DNI del titular (los 8 dígitos del medio)
@@ -347,6 +350,11 @@ BEGIN
   IF NEW.arca_autogestion AND NOT OLD.arca_autogestion AND clave_guardada(NEW.id) THEN
     RAISE EXCEPTION 'Con la Clave Fiscal guardada no se informa la autogestión: si hace falta, Administración la destruye y la vuelve a pedir';
   END IF;
+  -- Del borrador se sale solo al enviarlo (o al desistir), como en el núcleo: nadie lo lleva a un paso de Auditoría
+  -- sin los controles del envío (el aporte mínimo, ficha_envio_aporte_minimo), y un borrador no se rechaza
+  IF OLD.estado = 'borrador' AND NEW.estado NOT IN ('borrador', 'enviada', 'desistida') THEN
+    RAISE EXCEPTION 'Un borrador sale solo al enviarlo';
+  END IF;
   -- Lo anota la base: la fecha del envío; cuándo empezó la gestión de ARCA (Administración lo marca al pedir la
   -- clave); y al salir de observada cierra la observación, como reenviar() en el núcleo: la próxima empieza de cero.
   IF OLD.estado = 'borrador' AND NEW.estado = 'enviada' THEN
@@ -401,10 +409,12 @@ BEGIN
   RETURN OLD;
 END $$ LANGUAGE plpgsql;
 CREATE TRIGGER ficha_baja_broker BEFORE DELETE ON fichas FOR EACH ROW EXECUTE FUNCTION baja_del_broker();
+CREATE TRIGGER fichas_sin_vaciar BEFORE TRUNCATE ON fichas FOR EACH STATEMENT EXECUTE FUNCTION sin_vaciar();
 
--- Titular y familiares: después del envío, solo con «Datos del titular» o «Grupo familiar» habilitados.
--- El titular no se quita nunca ni pasa a familiar (es titular si lo es antes o después del cambio); su nombre,
--- DNI y CUIL ya no pueden quedar vacíos ni inválidos (CHECK de arriba). Un integrante no se pasa a otra Ficha.
+-- Titular y familiares: después del envío, solo con «Datos del titular» o «Grupo familiar» habilitados, y aun así el
+-- titular no se quita ni pasa a familiar (es titular si lo es antes o después del cambio). En el borrador el broker
+-- carga y quita todo. El nombre, el DNI y el CUIL del titular nunca quedan vacíos ni inválidos (CHECK de arriba).
+-- Un integrante no se pasa a otra Ficha.
 -- Quitar un familiar se lleva sus respuestas de la DDJJ y desliga sus documentos, que quedan en la Ficha (1.6).
 CREATE FUNCTION integrante_del_broker() RETURNS trigger AS $$
 DECLARE f fichas; fila integrantes; titular boolean;
@@ -414,9 +424,9 @@ BEGIN
   IF TG_OP = 'UPDATE' AND NEW.ficha_id IS DISTINCT FROM OLD.ficha_id THEN
     RAISE EXCEPTION 'Un integrante no se pasa a otra Ficha';
   END IF;
-  -- Mientras corrige, la Ficha no cambia de estado: el envío espera a que termine, y lo que llega después ve la Ficha
-  -- enviada (FOR SHARE choca con el UPDATE del estado). Si la Ficha no se ve (es de otro broker), no se toca
-  PERFORM 1 FROM fichas WHERE id = fila.ficha_id FOR SHARE;
+  -- Mientras corrige, la Ficha no cambia de estado: el envío espera a que termine y lo que llega después la ve enviada;
+  -- dos pedidos suyos van en fila, sin trabarse (1.4). Si la Ficha no se ve (es de otro broker), no se toca
+  PERFORM 1 FROM fichas WHERE id = fila.ficha_id FOR NO KEY UPDATE;
   SELECT * INTO f FROM fichas WHERE id = fila.ficha_id;
   IF f.id IS NULL OR f.broker_id IS DISTINCT FROM yo() THEN
     RAISE EXCEPTION 'La Ficha no es de este broker';
@@ -432,10 +442,12 @@ BEGIN
 END $$ LANGUAGE plpgsql;
 CREATE TRIGGER integrante_correccion_broker BEFORE INSERT OR UPDATE OR DELETE ON integrantes
   FOR EACH ROW EXECUTE FUNCTION integrante_del_broker();
+CREATE TRIGGER integrantes_sin_vaciar BEFORE TRUNCATE ON integrantes FOR EACH STATEMENT EXECUTE FUNCTION sin_vaciar();
 
 -- ¿Sigue el integrante en la base? Lo mira como dueña de la tabla: uno que el broker no ve no cuenta como quitado
 CREATE FUNCTION integrante_existe(integ uuid) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp
   AS $$ SELECT EXISTS (SELECT 1 FROM integrantes WHERE id = integ) $$;
+REVOKE EXECUTE ON FUNCTION integrante_existe(uuid) FROM PUBLIC;   -- la usan los triggers: la ejecuta solo el usuario de la aplicación (1.9)
 -- Pre-auditoría de la DDJJ: después del envío, solo con «Pre-auditoría de la DDJJ» habilitada. El broker carga
 -- solo sus respuestas (las del afiliado las da él al firmar), y una respuesta no se pasa a otro integrante.
 CREATE FUNCTION ddjj_del_broker() RETURNS trigger AS $$
@@ -455,13 +467,13 @@ BEGIN
       RAISE EXCEPTION 'Las respuestas del afiliado las da él al firmar';
     END IF;
     -- Si la Ficha no se ve (es de otro broker), no se toca; mientras corrige, no cambia de estado (como en integrantes)
-    PERFORM 1 FROM fichas fi JOIN integrantes i ON i.ficha_id = fi.id WHERE i.id = integ FOR SHARE OF fi;
+    PERFORM 1 FROM fichas fi JOIN integrantes i ON i.ficha_id = fi.id WHERE i.id = integ FOR NO KEY UPDATE OF fi;
     SELECT fi.* INTO f FROM fichas fi JOIN integrantes i ON i.ficha_id = fi.id WHERE i.id = integ;
     IF f.id IS NULL OR f.broker_id IS DISTINCT FROM yo() THEN
       RAISE EXCEPTION 'La Ficha no es de este broker';
     END IF;
     IF NOT (f.estado = 'borrador' OR (f.estado = 'observada' AND 'ddjj' = ANY (f.observacion_permisos))) THEN
-      RAISE EXCEPTION 'Auditoría no habilitó la DDJJ en esta observación';
+      RAISE EXCEPTION 'Una vez enviada, el broker corrige la DDJJ solo si Auditoría la habilita al observarla';
     END IF;
   END IF;
   IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
@@ -469,6 +481,7 @@ BEGIN
 END $$ LANGUAGE plpgsql;
 CREATE TRIGGER ddjj_correccion_broker BEFORE INSERT OR UPDATE OR DELETE ON ddjj_respuestas
   FOR EACH ROW EXECUTE FUNCTION ddjj_del_broker();
+CREATE TRIGGER ddjj_sin_vaciar BEFORE TRUNCATE ON ddjj_respuestas FOR EACH STATEMENT EXECUTE FUNCTION sin_vaciar();
 
 -- Envío y reenvío: un plan PMO no sale con un aporte per cápita menor al mínimo vigente (ni sin mínimo vigente).
 -- En el reenvío de una observada se controla si Auditoría habilitó los datos laborales o si el broker los cambió
@@ -514,6 +527,7 @@ CREATE TRIGGER arca_sin_autogestion BEFORE INSERT OR UPDATE ON arca_claves
 -- ¿Hay clave guardada? Lo pregunta el control de la autogestión (1.4), también con un broker, que no ve las claves
 CREATE FUNCTION clave_guardada(ficha uuid) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp
   AS $$ SELECT EXISTS (SELECT 1 FROM arca_claves WHERE ficha_id = ficha) $$;
+REVOKE EXECUTE ON FUNCTION clave_guardada(uuid) FROM PUBLIC;   -- la usan los triggers: la ejecuta solo el usuario de la aplicación (1.9)
 -- El broker guarda la clave de su Ficha en el Estado 4, a su nombre, y después no la cambia ni la borra:
 -- eso es de Administración. Si la Ficha no se ve (es de otro broker), no la guarda.
 CREATE FUNCTION clave_del_broker() RETURNS trigger AS $$
@@ -526,7 +540,7 @@ BEGIN
     RAISE EXCEPTION 'La Clave Fiscal guardada no la cambia ni la borra el broker';
   END IF;
   -- Mientras la guarda, la Ficha no sale del Estado 4 ni cambia la autogestión (1.4)
-  PERFORM 1 FROM fichas WHERE id = NEW.ficha_id FOR SHARE;
+  PERFORM 1 FROM fichas WHERE id = NEW.ficha_id FOR NO KEY UPDATE;
   SELECT * INTO f FROM fichas WHERE id = NEW.ficha_id;
   IF f.id IS NULL OR f.broker_id IS DISTINCT FROM yo() THEN
     RAISE EXCEPTION 'La Ficha no es de este broker';
@@ -555,14 +569,15 @@ CREATE TABLE arca_consultas (
   ficha_id uuid NOT NULL, usuario_id uuid NOT NULL, motivo text NOT NULL CHECK (length(motivo) >= 5),
   en timestamptz NOT NULL DEFAULT now()
 );
+CREATE TRIGGER consultas_sin_vaciar BEFORE TRUNCATE ON arca_consultas FOR EACH STATEMENT EXECUTE FUNCTION sin_vaciar();
 
 CREATE TABLE documentos (
   id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   ficha_id    uuid NOT NULL REFERENCES fichas ON DELETE RESTRICT,
-  integrante_id uuid REFERENCES integrantes ON DELETE SET NULL,   -- si se quita al integrante, el documento queda
+  integrante_id uuid,             -- de un integrante de la misma Ficha (FK de abajo); si se lo quita, el documento queda
   tipo        text NOT NULL,      -- dni_frente, dni_dorso, dni_familiar, codem, sabana, partida, cdil, cert_negativa,
-                                  -- ddjj, consentimiento (videollamada del broker, solo video), otro,
-                                  -- grabacion_auditoria, contrato, ddjj_firmada, qr_arca, evidencia_*
+                                  -- ddjj, consentimiento (videollamada del broker, solo video), otro, comprobante_traspaso,
+                                  -- grabacion_auditoria, contrato, ddjj_firmada, formulario_traspaso, qr_arca, evidencia_*
   nombre      text NOT NULL,
   mime        text NOT NULL,
   tamano      bigint NOT NULL,
@@ -573,10 +588,12 @@ CREATE TABLE documentos (
   subido_por  uuid REFERENCES usuarios,
   subido_en   timestamptz NOT NULL DEFAULT now(),
   storage_key text NOT NULL,      -- objeto en S3 con Object Lock (modo compliance) o archivo 0400
-  CHECK (NOT permanente OR integrante_id IS NULL)   -- el legajo es de la Ficha, no de un integrante
+  CHECK (NOT permanente OR integrante_id IS NULL),  -- el legajo es de la Ficha, no de un integrante
+  -- El integrante es de la misma Ficha, para todos: al quitarlo, la base desliga solo documentos de esa Ficha
+  FOREIGN KEY (integrante_id, ficha_id) REFERENCES integrantes (id, ficha_id) ON DELETE SET NULL (integrante_id)
 );
 
--- Por tipo: audios de la telefónica, contratos, DDJJ, QR y evidencia de firmas son permanentes;
+-- Por tipo: audios de la telefónica, contratos, DDJJ, formulario de traspaso, QR y evidencia de firmas son permanentes;
 -- la grabación, el QR y la evidencia son internos (el broker no los ve)
 CREATE FUNCTION clasificar_documento() RETURNS trigger AS $$
 BEGIN
@@ -616,7 +633,7 @@ BEGIN
   END IF;
   IF TG_OP <> 'INSERT' THEN
     -- Mientras cambia el borrador, la Ficha no cambia de estado (como en integrantes)
-    PERFORM 1 FROM fichas WHERE id = OLD.ficha_id FOR SHARE;
+    PERFORM 1 FROM fichas WHERE id = OLD.ficha_id FOR NO KEY UPDATE;
     SELECT * INTO f FROM fichas WHERE id = OLD.ficha_id;
     IF f.id IS NULL OR f.broker_id IS DISTINCT FROM yo() THEN
       RAISE EXCEPTION 'La Ficha no es de este broker';
@@ -634,7 +651,7 @@ BEGIN
   NEW.subido_en  := now();
   NEW.interno    := false;
   NEW.permanente := false;
-  PERFORM 1 FROM fichas WHERE id = NEW.ficha_id FOR SHARE;
+  PERFORM 1 FROM fichas WHERE id = NEW.ficha_id FOR NO KEY UPDATE;
   SELECT * INTO f FROM fichas WHERE id = NEW.ficha_id;
   IF f.id IS NULL OR f.broker_id IS DISTINCT FROM yo() THEN
     RAISE EXCEPTION 'La Ficha no es de este broker';
@@ -695,6 +712,7 @@ CREATE TABLE lecturas_ia (
   datos        jsonb,              -- según el esquema del tipo (DNI: dni, apellido, nombre, nacimiento…)
   leido_en     timestamptz
 );
+CREATE TRIGGER lecturas_sin_vaciar BEFORE TRUNCATE ON lecturas_ia FOR EACH STATEMENT EXECUTE FUNCTION sin_vaciar();
 
 CREATE TYPE tipo_firma AS ENUM ('afiliado', 'auditora', 'medico', 'override');
 
@@ -775,6 +793,7 @@ CREATE TABLE motivos (
 CREATE FUNCTION motivos_sin_borrar() RETURNS trigger AS $$
 BEGIN RAISE EXCEPTION 'Los motivos no se borran: se desactivan'; END $$ LANGUAGE plpgsql;
 CREATE TRIGGER motivos_no_delete BEFORE DELETE ON motivos FOR EACH ROW EXECUTE FUNCTION motivos_sin_borrar();
+CREATE TRIGGER motivos_sin_vaciar BEFORE TRUNCATE ON motivos FOR EACH STATEMENT EXECUTE FUNCTION sin_vaciar();
 ALTER TABLE fichas
   ADD FOREIGN KEY (observacion_motivo_id) REFERENCES motivos,
   ADD FOREIGN KEY (rechazo_motivo_id)     REFERENCES motivos;
@@ -811,7 +830,8 @@ CREATE TRIGGER lista_negra_permanente BEFORE UPDATE OR DELETE ON lista_negra
 CREATE TRIGGER lista_negra_sin_vaciar BEFORE TRUNCATE ON lista_negra FOR EACH STATEMENT EXECUTE FUNCTION sin_vaciar();
 
 -- Al pasar a Rechazada, el CUIT y todos los DNIs entran solos a la lista negra. Esta función y la del bloqueo corren
--- como dueñas de la tabla: el usuario de la aplicación no lee ni escribe la lista negra (1.9)
+-- como dueñas de la tabla: el usuario de la aplicación no la escribe ni necesita leerla para rechazar o bloquear, y el
+-- broker no la lee (1.9)
 CREATE FUNCTION rechazo_a_lista_negra() RETURNS trigger AS $$
 BEGIN
   INSERT INTO lista_negra (tipo, valor, de, ficha_id, motivo_id, motivo, por)
@@ -883,10 +903,11 @@ CREATE VIEW fichas_demoradas WITH (security_invoker = true) AS
   FROM fichas f JOIN sla_estados s ON s.estado = f.estado
   WHERE now() > f.estado_desde + make_interval(hours => s.horas);
 
--- Quién opera lo dice cada pedido (SET LOCAL app.usuario_rol y app.usuario_id). Los poderes del equipo los dan solo
--- sus roles y 'sistema' (la firma pública del afiliado, la IA y los procesos de fondo). Cualquier otro valor, vacío
--- o sin definir (una conexión del pool que quedó sin rol, un error de tipeo, un rol de otro módulo) cuenta como
--- broker, y sin usuario no es dueño de ninguna Ficha: si el código se equivoca, la base cierra.
+-- Quién opera lo dice cada pedido (SET LOCAL app.usuario_rol, app.usuario_id y app.usuario_nombre, que va al audit
+-- log). Los poderes del equipo los dan solo sus roles y 'sistema' (la firma pública del afiliado, la IA y los procesos
+-- de fondo). Cualquier otro valor, vacío o sin definir (una conexión del pool que quedó sin rol, un error de tipeo,
+-- un rol de otro módulo) cuenta como broker, y sin usuario no es dueño de ninguna Ficha: si el código se equivoca,
+-- la base cierra.
 CREATE FUNCTION es_equipo() RETURNS boolean LANGUAGE sql STABLE AS $$
   SELECT coalesce(current_setting('app.usuario_rol', true), '') IN ('admin', 'comercial', 'auditor', 'medico', 'sistema') $$;
 CREATE FUNCTION es_broker() RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT NOT es_equipo() $$;
@@ -1009,7 +1030,7 @@ BEGIN
   RETURN NEW;
 END $$ LANGUAGE plpgsql;
 CREATE TRIGGER miembro_valido BEFORE INSERT OR UPDATE ON sala_miembros FOR EACH ROW EXECUTE FUNCTION broker_aislado();
--- Los grupos los crea y edita solo el Administrador Principal (se controla en la API y con una policy de INSERT/UPDATE)
+-- Los grupos los crea y edita solo el Administrador Principal: lo controla la API (en la base, solo los permisos de la tabla)
 
 CREATE TABLE mensajes (
   id        uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -1050,6 +1071,8 @@ CREATE POLICY mensajes_editar ON mensajes FOR UPDATE
               AND EXISTS (SELECT 1 FROM salas_chat s WHERE s.id = sala_id AND s.broker_id = yo())));
 CREATE POLICY mensajes_borrar ON mensajes FOR DELETE USING (es_personal());
 CREATE POLICY miembros_propios ON sala_miembros USING (es_personal() OR usuario_id = yo());
+CREATE TRIGGER mensajes_sin_vaciar BEFORE TRUNCATE ON mensajes      FOR EACH STATEMENT EXECUTE FUNCTION sin_vaciar();
+CREATE TRIGGER miembros_sin_vaciar BEFORE TRUNCATE ON sala_miembros FOR EACH STATEMENT EXECUTE FUNCTION sin_vaciar();
 
 -- Email y WhatsApp al afiliado: contrato + DDJJ, código de firma, QR de ARCA
 CREATE TABLE envios (
@@ -1075,12 +1098,31 @@ CREATE TABLE eventos_entregas (
 CREATE TABLE comisiones (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   ficha_id uuid UNIQUE NOT NULL REFERENCES fichas,              -- idempotente: una por Ficha
+  ficha_numero text NOT NULL,                                   -- el número y la modalidad de la Ficha: los copia
+  modalidad    text NOT NULL,                                   -- la base al crear la comisión (abajo)
+  periodo      char(7) NOT NULL DEFAULT to_char(now() AT TIME ZONE 'America/Argentina/Buenos_Aires', 'YYYY-MM')
+               CHECK (periodo ~ '^\d{4}-(0[1-9]|1[0-2])$'),   -- el mes del alta, como comisionDe en el núcleo
   broker_id uuid NOT NULL REFERENCES usuarios,
   capitas int NOT NULL, base numeric(12,2) NOT NULL, monto numeric(12,2) NOT NULL,
   estado text NOT NULL DEFAULT 'pendiente'                     -- cola de liquidación
 );
+-- El número de la Ficha y su modalidad los copia la base al crear la comisión, y no se cambian: Contable trabaja la
+-- cola sin leer las Fichas, que no ve (1.9)
+CREATE FUNCTION comision_de_la_ficha() RETURNS trigger AS $$
+BEGIN
+  IF TG_OP = 'INSERT' OR NEW.ficha_id IS DISTINCT FROM OLD.ficha_id THEN
+    SELECT f.numero, p.modalidad INTO NEW.ficha_numero, NEW.modalidad
+      FROM fichas f JOIN planes_unidad p ON p.id = f.plan_unidad_id WHERE f.id = NEW.ficha_id;
+  ELSE
+    NEW.ficha_numero := OLD.ficha_numero;
+    NEW.modalidad    := OLD.modalidad;
+  END IF;
+  RETURN NEW;
+END $$ LANGUAGE plpgsql;
+CREATE TRIGGER comisiones_con_la_ficha BEFORE INSERT OR UPDATE ON comisiones
+  FOR EACH ROW EXECUTE FUNCTION comision_de_la_ficha();
 -- Es interno: el broker no lo escribe (ni con el dueño de las tablas) y ve solo sus comisiones. La cola de
--- liquidación la trabaja también Contable (finanzas)
+-- liquidación la trabaja también Contable (finanzas), y Consulta la lee, sin cambiarla (como en el núcleo)
 ALTER TABLE envios           ENABLE ROW LEVEL SECURITY;
 ALTER TABLE eventos          ENABLE ROW LEVEL SECURITY;
 ALTER TABLE eventos_entregas ENABLE ROW LEVEL SECURITY;
@@ -1090,6 +1132,8 @@ CREATE POLICY eventos_internos  ON eventos          USING (NOT es_broker());
 CREATE POLICY entregas_internas ON eventos_entregas USING (NOT es_broker());
 CREATE POLICY comisiones_ver    ON comisiones
   USING (NOT es_broker() OR current_setting('app.usuario_rol', true) = 'contable' OR broker_id = yo());
+CREATE POLICY comisiones_consulta ON comisiones FOR SELECT
+  USING (current_setting('app.usuario_rol', true) = 'consulta');
 CREATE TRIGGER envios_sin_broker BEFORE INSERT OR UPDATE OR DELETE ON envios
   FOR EACH ROW EXECUTE FUNCTION nada_del_broker();
 CREATE TRIGGER eventos_sin_broker BEFORE INSERT OR UPDATE OR DELETE ON eventos
@@ -1098,3 +1142,7 @@ CREATE TRIGGER entregas_sin_broker BEFORE INSERT OR UPDATE OR DELETE ON eventos_
   FOR EACH ROW EXECUTE FUNCTION nada_del_broker();
 CREATE TRIGGER comisiones_sin_broker BEFORE INSERT OR UPDATE OR DELETE ON comisiones
   FOR EACH ROW EXECUTE FUNCTION nada_del_broker('contable');
+CREATE TRIGGER envios_sin_vaciar     BEFORE TRUNCATE ON envios           FOR EACH STATEMENT EXECUTE FUNCTION sin_vaciar();
+CREATE TRIGGER eventos_sin_vaciar    BEFORE TRUNCATE ON eventos          FOR EACH STATEMENT EXECUTE FUNCTION sin_vaciar();
+CREATE TRIGGER entregas_sin_vaciar   BEFORE TRUNCATE ON eventos_entregas FOR EACH STATEMENT EXECUTE FUNCTION sin_vaciar();
+CREATE TRIGGER comisiones_sin_vaciar BEFORE TRUNCATE ON comisiones       FOR EACH STATEMENT EXECUTE FUNCTION sin_vaciar();

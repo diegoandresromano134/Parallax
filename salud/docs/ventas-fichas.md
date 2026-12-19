@@ -311,7 +311,7 @@ const exigir = (f, estados, msg) => {
 | `POST /:id/aprobar` | Auditoría | `por_aprobar` | Lista Negra, **cadena de firmas válida** y, si el plan tiene traspaso, el QR de ARCA enviado |
 | `POST /:id/observar` `{motivoId, comentario, permisos}` | Auditoría, Médico Auditor | cualquiera abierto | Motivo del catálogo, sin texto libre. `permisos`: lo que el broker puede corregir (secciones de datos, el DNI del titular y documentos). Después de la aprobación médica, o si ya empezó la gestión de ARCA (también cuando la Ficha vuelve a firmarse), solo documentos |
 | `POST /:id/permisos` `{permisos}` | Auditoría, Médico Auditor | `observada` | «Cambiar lo que puede corregir»: con las mismas reglas, y queda quién y cuándo |
-| `GET /api/fichas/aporte-minimo` | todos | — | El monto vigente del aporte mínimo PMO. Al broker le llega solo el monto; al resto, también quién lo cambió, cuándo y el historial |
+| `GET /api/fichas/aporte-minimo` | quien ve Ventas (también el broker) | — | El monto vigente del aporte mínimo PMO. Al broker le llega solo el monto; al resto, también quién lo cambió, cuándo y el historial |
 | `PUT /api/fichas/aporte-minimo` `{monto}` | Comercial y ventas, Dirección | — | Monto entre $ 1.000 y $ 10.000.000, escrito como se lee («17.000») y redondeado al peso. Queda quién y cuándo. El mismo monto no es un cambio: responde `sinCambios` y no se registra |
 | `POST /:id/rechazar` (o `no-aprobar`) | Auditoría, Médico Auditor | cualquiera abierto | Motivo del catálogo y confirmación escrita `RECHAZAR`. El CUIT y los DNIs van a la Lista Negra |
 | `POST /:id/desistir` | Auditoría | cualquiera abierto | — |

@@ -93,7 +93,7 @@ SELECT count(*) FROM fichas;
 ROLLBACK;
 \echo '    Políticas con el usuario de la aplicación (no dueño):'
 DROP ROLE IF EXISTS app_salud; CREATE ROLE app_salud NOLOGIN;
-GRANT SELECT, INSERT, UPDATE ON fichas, integrantes, documentos TO app_salud;
+GRANT SELECT, INSERT, UPDATE ON fichas, integrantes, documentos TO app_salud; GRANT EXECUTE ON FUNCTION aporte_minimo(), clave_guardada(uuid), integrante_existe(uuid) TO app_salud;
 BEGIN; SET LOCAL ROLE app_salud; SET LOCAL app.usuario_rol = 'broker'; SET LOCAL app.usuario_id = '00000000-0000-0000-0000-0000000000b1';
 SELECT 'broker1 en la tabla ve: ' || coalesce(string_agg(numero, ', '), 'nada') FROM fichas;
 SELECT 'broker1 documentos (sin internos): ' || count(*) FROM documentos;
@@ -982,5 +982,179 @@ INSERT INTO mensajes (sala_id, seq, autor_id, tipo, texto) VALUES ('brk_1', 2, '
 WITH c AS (UPDATE mensajes SET texto = 'cambiado' WHERE sala_id = 'brk_2' RETURNING 1) SELECT 'broker1 edita el canal de broker2: ' || count(*) || ' filas' FROM c;
 SELECT 'broker1 lee: ' || string_agg(sala_id || ' ' || seq || ' ' || tipo, ', ' ORDER BY sala_id, seq) || '; ve los miembros: ' || (SELECT string_agg(sala_id || ' ' || rol, ', ') FROM sala_miembros) FROM mensajes;
 COMMIT;
+\echo '48. Dos pedidos a la vez sobre la misma Ficha van en fila, sin trabarse (con una segunda conexión, si está la extensión'
+\echo '    dblink). En el borrador FI-000038 llega dos veces el mismo «Guardar» de la DDJJ, que guarda la respuesta y después la'
+\echo '    Ficha: terminan los dos (ok). En el borrador FI-000039, la IA toma primero la Ficha, anota la lectura del DNI y recalcula'
+\echo '    el pre-dictamen mientras el broker borra ese DNI: terminan los dos (ok):'
+SET app.usuario_rol = 'auditor'; SET app.usuario_id = '00000000-0000-0000-0000-0000000000a1';
+INSERT INTO fichas (id, numero, broker_id, plan_unidad_id) VALUES
+ ('10000000-0000-0000-0000-000000000038','FI-000038','00000000-0000-0000-0000-0000000000b1','care:hibrido'),
+ ('10000000-0000-0000-0000-000000000039','FI-000039','00000000-0000-0000-0000-0000000000b1','care:hibrido');
+INSERT INTO integrantes (id, ficha_id, es_titular, orden, nombre, apellido, dni, cuit, nacionalidad) VALUES
+ ('30000000-0000-0000-0000-000000000038','10000000-0000-0000-0000-000000000038', true, 0, 'Elsa','Ríos','43111222','27431112220','Argentina'),
+ ('30000000-0000-0000-0000-000000000039','10000000-0000-0000-0000-000000000039', true, 0, 'Raúl','Vera','44222333','20442223330','Argentina');
+INSERT INTO documentos (id, ficha_id, tipo, nombre, mime, tamano, sha256, storage_key) VALUES
+ ('20000000-0000-0000-0000-000000000391','10000000-0000-0000-0000-000000000039','dni_frente','dni.jpg','image/jpeg',10,repeat('7',64),'k39-dni');
+SET app.usuario_rol = 'sistema'; RESET app.usuario_id;
+INSERT INTO lecturas_ia (documento_id, estado) VALUES ('20000000-0000-0000-0000-000000000391', 'pendiente');
+RESET app.usuario_rol;
+\if :hay_dblink
+SELECT 'otra conexión: ' || dblink_connect('otra', format('dbname=%s host=%s port=%s user=%s', current_database(),
+       split_part(current_setting('unix_socket_directories'), ',', 1), current_setting('port'), current_user));
+BEGIN; SET LOCAL ROLE app_salud; SET LOCAL app.usuario_rol = 'broker'; SET LOCAL app.usuario_id = '00000000-0000-0000-0000-0000000000b1'; SET LOCAL app.usuario_nombre = 'Broker Uno';
+INSERT INTO ddjj_respuestas VALUES ('30000000-0000-0000-0000-000000000038','medicacion','broker', true, 'Toma enalapril')
+  ON CONFLICT (integrante_id, pregunta_id, origen) DO UPDATE SET respuesta = EXCLUDED.respuesta, detalle = EXCLUDED.detalle;
+SELECT 'el mismo pedido en la otra conexión: ' || dblink_exec('otra', 'BEGIN; SET LOCAL ROLE app_salud; SET LOCAL app.usuario_rol = ''broker''; '
+       || 'SET LOCAL app.usuario_id = ''00000000-0000-0000-0000-0000000000b1''; SET LOCAL app.usuario_nombre = ''Broker Uno''');
+SELECT 'guarda la respuesta sin esperar: ' || dblink_send_query('otra', 'INSERT INTO ddjj_respuestas VALUES (''30000000-0000-0000-0000-000000000038'', '
+       || '''medicacion'', ''broker'', true, ''Toma enalapril 10 mg'') ON CONFLICT (integrante_id, pregunta_id, origen) '
+       || 'DO UPDATE SET respuesta = EXCLUDED.respuesta, detalle = EXCLUDED.detalle');
+DO $$ BEGIN PERFORM pg_sleep(0.5); END $$;
+UPDATE fichas SET ddjj_observaciones = 'Toma enalapril' WHERE numero = 'FI-000038';
+COMMIT;
+SELECT 'la otra conexión guarda la respuesta: ' || r FROM dblink_get_result('otra') AS t(r text);
+SELECT 'y queda libre: ' || (count(*) = 0) FROM dblink_get_result('otra') AS t(r text);
+SELECT 'y guarda la Ficha: ' || dblink_exec('otra', 'UPDATE fichas SET ddjj_observaciones = ''Toma enalapril 10 mg'' WHERE numero = ''FI-000038''; COMMIT');
+BEGIN; SET LOCAL ROLE app_salud; SET LOCAL app.usuario_rol = 'sistema'; SET LOCAL app.usuario_nombre = 'Sistema';
+SELECT 'la IA toma primero la Ficha: ' || numero FROM fichas WHERE numero = 'FI-000039' FOR NO KEY UPDATE;
+UPDATE lecturas_ia SET estado = 'lista', datos = '{"dni": "44222333"}', leido_en = now() WHERE documento_id = '20000000-0000-0000-0000-000000000391';
+SELECT 'el broker en la otra conexión: ' || dblink_exec('otra', 'BEGIN; SET LOCAL ROLE app_salud; SET LOCAL app.usuario_rol = ''broker''; '
+       || 'SET LOCAL app.usuario_id = ''00000000-0000-0000-0000-0000000000b1''; SET LOCAL app.usuario_nombre = ''Broker Uno''');
+SELECT 'borra el DNI sin esperar: ' || dblink_send_query('otra', 'DELETE FROM documentos WHERE id = ''20000000-0000-0000-0000-000000000391''');
+DO $$ BEGIN PERFORM pg_sleep(0.5); END $$;
+UPDATE fichas SET pre_dictamen = '{"dni": "coincide"}' WHERE numero = 'FI-000039';
+COMMIT;
+SELECT 'el broker borra el DNI: ' || r FROM dblink_get_result('otra') AS t(r text);
+SELECT 'y queda libre: ' || (count(*) = 0) FROM dblink_get_result('otra') AS t(r text);
+SELECT 'y confirma: ' || dblink_exec('otra', 'COMMIT');
+SELECT 'otra conexión: ' || dblink_disconnect('otra');
+SELECT 'FI-000038: observaciones ' || ddjj_observaciones || '; DDJJ ' || (SELECT string_agg(pregunta_id || ' ' || detalle, ', ')
+       FROM ddjj_respuestas WHERE integrante_id = '30000000-0000-0000-0000-000000000038') FROM fichas WHERE numero = 'FI-000038';
+SELECT 'FI-000039: pre-dictamen ' || coalesce(pre_dictamen::text, '-') || '; DNI ' || (SELECT count(*) FROM documentos WHERE ficha_id = f.id)
+       || '; lectura ' || (SELECT count(*) FROM lecturas_ia WHERE documento_id = '20000000-0000-0000-0000-000000000391') FROM fichas f WHERE numero = 'FI-000039';
+\else
+\echo '    (sin la extensión dblink este caso no corre: la carrera necesita dos conexiones)'
+\endif
+\echo '49. Del borrador se sale solo al enviarlo (o al desistir), también para el equipo. Auditoría pasa a Auditoría, rechaza u'
+\echo '    observa el borrador PMO FI-000040, con un aporte de $ 3.000 (deben fallar), y el envío del broker frena por el mínimo'
+\echo '    (debe fallar); Auditoría marca como desistido el borrador FI-000041 (ok):'
+SET app.usuario_rol = 'auditor'; SET app.usuario_id = '00000000-0000-0000-0000-0000000000a1';
+INSERT INTO fichas (id, numero, broker_id, plan_unidad_id, aporte_per_capita) VALUES
+ ('10000000-0000-0000-0000-000000000040','FI-000040','00000000-0000-0000-0000-0000000000b1','myc:pmo', 3000),
+ ('10000000-0000-0000-0000-000000000041','FI-000041','00000000-0000-0000-0000-0000000000b1','care:directo', NULL);
+UPDATE fichas SET estado = 'en_auditoria' WHERE numero = 'FI-000040';
+UPDATE fichas SET estado = 'rechazada', rechazo_motivo_id = 'rec-ddjj' WHERE numero = 'FI-000040';
+UPDATE fichas SET estado = 'observada', observacion_motivo_id = 'obs-codem', observacion_permisos = '{doc:codem}' WHERE numero = 'FI-000040';
+RESET app.usuario_rol; RESET app.usuario_id;
+BEGIN; SET LOCAL ROLE app_salud; SET LOCAL app.usuario_rol = 'broker'; SET LOCAL app.usuario_id = '00000000-0000-0000-0000-0000000000b1'; SET LOCAL app.usuario_nombre = 'Broker Uno';
+UPDATE fichas SET estado = 'enviada' WHERE numero = 'FI-000040';
+COMMIT;
+SET app.usuario_rol = 'auditor'; SET app.usuario_id = '00000000-0000-0000-0000-0000000000a1';
+UPDATE fichas SET estado = 'desistida' WHERE numero = 'FI-000041';
+SELECT string_agg(numero || ' ' || estado, ', ' ORDER BY numero) || '; audit log: ' || coalesce((SELECT string_agg(f.numero || ' ' || t.de || '->' || t.a
+       || ' (' || t.por_rol || ')', ', ' ORDER BY t.id) FROM transiciones t JOIN fichas f ON f.id = t.ficha_id WHERE f.numero IN ('FI-000040', 'FI-000041')), 'nada')
+FROM fichas WHERE numero IN ('FI-000040', 'FI-000041');
+\echo '50. El integrante de un documento es de la misma Ficha, también para el equipo. Auditoría liga la partida de FI-000043'
+\echo '    (de broker2) a la hija de esa Ficha (ok), y después al hijo de FI-000042, de broker1 (debe fallar):'
+INSERT INTO fichas (id, numero, broker_id, plan_unidad_id, estado, aporte_per_capita) VALUES
+ ('10000000-0000-0000-0000-000000000042','FI-000042','00000000-0000-0000-0000-0000000000b1','care:hibrido','en_auditoria', 42000),
+ ('10000000-0000-0000-0000-000000000043','FI-000043','00000000-0000-0000-0000-0000000000b2','care:hibrido','en_auditoria', 42000);
+INSERT INTO integrantes (id, ficha_id, es_titular, orden, nombre, apellido, dni, cuit, nacionalidad) VALUES
+ ('30000000-0000-0000-0000-000000000042','10000000-0000-0000-0000-000000000042', true, 0, 'Inés','Sosa','41222333','27412223330','Argentina'),
+ ('30000000-0000-0000-0000-000000000043','10000000-0000-0000-0000-000000000043', true, 0, 'Luis','Mora','42333444','20423334440','Argentina');
+INSERT INTO integrantes (id, ficha_id, es_titular, orden, nombre, apellido, dni, vinculo, edad) VALUES
+ ('30000000-0000-0000-0000-000000000421','10000000-0000-0000-0000-000000000042', false, 1, 'Tomás','Sosa','63111222','Hijo/a', 7),
+ ('30000000-0000-0000-0000-000000000431','10000000-0000-0000-0000-000000000043', false, 1, 'Sara','Mora','64111222','Hijo/a', 5);
+INSERT INTO documentos (id, ficha_id, integrante_id, tipo, nombre, mime, tamano, sha256, storage_key) VALUES
+ ('20000000-0000-0000-0000-000000000421','10000000-0000-0000-0000-000000000042','30000000-0000-0000-0000-000000000421','partida','partida.pdf','application/pdf',10,repeat('8',64),'k42-partida'),
+ ('20000000-0000-0000-0000-000000000431','10000000-0000-0000-0000-000000000043','30000000-0000-0000-0000-000000000431','partida','partida.pdf','application/pdf',10,repeat('9',64),'k43-partida');
+UPDATE documentos SET integrante_id = '30000000-0000-0000-0000-000000000421' WHERE id = '20000000-0000-0000-0000-000000000431';
+\echo '    con FI-000042 en Auditoría y sin observar, broker1 suma una respuesta a la DDJJ (debe fallar). Observada con «Grupo'
+\echo '    familiar», quita a su hijo con el usuario de la aplicación (ok): la base desliga solo la partida de su Ficha, y la de'
+\echo '    broker2 sigue con su hija:'
+RESET app.usuario_rol; RESET app.usuario_id;
+BEGIN; SET LOCAL ROLE app_salud; SET LOCAL app.usuario_rol = 'broker'; SET LOCAL app.usuario_id = '00000000-0000-0000-0000-0000000000b1';
+INSERT INTO ddjj_respuestas VALUES ('30000000-0000-0000-0000-000000000042','renal','broker', false, NULL);
+COMMIT;
+SET app.usuario_rol = 'auditor'; SET app.usuario_id = '00000000-0000-0000-0000-0000000000a1';
+UPDATE fichas SET estado = 'observada', observacion_motivo_id = 'obs-codem', observacion_permisos = '{grupo,ddjj,doc:partida,doc:dni_familiar}' WHERE numero = 'FI-000042';
+RESET app.usuario_rol; RESET app.usuario_id;
+BEGIN; SET LOCAL ROLE app_salud; SET LOCAL app.usuario_rol = 'broker'; SET LOCAL app.usuario_id = '00000000-0000-0000-0000-0000000000b1';
+DELETE FROM integrantes WHERE id = '30000000-0000-0000-0000-000000000421';
+COMMIT;
+SELECT string_agg(f.numero || ' ' || d.tipo || ': ' || coalesce(i.nombre, 'sin integrante'), ', ' ORDER BY f.numero)
+FROM documentos d JOIN fichas f ON f.id = d.ficha_id LEFT JOIN integrantes i ON i.id = d.integrante_id
+WHERE d.id IN ('20000000-0000-0000-0000-000000000421', '20000000-0000-0000-0000-000000000431');
+\echo '51. La comisión lleva el número de la Ficha, su modalidad y el período, como en el núcleo: los copia la base, aunque el'
+\echo '    sistema mande otros (ok). Con el usuario de la aplicación, Contable ve la cola con el número de cada Ficha sin leer'
+\echo '    las Fichas, y Consulta la lee (ok); Contable no cambia el número (queda el de la Ficha) y Consulta no liquida (0 filas):'
+INSERT INTO usuarios (id, usuario, nombre, rol, hash_password) VALUES ('00000000-0000-0000-0000-0000000000f1','consu','Consulta','consulta','x');
+SET app.usuario_rol = 'auditor'; SET app.usuario_id = '00000000-0000-0000-0000-0000000000a1';
+INSERT INTO fichas (id, numero, broker_id, plan_unidad_id, estado, aporte_per_capita) VALUES
+ ('10000000-0000-0000-0000-000000000044','FI-000044','00000000-0000-0000-0000-0000000000b2','myc:pmo','aprobada', 25000);
+RESET app.usuario_rol; RESET app.usuario_id;
+BEGIN; SET LOCAL ROLE app_salud; SET LOCAL app.usuario_rol = 'sistema'; SET LOCAL app.usuario_nombre = 'Sistema';
+INSERT INTO comisiones (ficha_id, ficha_numero, modalidad, broker_id, capitas, base, monto) VALUES
+ ('10000000-0000-0000-0000-000000000044', 'FI-999999', 'directo', '00000000-0000-0000-0000-0000000000b2', 2, 0, 36000);
+COMMIT;
+BEGIN; SET LOCAL ROLE app_salud; SET LOCAL app.usuario_rol = 'contable'; SET LOCAL app.usuario_id = '00000000-0000-0000-0000-0000000000d1';
+SELECT 'Contable ve: ' || string_agg(ficha_numero || ' ' || modalidad || ' $' || monto || ' ' || estado, ', ' ORDER BY ficha_numero)
+       || '; del mes: ' || bool_and(periodo = to_char(now() AT TIME ZONE 'America/Argentina/Buenos_Aires', 'YYYY-MM'))
+       || '; Fichas que lee: ' || (SELECT count(*) FROM fichas) FROM comisiones;
+UPDATE comisiones SET ficha_numero = 'FI-000001', modalidad = 'directo' WHERE ficha_id = '10000000-0000-0000-0000-000000000044';
+SELECT 'Contable cambia el número: queda ' || ficha_numero || ' ' || modalidad FROM comisiones WHERE ficha_id = '10000000-0000-0000-0000-000000000044';
+COMMIT;
+BEGIN; SET LOCAL ROLE app_salud; SET LOCAL app.usuario_rol = 'consulta'; SET LOCAL app.usuario_id = '00000000-0000-0000-0000-0000000000f1';
+SELECT 'Consulta ve: ' || string_agg(ficha_numero || ' ' || estado, ', ' ORDER BY ficha_numero) FROM comisiones;
+WITH c AS (UPDATE comisiones SET estado = 'liquidada' WHERE ficha_id = '10000000-0000-0000-0000-000000000044' RETURNING 1) SELECT 'Consulta liquida: ' || count(*) || ' filas' FROM c;
+COMMIT;
+BEGIN; SET LOCAL ROLE app_salud; SET LOCAL app.usuario_rol = 'broker'; SET LOCAL app.usuario_id = '00000000-0000-0000-0000-0000000000b1';
+SELECT 'broker1 ve: ' || string_agg(ficha_numero, ', ') FROM comisiones;
+COMMIT;
+\echo '52. Las funciones que corren como dueñas las ejecuta solo el usuario de la aplicación. Con rol_broker, preguntar si FI-000024'
+\echo '    (de broker2) tiene Clave Fiscal, si existe un integrante de broker2 o el aporte mínimo por la función (deben fallar); el'
+\echo '    monto lo lee en su vista (ok):'
+BEGIN; SET LOCAL ROLE rol_broker; SET LOCAL app.usuario_rol = 'broker'; SET LOCAL app.usuario_id = '00000000-0000-0000-0000-0000000000b1';
+SELECT clave_guardada('10000000-0000-0000-0000-000000000024');
+SELECT integrante_existe('30000000-0000-0000-0000-000000000043');
+SELECT aporte_minimo();
+SELECT 'broker1 lee el mínimo en su vista: ' || aporte_minimo_pmo FROM aporte_minimo_vigente;
+COMMIT;
+\echo '53. TRUNCATE no pasa por los controles de cada fila. Sin el usuario de la aplicación y con rol de broker, vaciar las respuestas'
+\echo '    de la DDJJ, las lecturas de la IA, las consultas de la clave, las comisiones, los envíos, los eventos y sus entregas, los'
+\echo '    mensajes, los miembros y las salas del chat, los motivos, los integrantes o las Fichas (deben fallar). Fila por fila, sí:'
+\echo '    broker1 suma y borra una respuesta de la DDJJ en su borrador FI-000038 (ok):'
+SET app.usuario_rol = 'auditor'; SET app.usuario_id = '00000000-0000-0000-0000-0000000000a1';
+INSERT INTO arca_consultas (ficha_id, usuario_id, motivo) VALUES ('10000000-0000-0000-0000-000000000024', '00000000-0000-0000-0000-0000000000a1', 'Cargar la clave en ARCA');
+SET app.usuario_rol = 'sistema'; RESET app.usuario_id;
+INSERT INTO eventos (id, tipo, payload) VALUES ('50000000-0000-0000-0000-000000000044', 'ficha.aprobada', '{"numero": "FI-000044"}');
+INSERT INTO eventos_entregas (evento_id, destino, estado) VALUES ('50000000-0000-0000-0000-000000000044', 'comisiones', 'entregado');
+INSERT INTO envios (ficha_id, canal, plantilla, destino, estado) VALUES ('10000000-0000-0000-0000-000000000024', 'whatsapp', 'qr_arca', '+5491100000000', 'enviado');
+SET app.usuario_rol = 'broker'; SET app.usuario_id = '00000000-0000-0000-0000-0000000000b1'; SET client_min_messages = warning;
+TRUNCATE ddjj_respuestas;
+TRUNCATE lecturas_ia;
+TRUNCATE arca_consultas;
+TRUNCATE comisiones;
+TRUNCATE envios;
+TRUNCATE eventos_entregas;
+TRUNCATE eventos CASCADE;
+TRUNCATE mensajes;
+TRUNCATE sala_miembros;
+TRUNCATE salas_chat CASCADE;
+TRUNCATE motivos CASCADE;
+TRUNCATE integrantes CASCADE;
+TRUNCATE fichas CASCADE;
+WITH r AS (INSERT INTO ddjj_respuestas VALUES ('30000000-0000-0000-0000-000000000038','renal','broker', false, NULL) RETURNING 1)
+SELECT 'broker1 suma una respuesta: ' || count(*) || ' fila' FROM r;
+WITH r AS (DELETE FROM ddjj_respuestas WHERE integrante_id = '30000000-0000-0000-0000-000000000038' AND pregunta_id = 'renal' RETURNING 1)
+SELECT 'y la borra: ' || count(*) || ' fila' FROM r;
+RESET client_min_messages;
+SELECT 'siguen: DDJJ ' || (SELECT count(*) > 0 FROM ddjj_respuestas) || ', lecturas ' || (SELECT count(*) > 0 FROM lecturas_ia)
+       || ', consultas ' || (SELECT count(*) > 0 FROM arca_consultas) || ', comisiones ' || (SELECT count(*) > 0 FROM comisiones)
+       || ', envíos ' || (SELECT count(*) > 0 FROM envios) || ', eventos ' || (SELECT count(*) > 0 FROM eventos)
+       || ', entregas ' || (SELECT count(*) > 0 FROM eventos_entregas) || ', mensajes ' || (SELECT count(*) > 0 FROM mensajes)
+       || ', miembros ' || (SELECT count(*) > 0 FROM sala_miembros) || ', salas ' || (SELECT count(*) > 0 FROM salas_chat)
+       || ', motivos ' || (SELECT count(*) > 0 FROM motivos)
+       || ', integrantes ' || (SELECT count(*) > 0 FROM integrantes) || ', Fichas ' || (SELECT count(*) > 0 FROM fichas);
 \set ON_ERROR_ROLLBACK off
 RESET app.usuario_rol; RESET app.usuario_id;
