@@ -73,11 +73,17 @@ test('enrutamiento condicional: Directo sin llamada ni traspaso; Único sin firm
   assert.deepEqual(V.documentacion(fichaBase({ modalidad: 'directo', familiares: [] })), { obligatoria: ['dni_frente', 'dni_dorso'], opcional: ['consentimiento', 'ddjj', 'otro'] });
   assert.deepEqual(V.documentacion(fichaBase()), { obligatoria: ['dni_frente', 'dni_dorso', 'partida', 'codem', 'sabana', 'cdil', 'cert_negativa'], opcional: ['dni_familiar', 'consentimiento', 'ddjj', 'otro'] }, 'con familiares: partidas obligatorias, DNI de los familiares opcional');
   assert.equal(V.TIPOS_DOC.consentimiento.nombre, 'Videollamada de respaldo (solo video)');
-  // El broker sube lo suyo en carga u observada; después del envío, solo lo diferido (DNI de los familiares)
+  // El broker sube lo suyo solo en carga; una vez enviada, nada (salvo lo que Auditoría habilite al observarla)
   assert.equal(V.brokerPuedeSubir(fichaBase(), 'consentimiento'), true);
   assert.equal(V.brokerPuedeSubir(fichaBase(), 'grabacion_auditoria'), false, 'la grabación de la auditoría telefónica es interna');
-  assert.equal(V.brokerPuedeSubir(fichaBase({ estado: 'traspaso' }), 'dni_familiar'), true);
+  assert.equal(V.brokerPuedeSubir(fichaBase({ estado: 'traspaso' }), 'dni_familiar'), false, 'después del envío, el DNI de los familiares lo suma el equipo');
   assert.equal(V.brokerPuedeSubir(fichaBase({ estado: 'traspaso' }), 'partida'), false);
+  const obsDoc = fichaBase({ estado: 'observada', observacion: { motivoId: 'obs-partida', permisos: ['doc:partida'] } });
+  assert.equal(V.brokerPuedeSubir(obsDoc, 'partida'), true, 'observada: sube el documento que habilitó Auditoría');
+  assert.equal(V.brokerPuedeSubir(obsDoc, 'codem'), false, 'y ningún otro');
+  assert.equal(V.brokerPuedeSubir(obsDoc, 'dni_frente'), false);
+  assert.equal(V.brokerPuedeSubir(fichaBase({ estado: 'observada', observacion: { permisos: ['dni'] } }), 'dni_dorso'), true, 'el DNI del titular se habilita con frente y dorso juntos');
+  assert.equal(V.brokerPuedeSubir(fichaBase({ estado: 'observada', observacion: { motivoId: 'obs-doc' } }), 'partida'), false, 'una observación sin permisos no habilita nada');
   assert.equal(V.brokerPuedeSubir(fichaBase({ estado: 'rechazada' }), 'dni_familiar'), false);
   assert.equal(V.brokerPuedeSubir(fichaBase({ familiares: [] }), 'dni_familiar'), false, 'sin familiares no corresponde');
   // Control del Estado 1: con aportes, los aportes; con familiares, los vínculos
@@ -268,11 +274,14 @@ test('observada: el broker corrige; con datos nuevos vuelve al Estado 1 y lo fir
     db.fichas = [f];
     firma(V.eslabon(db, f, 'afiliado', { evidencia: { ip: '1.2.3.4' } }));
     f.estado = 'firma_auditora';
-    V.observar(db, f, { id: 'a1', nombre: 'Ana Gómez', rol: 'auditor' }, { motivoId: 'obs-doc' });
+    V.observar(db, f, { id: 'a1', nombre: 'Ana Gómez', rol: 'auditor' }, { motivoId: 'obs-doc', permisos: ['titular', 'ddjj'] });
     return f;
   };
   let f = armar();
-  assert.equal(V.brokerEditaDatos(f), true, 'observada antes de la aprobación médica: se corrige');
+  assert.equal(V.brokerEditaDatos(f), true, 'la administrativa habilitó los datos del titular y la DDJJ: se corrigen');
+  assert.deepEqual(f.observacion.permisos, ['titular', 'ddjj']);
+  assert.equal(V.brokerPuedeCorregir(f, 'laboral'), false, 'lo que no tildó queda bloqueado');
+  assert.equal(V.brokerPuedeCorregir(f, 'unidad'), false, 'la unidad y el plan, nunca');
   assert.deepEqual(V.destinoReenvio(db, f, ver), { destino: 'firma_auditora', anular: false, motivo: '' }, 'sin cambios vuelve al mismo paso');
   // Cambió la DDJJ que firmó el afiliado: se vuelve a firmar desde el principio
   let antes = V.huellaPartes(f);
@@ -299,8 +308,134 @@ test('observada: el broker corrige; con datos nuevos vuelve al Estado 1 y lo fir
   antes = V.huellaPartes(f);
   f.titular = Object.assign({}, f.titular, { edad: 99 });
   assert.equal(V.marcarCorreccion(f, antes), null);
-  // Observada después de la aprobación médica (Estado 4): ya no se cambian los datos
-  assert.equal(V.brokerEditaDatos(Object.assign(fichaBase({ estado: 'observada' }), { estadoAntesDeObservar: 'traspaso' })), false);
+  // Sin permisos (también las observaciones anteriores a este cambio), el broker no cambia nada: solo la reenvía
+  assert.equal(V.brokerEditaDatos(Object.assign(fichaBase({ estado: 'observada', observacion: { motivoId: 'obs-doc' } }), { estadoAntesDeObservar: 'traspaso' })), false);
+  assert.equal(V.brokerEditaDatos(fichaBase({ estado: 'en_auditoria' })), false, 'enviada: no se edita');
+  assert.equal(V.brokerEditaDatos(fichaBase()), true, 'en carga, todo');
+});
+
+test('observada: la administrativa tilda qué corrige el broker; lo demás queda como estaba', () => {
+  const db = modelo.baseVacia();
+  const aud = { id: 'a1', nombre: 'Ana Gómez', rol: 'auditor' };
+  const f = fichaBase({ estado: 'en_auditoria' });
+  // Opciones: datos (los laborales solo con aportes) y documentos de esa Ficha
+  const ops = V.opcionesCorreccion(f).map((o) => o.id);
+  assert.deepEqual(ops.slice(0, 5), ['titular', 'grupo', 'laboral', 'ddjj', 'dni']);
+  assert.ok(ops.includes('doc:codem') && ops.includes('doc:partida') && ops.includes('doc:dni_familiar'));
+  assert.ok(!V.opcionesCorreccion(fichaBase({ modalidad: 'directo', familiares: [] })).some((o) => o.id === 'laboral' || o.id === 'doc:codem'), 'el Directo no tiene aportes');
+  // Habilitar el grupo familiar arrastra su DDJJ, las partidas y el DNI de los familiares; lo inválido se descarta
+  assert.deepEqual(V.normalizarPermisos(f, ['grupo', 'cualquiera', 'unidad']), ['grupo', 'ddjj', 'doc:partida', 'doc:dni_familiar']);
+  assert.deepEqual(V.permisosSugeridos(f, 'obs-aportes'), ['laboral', 'doc:sabana'], 'cada motivo trae lo sugerido');
+  V.observar(db, f, aud, { motivoId: 'obs-sabana', permisos: ['laboral', 'doc:sabana'] });
+  assert.equal(V.textoCorrecciones(f), 'Datos laborales y aporte y Sábana de aportes');
+  assert.equal(V.brokerCorrigeDocs(f), true);
+  // Al guardar, de lo que llega solo se toma lo habilitado; la unidad, el plan y el medio de pago no cambian
+  const d = V.fusionarCorreccion(f, Object.assign(fichaBase(), { unidad: 'myc', modalidad: 'directo', planId: 'pd', titular: Object.assign({}, f.titular, { nombre: 'Otro' }), laboral: Object.assign({}, f.laboral, { aportePerCapita: 52000 }), familiares: [] }));
+  assert.deepEqual([d.unidad, d.modalidad, d.planId], ['care', 'hibrido', 'ph']);
+  assert.equal(d.titular.nombre, 'Laura', 'el titular no estaba habilitado');
+  assert.equal(d.familiares.length, 1, 'el grupo familiar tampoco');
+  assert.equal(d.laboral.aportePerCapita, 52000, 'el aporte sí');
+  // Al reenviar, solo se exige lo que el broker puede arreglar (más la lista negra, siempre)
+  f.laboral.aportePerCapita = 0;
+  f.familiares[0].nacimiento = '';
+  const p = V.validarEnvio(db, f, hoy);
+  assert.ok(p.some((x) => /aporte/i.test(x)), 'el aporte habilitado se exige');
+  assert.ok(!p.some((x) => /Juan/.test(x)), 'lo del grupo familiar (no habilitado) no le frena el reenvío');
+  // «Cambiar lo que puede corregir»: queda quién y cuándo; con la Ficha fuera de Observada, no
+  const r = V.habilitarCorrecciones(f, aud, ['titular'], { ahora: '2026-01-02T10:00:00.000Z' });
+  assert.deepEqual([r.antes, r.nuevos], [['laboral', 'doc:sabana'], ['titular']]);
+  assert.deepEqual([f.observacion.permisosPor.nombre, f.observacion.permisosEn], ['Ana Gómez', '2026-01-02T10:00:00.000Z']);
+  assert.throws(() => V.habilitarCorrecciones(fichaBase({ estado: 'traspaso' }), aud, ['titular']), /no está observada/);
+  // El titular no queda sin nombre ni con un CUIT de otro DNI
+  assert.match(V.problemaIdentidadTitular(Object.assign({}, f.titular, { apellido: ' ' })), /no pueden quedar vacíos/);
+  assert.match(V.problemaIdentidadTitular(Object.assign({}, f.titular, { dni: '12' })), /DNI del titular no es válido/);
+  assert.match(V.problemaIdentidadTitular(Object.assign({}, f.titular, { cuit: cuit('20', '99888777') })), /no corresponde a su DNI/);
+  assert.equal(V.problemaIdentidadTitular(f.titular), '');
+});
+
+test('aporte mínimo PMO: $17.000 por defecto, lo cambian Comercial y Dirección, frena el envío como PMO', () => {
+  const db = modelo.baseVacia();
+  db.planes.push(...planes());
+  assert.deepEqual([V.aporteMinimoPmo(db).monto, V.aporteMinimoPmo(db).porDefecto], [17000, true]);
+  // Aplica al Plan Único de Care Salud y al PMO de Celius y de MyC; no a los Génesis
+  assert.deepEqual(['unico', 'pmo', 'hibrido', 'directo'].map((m) => V.esPmo(fichaBase({ modalidad: m }))), [true, true, false, false]);
+  const unico = fichaBase({ modalidad: 'unico', planId: 'pu', laboral: { cuitEmpleador: cuit('30', '71234567'), aportePerCapita: 15000 } });
+  assert.match(V.problemaAporteMinimo(db, unico), /no alcanza el mínimo exigido para el Plan Único \(\$\s?17\.000\)/);
+  assert.match(V.problemaAporteMinimo(db, unico), /Génesis Híbrido .* Génesis Directo/, 'en Care Salud sugiere los Génesis');
+  assert.ok(V.validarEnvio(db, unico, hoy).some((x) => /mínimo exigido/.test(x)), 'frena el envío');
+  assert.equal(V.problemaAporteMinimo(db, Object.assign({}, unico, { laboral: { aportePerCapita: 17000 } })), '', 'el mínimo justo alcanza');
+  assert.equal(V.problemaAporteMinimo(db, Object.assign({}, unico, { modalidad: 'hibrido', planId: 'ph' })), '', 'el Híbrido completa de bolsillo');
+  const myc = fichaBase({ unidad: 'myc', modalidad: 'pmo', laboral: { aportePerCapita: 9000 } });
+  assert.match(V.problemaAporteMinimo(db, myc), /PMO de MyC/);
+  assert.doesNotMatch(V.problemaAporteMinimo(db, myc), /Génesis/, 'MyC no tiene los Génesis');
+  // Solo Comercial y ventas y Dirección lo cambian; queda quién y cuándo
+  assert.throws(() => V.fijarAporteMinimo(db, 20000, { id: 'b1', nombre: 'Broker', rol: 'broker' }), /solo Comercial y ventas y Dirección/);
+  assert.throws(() => V.fijarAporteMinimo(db, 20000, { id: 'a1', nombre: 'Auditora', rol: 'auditor' }), /solo Comercial y ventas y Dirección/);
+  assert.throws(() => V.fijarAporteMinimo(db, -5, { id: 'c1', nombre: 'Comercial', rol: 'comercial' }), /monto/i);
+  assert.deepEqual(V.fijarAporteMinimo(db, '$ 20.000', { id: 'c1', nombre: 'Comercial', rol: 'comercial' }, { ahora: '2026-03-01T12:00:00.000Z' }), { anterior: 17000, monto: 20000 });
+  const a = V.aporteMinimoPmo(db);
+  assert.deepEqual([a.monto, a.actualizadoPor.nombre, a.actualizadoEn, a.porDefecto], [20000, 'Comercial', '2026-03-01T12:00:00.000Z', false]);
+  assert.match(V.problemaAporteMinimo(db, Object.assign({}, unico, { laboral: { aportePerCapita: 17000 } })), /20\.000/, 'rige el valor nuevo');
+  V.fijarAporteMinimo(db, 18000, { id: 'ad', nombre: 'Dirección', rol: 'admin' });
+  assert.deepEqual(V.aporteMinimoPmo(db).historial.map((x) => [x.anterior, x.monto]), [[17000, 20000], [20000, 18000]]);
+});
+
+test('correcciones después de la revisión: posterior al médico solo documentos, lo cambiado sigue contando, el monto se lee como se escribe', () => {
+  const db = modelo.baseVacia();
+  db.planes.push(...planes());
+  const aud = { id: 'a1', nombre: 'Ana Gómez', rol: 'auditor' };
+  const bro = { id: 'b1', nombre: 'Broker Uno', rol: 'broker' };
+  // El DNI de los familiares lo suma el equipo en cualquier etapa, también aprobada (es para la credencial); rechazada o desistida, no
+  assert.deepEqual(['en_auditoria', 'traspaso', 'por_aprobar', 'aprobada', 'rechazada', 'desistida'].map((e) => V.subeDiferidoInterno(fichaBase({ estado: e }))), [true, true, true, true, false, false]);
+  // Observada en el Estado 4 (después del médico): los datos ya no se habilitan, solo documentos
+  const e4 = fichaBase({ estado: 'traspaso' });
+  assert.equal(V.observacionPosMedica(e4), true);
+  assert.equal(V.observacionPosMedica(fichaBase({ estado: 'firma_medico' })), false, 'antes de la firma del médico, sí se habilitan datos');
+  assert.ok(!V.opcionesCorreccion(e4).some((o) => o.grupo === 'datos'), 'sin secciones de datos');
+  assert.ok(V.opcionesCorreccion(e4).some((o) => o.id === 'doc:codem'), 'los documentos, sí');
+  assert.deepEqual(V.normalizarPermisos(e4, ['titular', 'grupo', 'laboral', 'ddjj', 'doc:codem']), ['doc:codem'], 'ni el grupo arrastra su DDJJ');
+  V.observar(db, e4, aud, { motivoId: 'obs-doc', permisos: ['titular', 'doc:codem'] });
+  assert.deepEqual(e4.observacion.permisos, ['doc:codem']);
+  assert.equal(V.brokerEditaDatos(e4), false);
+  // Un permiso viejo que nombre datos tampoco los habilita después del médico
+  const vieja = Object.assign(fichaBase({ estado: 'observada', observacion: { motivoId: 'obs-doc', permisos: ['titular', 'doc:codem'] } }), { estadoAntesDeObservar: 'por_aprobar' });
+  assert.equal(V.brokerPuedeCorregir(vieja, 'titular'), false);
+  assert.equal(V.brokerPuedeCorregir(vieja, 'doc:codem'), true);
+  // Si se vuelve a firmar después de enviar el QR de ARCA, sigue al cierre (la gestión de ARCA ya terminó)
+  assert.equal(V.siguiente(fichaBase({ estado: 'firma_medico', arca: { estado: 'finalizada' } })), 'por_aprobar');
+  assert.equal(V.siguiente(fichaBase({ estado: 'firma_medico', arca: { estado: 'cargada' } })), 'traspaso');
+  assert.equal(V.siguiente(fichaBase({ estado: 'firma_medico' })), 'traspaso');
+  // DNI del titular repetido con un familiar: cuenta si se habilitó cualquiera de las dos secciones
+  const dup = (permisos) => Object.assign(fichaBase({ estado: 'observada', observacion: { motivoId: 'obs-doc', permisos }, titular: Object.assign(fichaBase().titular, { dni: '50123456', cuit: cuit('27', '50123456') }) }), { estadoAntesDeObservar: 'en_auditoria' });
+  const repite = (permisos) => V.validarEnvio(db, dup(permisos), hoy).some((x) => /se repite con el titular/.test(x));
+  assert.deepEqual([repite(['titular']), repite(['grupo']), repite(['doc:codem'])], [true, true, false]);
+  // Lo que el broker cambió en esta observación sigue frenando el reenvío aunque después le saquen el permiso
+  const u = fichaBase({ modalidad: 'unico', planId: 'pu', estado: 'en_auditoria', laboral: { cuitEmpleador: cuit('30', '71234567'), aportePerCapita: 42000 } });
+  V.observar(db, u, aud, { motivoId: 'obs-sabana', permisos: ['laboral', 'doc:sabana'] });
+  const antes = V.huellaPartes(u);
+  u.laboral = Object.assign({}, u.laboral, { aportePerCapita: 5000 });
+  assert.deepEqual(V.marcarCorreccion(u, antes, { por: bro }).partes, ['laboral']);
+  V.habilitarCorrecciones(u, aud, ['doc:sabana']);
+  assert.equal(V.brokerPuedeCorregir(u, 'laboral'), false);
+  assert.ok(V.validarEnvio(db, u, hoy).some((x) => /mínimo exigido/.test(x)), 'el aporte que bajó sigue frenando el reenvío');
+  // Al reenviarla, lo corregido queda en el historial y la próxima observación empieza de cero
+  u.laboral.aportePerCapita = 43000;
+  V.reenviar(u, bro, { destino: 'en_auditoria' });
+  assert.equal(u.correccion, undefined);
+  assert.deepEqual(u.correcciones[0].partes, ['laboral']);
+  // El monto del mínimo, como lo escribe la gente: «17.000» son diecisiete mil, no 17
+  assert.deepEqual(['17.000', '$ 17.000', '17000', '17.000,50', '17000,50', '17000.50', '1.250.000', 17000].map(V.leerPesos), [17000, 17000, 17000, 17000.5, 17000.5, 17000.5, 1250000, 17000]);
+  assert.ok(Number.isNaN(V.leerPesos('diecisiete mil')) && Number.isNaN(V.leerPesos('')));
+  assert.equal(V.validarAporteMinimo('17.000'), 17000);
+  assert.throws(() => V.validarAporteMinimo('17'), /no puede ser menor a \$\s?1\.000/, 'menos de $ 1.000 es un error de tipeo');
+  assert.throws(() => V.validarAporteMinimo('diecisiete mil'), /Indicá el monto en pesos/);
+  assert.throws(() => V.validarAporteMinimo('17.000.000'), /demasiado alto/);
+  // El broker recibe solo la regla (el monto): ni quién la cambió ni el historial
+  db.usuarios = [{ id: 'b1', usuario: 'bro1', rol: 'broker', nombre: 'Broker Uno' }];
+  V.fijarAporteMinimo(db, '18.000', { id: 'c1', nombre: 'Comercial', rol: 'comercial' }, { ahora: '2026-03-01T12:00:00.000Z' });
+  assert.deepEqual(modelo.filtrar(db, 'broker', db.usuarios[0]).config.ventas.aporteMinimoPmo, { monto: 18000 });
+  assert.equal(modelo.filtrar(db, 'comercial').config.ventas.aporteMinimoPmo.actualizadoPor.nombre, 'Comercial', 'Comercial ve quién y cuándo');
+  assert.equal(db.config.ventas.aporteMinimoPmo.historial.length, 1, 'filtrar no toca la base');
 });
 
 test('lista negra: CUIT y DNI de todo el grupo; un CUIT bloqueado también bloquea su DNI', () => {
@@ -525,6 +660,26 @@ test('servidor: Híbrido de punta a punta con override y Clave Fiscal tardía, D
   const med = await ingresar('med1', 'clave-med1-12345');
   const com = await ingresar('com1', 'clave-com1-12345');
   assert.equal((await pedir(admin, '/api/ops', { json: { ops: planes().map((rec) => ({ op: 'insert', col: 'planes', rec: Object.assign({ unidad: 'care' }, rec) })) } })).status, 200);
+  // Aporte mínimo PMO: lo ven todos (el broker, la regla); lo cambian solo Comercial y ventas y Dirección, con quién y cuándo
+  assert.equal((await pedir(bro1, '/api/fichas/aporte-minimo')).data.aporteMinimo.monto, 17000, 'por defecto, $ 17.000');
+  assert.equal((await pedir(bro1, '/api/fichas/aporte-minimo', { method: 'PUT', json: { monto: 1000 } })).status, 403, 'el broker no lo cambia');
+  assert.equal((await pedir(aud, '/api/fichas/aporte-minimo', { method: 'PUT', json: { monto: 1000 } })).status, 403, 'Auditoría tampoco');
+  assert.equal((await pedir(com, '/api/fichas/aporte-minimo', { method: 'PUT', json: { monto: 0 } })).status, 400);
+  const am = await pedir(com, '/api/fichas/aporte-minimo', { method: 'PUT', json: { monto: 18500 } });
+  assert.equal(am.status, 200, JSON.stringify(am.data));
+  assert.deepEqual([am.data.aporteMinimo.monto, am.data.aporteMinimo.actualizadoPor.nombre, !!am.data.aporteMinimo.actualizadoEn], [18500, 'Comercial', true]);
+  const cfg = JSON.parse(JSON.stringify(_db().config));
+  cfg.ventas = Object.assign({}, cfg.ventas, { aporteMinimoPmo: 1 });
+  assert.equal((await pedir(admin, '/api/ops', { json: { ops: [{ op: 'config', config: cfg }] } })).status, 200);
+  assert.equal((await pedir(bro1, '/api/datos')).data.config.ventas.aporteMinimoPmo.monto, 18500, 'guardar la configuración general no lo pisa; el broker ve el vigente');
+  assert.equal((await pedir(admin, '/api/fichas/aporte-minimo', { method: 'PUT', json: { monto: 17000 } })).data.aporteMinimo.actualizadoPor.nombre, 'Diego Andrés Romano', 'Dirección también lo cambia');
+  // El broker recibe solo la regla: ni quién la cambió ni el historial (tampoco con los datos generales)
+  assert.deepEqual((await pedir(bro1, '/api/fichas/aporte-minimo')).data.aporteMinimo, { monto: 17000 });
+  assert.deepEqual((await pedir(bro1, '/api/datos')).data.config.ventas.aporteMinimoPmo, { monto: 17000 });
+  assert.ok((await pedir(com, '/api/fichas/aporte-minimo')).data.aporteMinimo.historial.length >= 2, 'Comercial ve el historial');
+  // «17.000» son diecisiete mil; 17 es un error de tipeo
+  assert.equal((await pedir(com, '/api/fichas/aporte-minimo', { method: 'PUT', json: { monto: '17.000' } })).data.aporteMinimo.monto, 17000);
+  assert.equal((await pedir(com, '/api/fichas/aporte-minimo', { method: 'PUT', json: { monto: 17 } })).status, 400);
   /** Avisos del bot que el broker ve en su canal privado. */
   const avisos = async (cookie, brokerId) => (await pedir(cookie, `/api/chat/conversaciones/${chatNucleo.idCanalBroker(brokerId)}/mensajes?limite=200`)).data.mensajes.filter((m) => m.tipo === 'bot');
   const docs = async (cookie, id, tipos) => { for (const tipo of tipos) assert.equal((await subir(cookie, id, tipo, pdf(tipo))).status, 201, tipo); };
@@ -605,15 +760,34 @@ test('servidor: Híbrido de punta a punta con override y Clave Fiscal tardía, D
   assert.equal((await pedir(aud, '/api/fichas/motivos')).data.motivos.filter((x) => x.tipo === 'observada').length, 10, '9 precargados (sin «Clave Fiscal incorrecta»: se vuelve a pedir) + 1');
   assert.equal((await pedir(admin, `/api/fichas/motivos/${nm.data.motivo.id}`, { method: 'DELETE' })).status, 405, 'los motivos no se borran, se desactivan');
   assert.match((await pedir(aud, `/api/fichas/${id}/fase1`, { json: { resultado: 'observar', motivo: 'Escribo cualquier cosa' } })).data.error, /Elegí un motivo de la lista/);
-  assert.equal((await pedir(aud, `/api/fichas/${id}/fase1`, { json: { resultado: 'observar', motivoId: nm.data.motivo.id } })).data.ficha.estado, 'observada');
+  // Al observar, la administrativa tilda qué puede corregir el broker (lo inválido se descarta)
+  assert.equal((await pedir(aud, `/api/fichas/${id}/fase1`, { json: { resultado: 'observar', motivoId: nm.data.motivo.id, permisos: ['titular', 'ddjj', 'unidad', 'inventado'] } })).data.ficha.estado, 'observada');
+  assert.deepEqual(_db().fichas[0].observacion.permisos, ['titular', 'ddjj'], 'la unidad y el plan no se habilitan nunca');
+  assert.ok(_db().fichas[0].historial.some((h) => h.accion === 'Correcciones habilitadas' && h.detalle === 'Datos del titular y Pre-auditoría de la DDJJ de salud'));
   const obs = (await pedir(bro1, `/api/fichas/${id}`)).data.ficha;
-  assert.deepEqual(Object.keys(obs.observacion).sort(), ['comentario', 'en', 'motivo', 'motivoId'], 'el broker ve el motivo, no quién observó');
+  assert.deepEqual(Object.keys(obs.observacion).sort(), ['comentario', 'en', 'motivo', 'motivoId', 'permisos'], 'el broker ve el motivo y qué puede corregir, no quién observó');
+  assert.deepEqual(obs.observacion.permisos, ['titular', 'ddjj']);
+  assert.ok(obs.historial.some((h) => h.accion === 'Correcciones habilitadas' && h.por === 'Equipo Comercial' && /Datos del titular/.test(h.detalle)), 'el broker ve qué le habilitaron, sin el nombre de la administrativa');
   av = await avisos(bro1, ids.bro1);
   assert.equal(av.at(-1).texto.split('\n').at(-1), `Motivo / Detalle: Falta el recibo de sueldo · ${V.AVISO_SIN_COMENTARIO}`);
-  // Observada: el broker corrige (sin cambiar el plan) y queda registrado
-  const corr = await pedir(bro1, `/api/fichas/${id}`, { method: 'PUT', json: fichaCarga({ modalidad: 'directo', planId: 'pd', siTitular: { cardio: 'Hipertensión controlada' }, titular: { domicilio: 'Av. Rivadavia 4321' } }) });
+  // Observada: lo no habilitado queda bloqueado (un documento que no tildaron, el titular sin nombre o con un CUIT ajeno)
+  assert.equal((await subir(bro1, id, 'codem', pdf('otro codem'))).status, 409, 'el CODEM no estaba habilitado');
+  assert.match((await pedir(bro1, `/api/fichas/${id}`, { method: 'PUT', json: fichaCarga({ siTitular: { cardio: 'Hipertensión controlada' }, titular: { nombre: '' } }) })).data.error, /no pueden quedar vacíos/);
+  assert.match((await pedir(bro1, `/api/fichas/${id}`, { method: 'PUT', json: fichaCarga({ siTitular: { cardio: 'Hipertensión controlada' }, titular: { cuit: cuit('20', '99888777') } }) })).data.error, /no corresponde a su DNI/);
+  assert.equal(_db().fichas[0].titular.nombre, 'Laura', 'el rechazo no tocó nada');
+  // Corrige lo habilitado; de lo demás que mande no se toma nada (ni el plan, ni la familia, ni el aporte)
+  const corr = await pedir(bro1, `/api/fichas/${id}`, { method: 'PUT', json: fichaCarga({ modalidad: 'directo', planId: 'pd', siTitular: { cardio: 'Hipertensión controlada' }, titular: { domicilio: 'Av. Rivadavia 4321' }, laboral: { cuitEmpleador: cuit('30', '71234567'), aportePerCapita: 99999, obraSocialActual: 'OSDE' }, familiares: [{ id: 'fam1', nombre: 'Juana', apellido: 'Fernández', dni: '50123456', nacimiento: nac(8), vinculo: 'Hijo/a' }] }) });
   assert.equal(corr.status, 200, JSON.stringify(corr.data));
   assert.equal(corr.data.ficha.modalidad, 'hibrido', 'en una corrección el plan no cambia');
+  assert.deepEqual([_db().fichas[0].titular.domicilio, _db().fichas[0].laboral.aportePerCapita, _db().fichas[0].familiares[0].nombre], ['Av. Rivadavia 4321', 40000, 'Juan'], 'solo cambió lo habilitado');
+  // «Cambiar lo que puede corregir»: Auditoría sí; el broker y Comercial, no
+  assert.equal((await pedir(bro1, `/api/fichas/${id}/permisos`, { json: { permisos: ['grupo'] } })).status, 403);
+  assert.equal((await pedir(com, `/api/fichas/${id}/permisos`, { json: { permisos: ['grupo'] } })).status, 403);
+  const cp = await pedir(aud, `/api/fichas/${id}/permisos`, { json: { permisos: ['titular', 'ddjj', 'doc:codem'] } });
+  assert.equal(cp.status, 200, JSON.stringify(cp.data));
+  assert.deepEqual(cp.data.ficha.observacion.permisos, ['titular', 'ddjj', 'doc:codem']);
+  assert.equal(cp.data.ficha.observacion.permisosPor.nombre, 'Auditora Mañana');
+  assert.equal((await subir(bro1, id, 'codem', pdf('codem nuevo'))).status, 201, 'ahora sí: lo habilitaron');
   assert.ok(corr.data.ficha.historial.some((h) => h.accion === 'Datos corregidos tras la observación' && h.por === 'Broker Uno'));
   assert.equal((await pedir(bro1, `/api/fichas/${id}/enviar`, { json: {} })).data.ficha.estado, 'en_auditoria', 'reenviada con datos corregidos: vuelve al Estado 1');
   // Aprobar el Estado 1 exige el control completo; queda quién lo aprobó y la huella de lo aprobado
@@ -832,7 +1006,7 @@ test('servidor: Híbrido de punta a punta con override y Clave Fiscal tardía, D
   const traz3 = (await pedir(aud, `/api/fichas/${id3}`)).data.trazabilidad;
   assert.equal(fila(traz3, 'medico').texto, 'Aprobado por el Médico Auditor: Dra. Médica Auditora (MN 99.999)');
   assert.match(fila(traz3, 'telefonica').texto, /no lleva auditoría telefónica/);
-  // Después del cierre, el broker todavía agrega el DNI de los familiares (para la credencial)
+  // Una vez enviada, el broker ya no suma documentos (el DNI de los familiares lo suma el equipo)
   assert.equal((await subir(bro1, id3, 'dni_familiar', pdf('dni'))).status, 409, 'sin familiares no corresponde');
 
   // 12. Plan Único: la videollamada del broker como validación (la audita una auditora) y autogestión del afiliado
@@ -850,11 +1024,12 @@ test('servidor: Híbrido de punta a punta con override y Clave Fiscal tardía, D
   assert.equal(t4.data.ficha.estado, 'firma_auditora', 'Plan Único: sin contrato comercial');
   assert.equal(t4.data.firma, null);
   assert.equal(t4.data.ficha.telefonica.aportadaPor.nombre, 'Broker Uno');
-  // El broker sube el DNI de su familiar después del envío (diferido: no cambia lo que se firma)
-  const df = await subir(bro1, id4, 'dni_familiar', pdf('dni del hijo'));
+  // Después del envío el broker no suma nada; el DNI del familiar lo agrega el equipo (diferido: no cambia lo que se firma)
+  assert.match((await subir(bro1, id4, 'dni_familiar', pdf('dni del hijo'))).data.error, /solo se suben los documentos que Auditoría habilita/);
+  assert.equal((await subir(bro1, id4, 'partida', pdf('tarde'))).status, 409, 'después del envío, nada');
+  const df = await subir(aud, id4, 'dni_familiar', pdf('dni del hijo'));
   assert.equal(df.status, 201, JSON.stringify(df.data));
   assert.equal(_db().fichas.find((x) => x.id === id4).documentos.find((d) => d.tipo === 'dni_familiar').diferido, true);
-  assert.equal((await subir(bro1, id4, 'partida', pdf('tarde'))).status, 409, 'después del envío, solo el DNI de los familiares');
   assert.equal((await pedir(aud, `/api/fichas/${id4}/firmar`, { json: { pin: '246810' } })).data.ficha.estado, 'firma_medico');
   assert.equal((await pedir(med, `/api/fichas/${id4}/firmar`, { json: { pin: '135790', dictamen: 'apto' } })).data.ficha.estado, 'traspaso');
   assert.equal((await pedir(aud, `/api/fichas/${id4}/solicitar-clave`, { json: {} })).data.ficha.estado, 'clave_fiscal');

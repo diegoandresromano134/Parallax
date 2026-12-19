@@ -615,7 +615,8 @@ function crearFichas(o) {
     } else if (b.accion === 'rechazado') {
       paso('rechazado', String(b.comentario || '').slice(0, 300));
       const m = V.motivoPorCodigo(o.db(), 'traspaso_rechazado');
-      avisar(V.observar(o.db(), f, quien(u), { motivo: m, comentario: b.comentario }));
+      avisar(V.observar(o.db(), f, quien(u), { motivo: m, comentario: b.comentario, permisos: b.permisos }));
+      evento(f, u, 'Correcciones habilitadas', V.textoCorrecciones(f));
     } else throw err(400, 'Acción de traspaso desconocida.');
     evento(f, u, 'Traspaso', tr.estado);
     o.guardar();
@@ -757,6 +758,17 @@ function crearFichas(o) {
     const mEv = ruta.match(/^eventos\/([\w-]+)\/reintentar$/);
     if (mEv && metodo === 'POST') { if (user.rol !== 'admin') throw err(403, 'Solo Dirección reintenta eventos.'); return json(res, 200, { evento: await o.eventos.reintentar(mEv[1]) }); }
     if (ruta === 'fichas/motivos' || ruta.startsWith('fichas/motivos/')) return rutasMotivos(req, res, ruta, user);
+    // Aporte mínimo PMO: lo ven todos (el broker, la regla); lo cambian solo Comercial y ventas y Dirección
+    if (ruta === 'fichas/aporte-minimo') {
+      if (metodo === 'GET') return json(res, 200, { aporteMinimo: esBroker(user) ? { monto: V.aporteMinimoPmo(o.db()).monto } : V.aporteMinimoPmo(o.db()) });
+      if (metodo !== 'PUT') throw err(405, 'Método no permitido.');
+      if (!V.ajustaAporteMinimo(user)) throw err(403, 'El aporte mínimo PMO lo cambian solo Comercial y ventas y Dirección.');
+      const b = await readJsonBody(req, 4 * 1024);
+      const r = V.fijarAporteMinimo(o.db(), b.monto, quien(user), { ahora: ahora() });
+      o.registrar(user, 'cambio del aporte mínimo PMO', { coleccion: 'config', id: 'aporteMinimoPmo', registro: `${V.pesos(r.anterior)} → ${V.pesos(r.monto)}` });
+      o.guardar();
+      return json(res, 200, { aporteMinimo: V.aporteMinimoPmo(o.db()) });
+    }
     if (ruta === 'fichas/sla' && metodo === 'GET') { if (esBroker(user)) throw err(403, 'Sin acceso.'); return json(res, 200, { demoradas: V.demoradas(o.db()).map((f) => ({ id: f.id, numero: f.numero, estado: f.estado, sla: V.sla(f, { db: o.db() }) })) }); }
     // Lista negra: el broker solo sabe si se puede o no (con límite: no sirve para averiguar DNIs)
     if (ruta === 'fichas/verificar' && metodo === 'POST') {
@@ -816,17 +828,18 @@ function crearFichas(o) {
     const vista = () => (esBroker(user) ? modelo.fichaParaBroker(f, user) : interna(f));
     const cuerpo = () => readJsonBody(req, 64 * 1024);
 
-    // Edición del broker: en carga, o si la observaron antes de la aprobación médica (sin cambiar el plan)
+    // Edición del broker: en carga, todo; observada, solo lo que habilitó la administrativa (el plan, nunca)
     if (!accion && metodo === 'PUT') {
       if (!propia(user, f) && user.rol !== 'admin') throw err(403, 'Solo el broker que la cargó la edita.');
-      if (!V.brokerEditaDatos(f)) throw err(409, f.estado === 'observada' ? 'La observación es posterior a la aprobación médica: los datos ya no se cambian. Subí lo que pidió Auditoría y reenviala.' : 'Una vez enviada, la Ficha no se puede editar: seguila en el tablero.');
+      if (!V.brokerEditaDatos(f)) throw err(409, f.estado === 'observada' ? V.SIN_DATOS_HABILITADOS : 'Una vez enviada, la Ficha no se puede editar: seguila en el tablero.');
       const b = await readJsonBody(req, 256 * 1024);
-      const d = datosDe(b);
       const observada = f.estado === 'observada';
+      // Observada: de lo que llega solo se toma lo habilitado; el resto (y lo que firmó el afiliado) queda como estaba
+      const d = V.fusionarCorreccion(f, datosDe(b));
       if (observada) {
-        // El plan no cambia en una corrección; lo que firmó el afiliado se conserva
-        Object.assign(d, { unidad: V.unidadDe(f).id, modalidad: f.modalidad, planId: f.planId });
-        if (f.ddjj && f.ddjj.afiliado) d.ddjj.afiliado = f.ddjj.afiliado;
+        // El titular no puede quedar sin nombre, ni con un DNI o un CUIL/CUIT que no sirvan
+        const pi = V.problemaIdentidadTitular(d.titular);
+        if (pi) throw err(400, pi);
       }
       if (bloqueadaPorListaNegra(d)) throw err(403, 'Alguno de estos datos no puede afiliarse. Consultá con Auditoría.');
       const antes = V.huellaPartes(f);
@@ -851,7 +864,7 @@ function crearFichas(o) {
       if (esBroker(user)) {
         if (!propia(user, f)) throw err(403, 'No es tu Ficha.');
         if (interno) throw err(403, 'Ese documento lo sube Auditoría.');
-        if (!V.brokerPuedeSubir(f, tipo)) throw err(409, !V.subeBroker(f, tipo) ? 'Ese documento no corresponde a esta Ficha.' : (V.ESTADOS[f.estado] || {}).final ? 'La Ficha ya está cerrada.' : 'Solo se suben documentos mientras se carga o si Auditoría la observó. Después del envío, solo el DNI de los familiares.');
+        if (!V.brokerPuedeSubir(f, tipo)) throw err(409, !V.subeBroker(f, tipo) ? 'Ese documento no corresponde a esta Ficha.' : (V.ESTADOS[f.estado] || {}).final ? 'La Ficha ya está cerrada.' : V.SIN_DOC_HABILITADO);
       } else if (!audita(user)) throw err(403, 'Solo Auditoría y Administración agregan documentos a una Ficha enviada.');
       else if (tipo === 'qr_arca') {
         exigir(f, ['traspaso'], 'El QR de ARCA se carga en el Estado 4, después de la aprobación médica.');
@@ -859,7 +872,7 @@ function crearFichas(o) {
         if (ea !== 'cargada') throw err(409, ea === 'solicitada' ? 'El broker todavía no cargó la Clave Fiscal ni informó la autogestión.' : 'Primero pedile la Clave Fiscal al broker: «Solicitar Clave Fiscal».');
         const v = verificar(f);
         if (!v.valida) throw err(409, `La cadena de firmas no es válida${v.faltan.length ? ` (faltan: ${v.faltan.join(', ')})` : ''}: revisala antes de enviar el QR.`);
-      } else if (T.diferido) { if ((V.ESTADOS[f.estado] || {}).final) throw err(409, 'La Ficha ya está cerrada.'); }
+      } else if (T.diferido) { if (!V.subeDiferidoInterno(f)) throw err(409, 'La Ficha está rechazada o desistida.'); }
       else if (['traspaso', 'clave_fiscal'].includes(f.estado) ? tipo !== 'comprobante_traspaso' : !['borrador', 'enviada', 'en_auditoria', 'auditoria_medica', 'observada', 'auditoria_telefonica'].includes(f.estado)) throw err(409, 'En esta etapa no se agregan documentos: cambiarían lo que ya se firmó.');
       if (o.limitado(`fichas-doc:${user.id}`, 200, 3600e3)) throw err(429, 'Subiste muchos archivos seguidos.');
       const reglas = reglasArchivo(tipo, req.headers['content-type']);
@@ -982,9 +995,10 @@ function crearFichas(o) {
       recalcular(f);
       let firma = null;
       if (b.resultado === 'observar') {
-        const r = V.observar(o.db(), f, quien(user), { motivoId: b.motivoId, comentario: b.comentario });
+        const r = V.observar(o.db(), f, quien(user), { motivoId: b.motivoId, comentario: b.comentario, permisos: b.permisos });
         avisar(r);
         evento(f, user, 'Observada', f.observacion.motivo);
+        evento(f, user, 'Correcciones habilitadas', V.textoCorrecciones(f));
       } else if (b.resultado === 'aprobar') {
         if (V.faltantes(f).length) throw err(400, `Faltan documentos: ${V.faltantes(f).map((t) => V.TIPOS_DOC[t].nombre).join(', ')}.`);
         if (f.preDictamen.alertas.some((x) => x.codigo === 'LISTA_NEGRA')) throw err(409, 'Hay datos en la lista negra.');
@@ -1006,8 +1020,19 @@ function crearFichas(o) {
     }
     if (accion === 'observar') {
       if (!(audita(user) || esMedico(user))) throw err(403, 'Observan una Ficha Auditoría o el Médico Auditor.');
-      avisar(V.observar(o.db(), f, quien(user), { motivoId: b.motivoId, comentario: b.comentario }));
+      avisar(V.observar(o.db(), f, quien(user), { motivoId: b.motivoId, comentario: b.comentario, permisos: b.permisos }));
       evento(f, user, 'Observada', f.observacion.motivo);
+      evento(f, user, 'Correcciones habilitadas', V.textoCorrecciones(f));
+      o.guardar();
+      return json(res, 200, { ficha: interna(f) });
+    }
+    // Observada: la administrativa cambia lo que el broker puede corregir (secciones y documentos)
+    if (accion === 'permisos') {
+      if (!(audita(user) || esMedico(user))) throw err(403, 'Lo que puede corregir el broker lo habilita Auditoría.');
+      exigir(f, ['observada'], 'La Ficha no está observada.');
+      V.habilitarCorrecciones(f, quien(user), b.permisos, { ahora: ahora() });
+      evento(f, user, 'Correcciones habilitadas', V.textoCorrecciones(f));
+      o.registrar(user, 'cambio de lo que puede corregir el broker', { coleccion: 'fichas', id: f.id, registro: `${f.numero} · ${V.textoCorrecciones(f)}`.slice(0, 200) });
       o.guardar();
       return json(res, 200, { ficha: interna(f) });
     }
@@ -1043,7 +1068,10 @@ function crearFichas(o) {
       f.telefonica = Object.assign(origen, { fecha: /^\d{4}-\d{2}-\d{2}/.test(b.fecha || '') ? b.fecha : ahora(), duracionSeg: Number(b.duracionSeg) || null, checklist: PREG.reduce((a2, k) => Object.assign(a2, { [k]: ck[k] === true }), {}), resultado: b.resultado === 'conforme' ? 'conforme' : 'no_conforme', notas: String(b.notas || '').slice(0, 1500), auditora: yo(user), en: ahora() });
       let firma = null;
       if (f.telefonica.resultado === 'conforme') mover(f, V.siguiente(f), user, origen.origen === 'broker' ? 'Videollamada del broker auditada: conforme' : 'Auditoría telefónica conforme');
-      else avisar(V.observar(o.db(), f, quien(user), { motivo: V.motivoPorCodigo(o.db(), 'telefonica_no_conforme'), comentario: b.comentarioBroker || '' }));
+      else {
+        avisar(V.observar(o.db(), f, quien(user), { motivo: V.motivoPorCodigo(o.db(), 'telefonica_no_conforme'), comentario: b.comentarioBroker || '', permisos: b.permisos }));
+        evento(f, user, 'Correcciones habilitadas', V.textoCorrecciones(f));
+      }
       evento(f, user, 'Auditoría telefónica', `${origen.origen === 'broker' ? `Videollamada aportada por el broker (${origen.aportadaPor.nombre})` : 'Llamada de la auditora'} · ${f.telefonica.resultado === 'conforme' ? `conforme · pasa a ${V.ESTADOS[f.estado].nombre}` : 'no conforme'}`, true);
       if (f.telefonica.resultado === 'conforme') firma = await contratoAutomatico(f, base);
       o.guardar();

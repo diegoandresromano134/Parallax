@@ -21,7 +21,7 @@ Al final están las [decisiones tomadas](#4-decisiones-y-supuestos) donde el ped
 
 | Requisito | Dónde está |
 |---|---|
-| Reglas compartidas: unidades, planes, estados 1 a 4, `siguiente()`, motivos, override, SLA, cruce del DNI, DDJJ, plantilla del bot, domicilio y edad, documentación obligatoria y opcional, Clave Fiscal del Estado 4, trazabilidad | `js/core/ventas.js` (lo usan el servidor, el panel y la demostración) |
+| Reglas compartidas: unidades, planes, estados 1 a 4, `siguiente()`, motivos, override, SLA, cruce del DNI, DDJJ, plantilla del bot, domicilio y edad, documentación obligatoria y opcional, Clave Fiscal del Estado 4, trazabilidad, aporte mínimo PMO, qué corrige el broker en una Ficha observada | `js/core/ventas.js` (lo usan el servidor, el panel y la demostración) |
 | Solo video para el broker: lee el contenedor del archivo y busca una pista de video | `js/core/medios.js` (navegador y servidor) |
 | Aislamiento por broker en los datos (`fichaParaBroker`, `filtrar`) | `js/core/modelo.js` |
 | API, middleware, archivos en espera (DNI sin borrador), Clave Fiscal AES-256, firmas, override, QR, aprobación, legajo inmutable | `server/fichas.js` |
@@ -36,11 +36,11 @@ Al final están las [decisiones tomadas](#4-decisiones-y-supuestos) donde el ped
 
 | Rol (`modelo.js`) | En el Módulo Comercial |
 |---|---|
-| `broker` | Carga y sigue **solo sus** Fichas. Carga la Clave Fiscal recién cuando Administración se la pide (Estado 4). En el chat ve un único canal, con «Equipo Comercial». No ve el pre-dictamen, ni la grabación, ni la evidencia de las firmas, ni la lista negra, ni la trazabilidad interna. |
-| `comercial` | Equipo Comercial interno: ve todas las Fichas y atiende un chat por broker. |
-| `auditor` | Administración de Auditoría: Estado 1, auditoría telefónica (o la auditoría de la videollamada que aportó el broker) y sello de la auditora (hash). En el Estado 4 es Administración: «Solicitar Clave Fiscal», QR de ARCA y cierre. |
+| `broker` | Carga y sigue **solo sus** Fichas. Edita solo mientras la Ficha es un borrador: una vez enviada no cambia nada, salvo lo que Auditoría le habilite al observarla. Carga la Clave Fiscal recién cuando Administración se la pide (Estado 4). Ve el aporte mínimo PMO, pero no lo cambia. En el chat ve un único canal, con «Equipo Comercial». No ve el pre-dictamen, ni la grabación, ni la evidencia de las firmas, ni la lista negra, ni la trazabilidad interna. |
+| `comercial` | Equipo Comercial interno: ve todas las Fichas y atiende un chat por broker. Cambia el **aporte mínimo PMO** desde la bandeja de Fichas. |
+| `auditor` | Administración de Auditoría: Estado 1, auditoría telefónica (o la auditoría de la videollamada que aportó el broker) y sello de la auditora (hash). Al observar una Ficha, tilda qué puede corregir el broker. En el Estado 4 es Administración: «Solicitar Clave Fiscal», QR de ARCA y cierre. |
 | `medico` | Médico Auditor: dictamen y aprobación con hash (Estado 3). |
-| `admin` | **Administrador Principal** (el nombre sale de `SALUD_ADMIN_NOMBRE`, por ejemplo Diego Andrés Romano). Ve todo, hace el override del Médico Auditor con su propio hash, edita el catálogo de motivos y crea los grupos del chat. |
+| `admin` | **Administrador Principal** (el nombre sale de `SALUD_ADMIN_NOMBRE`, por ejemplo Diego Andrés Romano). Ve todo, hace el override del Médico Auditor con su propio hash, edita el catálogo de motivos, cambia el aporte mínimo PMO y crea los grupos del chat. |
 
 ---
 
@@ -171,6 +171,40 @@ BEGIN
 END $$ LANGUAGE plpgsql;
 CREATE TRIGGER plantilla_solo_con_contrato BEFORE INSERT OR UPDATE ON plantillas_contrato
   FOR EACH ROW EXECUTE FUNCTION exige_plan_con_contrato();
+
+-- Aporte mínimo PMO: un solo valor vigente (por defecto $ 17.000 por cápita). Vale para los planes PMO
+-- (Plan Único de Care, PMO de Celius y de MyC). Lo cambian solo Comercial y ventas y Dirección; cada cambio
+-- guarda quién y cuándo, y queda en el historial.
+CREATE TABLE parametros_ventas (
+  id                boolean PRIMARY KEY DEFAULT true CHECK (id),              -- una sola fila
+  -- Al menos $ 1.000: frena los errores de tipeo (17 en lugar de 17.000)
+  aporte_minimo_pmo numeric(12,2) NOT NULL DEFAULT 17000 CHECK (aporte_minimo_pmo >= 1000 AND aporte_minimo_pmo <= 10000000),
+  actualizado_por   uuid REFERENCES usuarios,
+  actualizado_en    timestamptz
+);
+INSERT INTO parametros_ventas DEFAULT VALUES;
+CREATE TABLE aporte_minimo_historial (
+  id       bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  monto    numeric(12,2) NOT NULL,
+  anterior numeric(12,2) NOT NULL,
+  por      uuid NOT NULL REFERENCES usuarios,
+  en       timestamptz NOT NULL DEFAULT now()
+);
+CREATE FUNCTION cambiar_aporte_minimo() RETURNS trigger AS $$
+BEGIN
+  IF current_setting('app.usuario_rol', true) IS DISTINCT FROM 'comercial'
+     AND current_setting('app.usuario_rol', true) IS DISTINCT FROM 'admin' THEN
+    RAISE EXCEPTION 'El aporte mínimo PMO lo cambian solo Comercial y ventas y Dirección';
+  END IF;
+  NEW.actualizado_por := current_setting('app.usuario_id')::uuid;
+  NEW.actualizado_en  := now();
+  INSERT INTO aporte_minimo_historial (monto, anterior, por) VALUES (NEW.aporte_minimo_pmo, OLD.aporte_minimo_pmo, NEW.actualizado_por);
+  RETURN NEW;
+END $$ LANGUAGE plpgsql;
+CREATE TRIGGER aporte_minimo_quien BEFORE UPDATE ON parametros_ventas
+  FOR EACH ROW EXECUTE FUNCTION cambiar_aporte_minimo();
+-- El broker ve la regla, no quién la cambió
+CREATE VIEW aporte_minimo_vigente AS SELECT aporte_minimo_pmo FROM parametros_ventas;
 ```
 
 ### 1.4 Fichas e integrantes
@@ -200,6 +234,12 @@ CREATE TABLE fichas (
   -- Observada / Rechazada: motivo del catálogo (obligatorio) + comentario (opcional)
   observacion_motivo_id text,                       -- FK a motivos (1.8)
   observacion_comentario text,
+  -- Lo que la administrativa habilita al observar: el broker corrige solo eso (2.2)
+  observacion_permisos     text[] NOT NULL DEFAULT '{}',
+  observacion_permisos_por uuid REFERENCES usuarios,      -- último «Cambiar lo que puede corregir»
+  observacion_permisos_en  timestamptz,
+  -- Lo que el broker cambió en esta observación: sus controles cuentan al reenviar, aunque después le saquen el permiso
+  correccion_partes        text[] NOT NULL DEFAULT '{}',
   rechazo_motivo_id     text,                       -- FK a motivos (1.8)
   rechazo_comentario    text,
 
@@ -214,7 +254,14 @@ CREATE TABLE fichas (
   creado_en         timestamptz NOT NULL DEFAULT now(),
 
   CHECK (estado <> 'observada' OR observacion_motivo_id IS NOT NULL),
-  CHECK (estado <> 'rechazada' OR rechazo_motivo_id IS NOT NULL)
+  CHECK (estado <> 'rechazada' OR rechazo_motivo_id IS NOT NULL),
+  CHECK (observacion_permisos <@ ARRAY['titular', 'grupo', 'laboral', 'ddjj', 'dni', 'doc:dni_familiar', 'doc:partida',
+         'doc:codem', 'doc:sabana', 'doc:cdil', 'doc:cert_negativa', 'doc:ddjj', 'doc:consentimiento', 'doc:otro']),
+  -- Habilitar el grupo familiar incluye su DDJJ, las partidas y el DNI de los familiares
+  CHECK (NOT ('grupo' = ANY (observacion_permisos)) OR observacion_permisos @> ARRAY['ddjj', 'doc:partida', 'doc:dni_familiar']),
+  -- Observada después de la aprobación médica (Estado 4): los datos ya no se cambian, solo documentos
+  CHECK (estado <> 'observada' OR estado_antes_de_observar NOT IN ('traspaso', 'por_aprobar')
+         OR NOT (observacion_permisos && ARRAY['titular', 'grupo', 'laboral', 'ddjj']))
 );
 CREATE INDEX fichas_por_broker ON fichas (broker_id, estado);
 CREATE INDEX fichas_sla    ON fichas (estado, estado_desde) WHERE estado NOT IN ('aprobada', 'rechazada', 'desistida');
@@ -225,8 +272,8 @@ CREATE TABLE integrantes (
   ficha_id     uuid NOT NULL REFERENCES fichas ON DELETE RESTRICT,
   es_titular   boolean NOT NULL,
   orden        int NOT NULL,                          -- 0 = titular
-  nombre       text NOT NULL,
-  apellido     text NOT NULL,
+  nombre       text NOT NULL CHECK (btrim(nombre) <> ''),     -- nunca en blanco
+  apellido     text NOT NULL CHECK (btrim(apellido) <> ''),
   dni          varchar(9) NOT NULL CHECK (dni ~ '^\d{7,9}$'),
   edad         int CHECK (edad BETWEEN 0 AND 120),
   nacimiento   date,
@@ -267,7 +314,94 @@ CREATE TABLE ddjj_respuestas (
   CHECK (NOT respuesta OR length(trim(detalle)) > 0),
   PRIMARY KEY (integrante_id, pregunta_id, origen)
 );
+
+-- Correcciones del broker (2.2). Edita solo el borrador. Una vez enviada no cambia nada, salvo lo que la
+-- administrativa habilitó al observarla; la unidad, el plan y la observación no los toca nunca.
+-- En el Estado 4 solo informa la autogestión del afiliado (la clave va en arca_claves, 1.5).
+CREATE FUNCTION correccion_del_broker() RETURNS trigger AS $$
+DECLARE libres text[] := ARRAY['estado', 'estado_desde', 'estado_antes_de_observar', 'enviada_en', 'avisar_cambio_clave'];
+BEGIN
+  -- Cada observación empieza sin correcciones registradas
+  IF NEW.estado = 'observada' AND OLD.estado IS DISTINCT FROM 'observada' THEN NEW.correccion_partes := '{}'; END IF;
+  IF current_setting('app.usuario_rol', true) IS DISTINCT FROM 'broker' OR OLD.estado = 'borrador' THEN RETURN NEW; END IF;
+  IF OLD.estado = 'traspaso' THEN
+    libres := ARRAY['arca_autogestion', 'avisar_cambio_clave'];
+  ELSIF OLD.estado <> 'observada' THEN
+    RAISE EXCEPTION 'Una vez enviada, la Ficha no se puede editar';
+  ELSIF 'laboral' = ANY (OLD.observacion_permisos) THEN
+    libres := libres || ARRAY['cuit_empleador', 'razon_social_empleador', 'aporte_per_capita', 'obra_social_actual'];
+  END IF;
+  IF (to_jsonb(NEW) - libres) IS DISTINCT FROM (to_jsonb(OLD) - libres) THEN
+    RAISE EXCEPTION 'Una vez enviada, el broker cambia solo lo que habilitó Auditoría';
+  END IF;
+  -- Si tocó los datos laborales, el reenvío controla el aporte mínimo aunque después le saquen el permiso
+  -- (la aplicación registra también el titular, el grupo y la DDJJ; acá alcanza con lo que controla el envío)
+  IF OLD.estado = 'observada' AND NOT ('laboral' = ANY (NEW.correccion_partes))
+     AND ROW(NEW.cuit_empleador, NEW.razon_social_empleador, NEW.aporte_per_capita, NEW.obra_social_actual)
+         IS DISTINCT FROM ROW(OLD.cuit_empleador, OLD.razon_social_empleador, OLD.aporte_per_capita, OLD.obra_social_actual) THEN
+    NEW.correccion_partes := array_append(NEW.correccion_partes, 'laboral');
+  END IF;
+  RETURN NEW;
+END $$ LANGUAGE plpgsql;
+CREATE TRIGGER ficha_correccion_broker BEFORE UPDATE ON fichas FOR EACH ROW EXECUTE FUNCTION correccion_del_broker();
+
+-- Titular y familiares: después del envío, solo con «Datos del titular» o «Grupo familiar» habilitados.
+-- El titular no se quita nunca; su nombre, DNI y CUIL ya no pueden quedar vacíos ni inválidos (CHECK de arriba).
+CREATE FUNCTION integrante_del_broker() RETURNS trigger AS $$
+DECLARE f fichas; fila integrantes;
+BEGIN
+  IF TG_OP = 'DELETE' THEN fila := OLD; ELSE fila := NEW; END IF;
+  IF current_setting('app.usuario_rol', true) IS DISTINCT FROM 'broker' THEN RETURN fila; END IF;
+  SELECT * INTO f FROM fichas WHERE id = fila.ficha_id;
+  IF f.estado = 'borrador' OR (f.estado = 'observada'
+     AND (CASE WHEN fila.es_titular THEN 'titular' ELSE 'grupo' END) = ANY (f.observacion_permisos)
+     AND NOT (TG_OP = 'DELETE' AND fila.es_titular)) THEN
+    RETURN fila;
+  END IF;
+  RAISE EXCEPTION 'Auditoría no habilitó este cambio en la Ficha %', f.numero;
+END $$ LANGUAGE plpgsql;
+CREATE TRIGGER integrante_correccion_broker BEFORE INSERT OR UPDATE OR DELETE ON integrantes
+  FOR EACH ROW EXECUTE FUNCTION integrante_del_broker();
+
+-- Pre-auditoría de la DDJJ: después del envío, solo con «Pre-auditoría de la DDJJ» habilitada
+CREATE FUNCTION ddjj_del_broker() RETURNS trigger AS $$
+DECLARE f fichas; integ uuid;
+BEGIN
+  IF TG_OP = 'DELETE' THEN integ := OLD.integrante_id; ELSE integ := NEW.integrante_id; END IF;
+  IF current_setting('app.usuario_rol', true) IS NOT DISTINCT FROM 'broker' THEN
+    SELECT fi.* INTO f FROM fichas fi JOIN integrantes i ON i.ficha_id = fi.id WHERE i.id = integ;
+    IF NOT (f.estado = 'borrador' OR (f.estado = 'observada' AND 'ddjj' = ANY (f.observacion_permisos))) THEN
+      RAISE EXCEPTION 'Auditoría no habilitó la DDJJ en esta observación';
+    END IF;
+  END IF;
+  IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+  RETURN NEW;
+END $$ LANGUAGE plpgsql;
+CREATE TRIGGER ddjj_correccion_broker BEFORE INSERT OR UPDATE OR DELETE ON ddjj_respuestas
+  FOR EACH ROW EXECUTE FUNCTION ddjj_del_broker();
+
+-- Envío y reenvío: un plan PMO no sale con un aporte per cápita menor al mínimo vigente.
+-- En el reenvío de una observada se controla si Auditoría habilitó los datos laborales o si el broker los cambió
+-- en esta observación (aunque después le hayan sacado el permiso).
+CREATE FUNCTION envio_con_aporte_minimo() RETURNS trigger AS $$
+DECLARE minimo numeric;
+BEGIN
+  IF ((OLD.estado = 'borrador' AND NEW.estado = 'enviada')
+      OR (OLD.estado = 'observada' AND NEW.estado NOT IN ('rechazada', 'desistida')
+          AND ('laboral' = ANY (OLD.observacion_permisos) OR 'laboral' = ANY (OLD.correccion_partes))))
+     AND (SELECT modalidad FROM planes_unidad WHERE id = NEW.plan_unidad_id) IN ('unico', 'pmo') THEN
+    SELECT aporte_minimo_pmo INTO minimo FROM parametros_ventas;
+    IF NEW.aporte_per_capita IS NULL OR NEW.aporte_per_capita < minimo THEN
+      RAISE EXCEPTION 'El aporte per cápita (%) no alcanza el mínimo exigido para el PMO (%)', coalesce(NEW.aporte_per_capita::text, 'sin cargar'), minimo;
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$ LANGUAGE plpgsql;
+CREATE TRIGGER ficha_envio_aporte_minimo BEFORE UPDATE OF estado ON fichas
+  FOR EACH ROW WHEN (OLD.estado IS DISTINCT FROM NEW.estado) EXECUTE FUNCTION envio_con_aporte_minimo();
 ```
+
+En la base JSON del servidor, lo que habilita la administrativa vive en la Ficha: `observacion.permisos` (y `permisosPor` y `permisosEn` cuando se cambia después). El aporte mínimo vive en `config.ventas.aporteMinimoPmo`, con `monto`, `actualizadoPor`, `actualizadoEn` y los últimos 20 cambios en `historial`. Las reglas están en [§2.2](#22-máquina-de-estados-condicional).
 
 ### 1.5 Clave Fiscal ARCA (AES-256)
 
@@ -312,8 +446,9 @@ CREATE TABLE documentos (
   id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   ficha_id    uuid NOT NULL REFERENCES fichas ON DELETE RESTRICT,
   integrante_id uuid REFERENCES integrantes,
-  tipo        text NOT NULL,      -- dni_frente, dni_dorso, codem, sabana, partida, cdil, cert_negativa,
-                                  -- multimedia, grabacion_auditoria, contrato, ddjj_firmada, qr_arca, evidencia_*
+  tipo        text NOT NULL,      -- dni_frente, dni_dorso, dni_familiar, codem, sabana, partida, cdil, cert_negativa,
+                                  -- ddjj, consentimiento (videollamada del broker, solo video), otro,
+                                  -- grabacion_auditoria, contrato, ddjj_firmada, qr_arca, evidencia_*
   nombre      text NOT NULL,
   mime        text NOT NULL,
   tamano      bigint NOT NULL,
@@ -346,6 +481,20 @@ BEGIN
   RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
 END $$ LANGUAGE plpgsql;
 CREATE TRIGGER doc_inmutable BEFORE UPDATE OR DELETE ON documentos FOR EACH ROW EXECUTE FUNCTION legajo_inmutable();
+
+-- Después del envío, el broker sube solo los documentos que Auditoría habilitó al observar (2.2)
+CREATE FUNCTION documento_del_broker() RETURNS trigger AS $$
+DECLARE f fichas;
+BEGIN
+  IF current_setting('app.usuario_rol', true) IS DISTINCT FROM 'broker' THEN RETURN NEW; END IF;
+  SELECT * INTO f FROM fichas WHERE id = NEW.ficha_id;
+  IF f.estado = 'borrador' OR (f.estado = 'observada' AND
+     (CASE WHEN NEW.tipo IN ('dni', 'dni_frente', 'dni_dorso') THEN 'dni' ELSE 'doc:' || NEW.tipo END) = ANY (f.observacion_permisos)) THEN
+    RETURN NEW;
+  END IF;
+  RAISE EXCEPTION 'Una vez enviada, solo se suben los documentos que Auditoría habilita al observarla';
+END $$ LANGUAGE plpgsql;
+CREATE TRIGGER doc_carga_broker BEFORE INSERT ON documentos FOR EACH ROW EXECUTE FUNCTION documento_del_broker();
 
 -- Lectura de la IA (Vision/OCR) por documento: interna
 CREATE TABLE lecturas_ia (
@@ -581,8 +730,8 @@ CREATE POLICY fichas_ver ON fichas FOR SELECT
   USING (NOT es_broker() OR broker_id = yo());
 CREATE POLICY fichas_crear ON fichas FOR INSERT
   WITH CHECK (NOT es_broker() OR (broker_id = yo() AND estado = 'borrador'));
-CREATE POLICY fichas_editar ON fichas FOR UPDATE
-  USING (NOT es_broker() OR (broker_id = yo() AND estado IN ('borrador', 'observada')));
+CREATE POLICY fichas_editar ON fichas FOR UPDATE              -- qué columnas: ficha_correccion_broker (1.4)
+  USING (NOT es_broker() OR (broker_id = yo() AND estado IN ('borrador', 'observada', 'traspaso')));
 CREATE POLICY integrantes_ver ON integrantes FOR ALL
   USING (NOT es_broker() OR EXISTS (SELECT 1 FROM fichas f WHERE f.id = ficha_id AND f.broker_id = yo()));
 CREATE POLICY documentos_ver ON documentos FOR ALL
@@ -594,14 +743,14 @@ CREATE ROLE rol_broker NOLOGIN;
 REVOKE ALL ON fichas, integrantes, documentos, lecturas_ia, firmas_ficha, lista_negra, arca_claves FROM rol_broker;
 
 CREATE VIEW fichas_broker WITH (security_barrier) AS          -- sin pre-dictamen, override ni dictamen médico
-  SELECT id, numero, plan_unidad_id, estado, estado_desde, arca_autogestion,
-         observacion_motivo_id, observacion_comentario, rechazo_motivo_id, rechazo_comentario, creado_en
+  SELECT id, numero, plan_unidad_id, estado, estado_desde, arca_autogestion, observacion_motivo_id,
+         observacion_comentario, observacion_permisos, rechazo_motivo_id, rechazo_comentario, creado_en
   FROM fichas WHERE broker_id = yo();
 CREATE VIEW documentos_broker WITH (security_barrier) AS      -- sin grabación, QR ni evidencia de firmas
   SELECT d.id, d.ficha_id, d.tipo, d.nombre, d.mime, d.tamano, d.subido_en
   FROM documentos d JOIN fichas f ON f.id = d.ficha_id
   WHERE f.broker_id = yo() AND NOT d.interno;
-GRANT SELECT ON fichas_broker, documentos_broker TO rol_broker;
+GRANT SELECT ON fichas_broker, documentos_broker, aporte_minimo_vigente TO rol_broker;
 ```
 
 ### 1.10 Salas de chat
@@ -840,9 +989,10 @@ function mover(f, nuevo, u, detalle = '') {
 **Observada y Rechazada.** El motivo sale siempre del catálogo (`resolverMotivo` rechaza un id inexistente o inactivo) y no hay texto libre en el motivo principal. El comentario es opcional:
 
 ```js
-function observar(db, f, quien, { motivoId, comentario = '' }) {
+function observar(db, f, quien, { motivoId, comentario = '', permisos = [] }) {
   const m = resolverMotivo(db, 'observada', motivoId);          // solo del desplegable
-  f.observacion = { motivoId: m.id, motivo: m.texto, comentario: comentario.trim(), por: quienDe(quien), en: ahora };
+  // permisos: lo que la administrativa habilita al broker para corregir (sin permisos, no toca nada)
+  f.observacion = { motivoId: m.id, motivo: m.texto, comentario: comentario.trim(), permisos: normalizarPermisos(f, permisos), por: quienDe(quien), en: ahora };
   f.estadoAntesDeObservar = f.estado === 'enviada' ? 'en_auditoria' : f.estado;
   return transicion(f, 'observada', quien, { detalle: m.texto });
 }
@@ -855,6 +1005,36 @@ function rechazar(db, f, quien, { motivoId, comentario = '' }) {
 ```
 
 Si el comentario queda vacío, el broker ve el motivo y el aviso estándar «Para más detalle, consultá con la administrativa comercial.» (`AVISO_SIN_COMENTARIO`).
+
+**Qué corrige el broker.** El broker edita la Ficha solo mientras es un borrador. Una vez enviada no cambia nada, salvo lo que Auditoría le habilite al observarla. Al observar, la administrativa tilda qué puede corregir:
+- **Datos:** «Datos del titular», «Grupo familiar», «Datos laborales y aporte» (solo en planes con aportes) y «Pre-auditoría de la DDJJ de salud».
+- **Documentos:** «DNI del titular (fotos de frente y dorso)» y cada documento de la Ficha: CODEM, sábana, partidas, CDIL, certificación negativa, DNI de los familiares, videollamada, DDJJ en papel y otro.
+
+El motivo sugiere qué tildar (`PERMISOS_SUGERIDOS`): «El DNI no coincide con los datos cargados» marca el titular y el DNI; «Los aportes declarados no coinciden con la sábana», los datos laborales y la sábana. Igual decide la administrativa. Habilitar el grupo familiar suma su DDJJ, las partidas y el DNI de los familiares (`ARRASTRA_GRUPO`). Si no tilda nada, el broker solo puede reenviarla. La unidad, el plan y el medio de pago no se cambian nunca después del envío.
+
+Si la observación es posterior a la aprobación médica (la Ficha estaba en el Estado 4: traspaso, Clave Fiscal o por aprobar), solo se habilitan documentos: los datos ya los firmaron la auditora y el Médico Auditor (o el override) y ya empezó la gestión de ARCA (`observacionPosMedica`). La pantalla de la administrativa lo explica en lugar de ofrecer las secciones de datos, `normalizarPermisos` las descarta aunque lleguen en un pedido armado a mano y `brokerPuedeCorregir` las rechaza aunque un permiso viejo las nombre.
+
+```js
+function brokerPuedeCorregir(f, parte) {          // 'titular', 'grupo', 'laboral', 'ddjj', 'dni' o 'doc:<tipo>'
+  if (f.estado === 'borrador') return true;
+  if (f.estado !== 'observada' || parte === 'unidad') return false;
+  if (SECCIONES_DATOS.includes(parte) && observacionPosMedica(f)) return false;   // Estado 4: solo documentos
+  return permisosObservacion(f).includes(parte);
+}
+```
+
+El servidor no confía en la pantalla:
+- `PUT /api/fichas/<id>` pasa por `fusionarCorreccion`. Deja la unidad, el plan y el medio de pago como estaban y repone cada sección no habilitada: aunque un pedido armado a mano mande otros valores, solo cambia lo habilitado. Si no hay ningún dato habilitado, responde 409.
+- En una Ficha observada, el nombre y el apellido del titular no pueden quedar vacíos, y el DNI y el CUIL/CUIT tienen que ser válidos y corresponderse (`problemaIdentidadTitular`).
+- Los documentos y las fotos del DNI se suben solo si están habilitados (`brokerPuedeSubir`). Si no, responde 409: «Una vez enviada, solo se suben los documentos que Auditoría habilita al observarla.».
+- Al reenviar, `validarEnvio` controla lo habilitado y también lo que el broker cambió en esa observación (`correccion.partes`), aunque después la administrativa le saque el permiso: por ejemplo, un aporte que bajó del mínimo no se reenvía. Un DNI de familiar repetido con el del titular cuenta si está habilitado cualquiera de las dos secciones.
+- Corregir datos la devuelve al Estado 1 y anula las firmas, como antes (`destinoReenvio`). Si se vuelve a firmar después de enviado el QR de ARCA (por un documento nuevo tras una observación del Estado 4), al terminar las firmas pasa directo al cierre: la gestión de ARCA ya terminó (`siguiente`).
+
+Mientras la Ficha sigue observada, la administrativa puede cambiar lo habilitado con «Cambiar lo que puede corregir» (`POST /api/fichas/<id>/permisos`, Auditoría o el Médico Auditor). Cada cambio queda en el historial como «Correcciones habilitadas», con su nombre; el broker lo ve a nombre de «Equipo Comercial». Con el servidor, la pantalla del broker toma el cambio sola con la sincronización general (cada 20 segundos consulta si hubo cambios y recarga solo si los hubo), así que el lápiz aparece sin recargar.
+
+**Aporte mínimo PMO.** Los planes PMO exigen un aporte per cápita mínimo: el Plan Único de Care Salud y el PMO de Celius y de MyC (`esPmo`). Por defecto es $ 17.000 (`APORTE_MINIMO_PMO`). Con un aporte menor, `problemasEnvio` suma el problema y la Ficha no se envía como PMO. En una Ficha nueva o en carga de Care, la alerta sugiere pasarla al Génesis Híbrido o al Génesis Directo. En una ya enviada no, porque el plan no se cambia. El valor lo cambian solo Comercial y ventas y Dirección (`ajustaAporteMinimo`) con `PUT /api/fichas/aporte-minimo`, y queda quién y cuándo. La operación genérica de configuración (`op: 'config'`) no lo pisa: el servidor conserva el valor guardado.
+
+El monto se escribe como se lee: `leerPesos` entiende «17.000», «$ 17.000» y «17.000,50», y `validarAporteMinimo` lo acepta entre $ 1.000 y $ 10.000.000 (menos de $ 1.000 es casi seguro un error de tipeo, como 17 en lugar de 17.000). La ventana del ajuste muestra cómo queda el monto mientras se escribe y, si no sirve, avisa y no se cierra. El broker recibe solo el monto, ni quién lo cambió ni el historial: así lo devuelven `GET /api/fichas/aporte-minimo` y los datos generales (`configParaBroker`).
 
 En el servidor, rechazar pide además escribir `RECHAZAR` para confirmar, porque es irreversible. Lo pueden hacer solo Auditoría o el Médico Auditor. Las entradas van a la colección `listaNegra`. Desde ese momento, `POST /api/fichas` y el envío de cualquier Ficha con esos datos responden 403 con el mensaje genérico.
 
@@ -1080,9 +1260,9 @@ La videollamada del broker es opcional. Si la hay, la auditora puede usarla como
 | Grupo | Documentos |
 |---|---|
 | Obligatoria para enviar a auditoría | DNI del titular (frente y dorso). Partidas (nacimiento, matrimonio o convivencia), si hay familiares: acreditan el vínculo. Con aportes (Plan Único, Génesis Híbrido y PMO): CODEM, sábana de aportes, CDIL y certificación negativa. |
-| Opcional / Diferida | DNI de los familiares (se puede agregar después del envío, para la credencial), videollamada de respaldo, DDJJ en papel escaneada y otro documento. |
+| Opcional / Diferida | DNI de los familiares (si no se sube en la carga, lo pide y lo sube el equipo después del QR, para la credencial), videollamada de respaldo, DDJJ en papel escaneada y otro documento. |
 
-El DNI de los familiares que se agrega después del envío queda marcado `diferido`: no cambia lo que se firmó.
+El DNI de los familiares que se agrega después del envío queda marcado `diferido`: no cambia lo que se firmó. Lo sube el equipo interno en cualquier etapa, también con la Ficha aprobada (es para la credencial); en una rechazada o desistida, no (`subeDiferidoInterno`).
 
 **Datos del titular.** `validarEnvio` exige además el domicilio completo: domicilio, localidad, provincia (una de las 24 jurisdicciones), código postal (4 números o el CPA de 8 caracteres) y país (Argentina por defecto). La edad no se tipea: el servidor la calcula de la fecha de nacimiento (`V.edadGuardada`) e ignora la que mande el navegador. La fecha de nacimiento es obligatoria para el titular y para cada familiar.
 
@@ -1100,9 +1280,9 @@ El DNI de los familiares que se agrega después del envío queda marcado `diferi
 | `POST /api/fichas/previos?tipo=&nombre=` | broker | Sube un archivo «en espera» desde la Ficha nueva (mismas reglas que un documento). El DNI se lee enseguida |
 | `GET`, `DELETE /api/fichas/previos/<id>` | quien lo subió | Estado de la lectura del DNI · quitarlo |
 | `POST /api/fichas` | broker | Crea el borrador con los archivos en espera (`previos`). Bloquea la lista negra |
-| `PUT /api/fichas/<id>` | su broker | Guarda una sección (lápiz) en borrador u observada |
+| `PUT /api/fichas/<id>` | su broker | Guarda una sección (lápiz) en el borrador. En una observada, solo lo que habilitó Auditoría |
 | `POST /api/fichas/<id>/previos` | su broker | «Guardar cambios» de DNI o Documentación: adjunta lo que está en espera y quita lo marcado |
-| `POST /api/fichas/<id>/documentos?tipo=` | su broker / Auditoría | Sube por streaming y encola la lectura. La videollamada del broker, solo video |
+| `POST /api/fichas/<id>/documentos?tipo=` | su broker (en el borrador, o lo habilitado al observar) / Auditoría | Sube por streaming y encola la lectura. La videollamada del broker, solo video |
 | `POST /api/fichas/<id>/enviar` | su broker | Envía o reenvía a Auditoría |
 | `POST /api/fichas/verificar` | broker | ¿Se puede cargar este CUIT o DNI? (respuesta genérica) |
 | `POST /api/fichas/<id>/tomar`, `/fase1` | Auditoría | Estado 1: control con su checklist. Guarda quién aprobó los papeles |
@@ -1114,7 +1294,9 @@ El DNI de los familiares que se agrega después del envío queda marcado `diferi
 | `POST /api/fichas/<id>/clave-fiscal` | su broker | Carga la Clave Fiscal (se cifra) o informa la autogestión del afiliado |
 | `POST /api/fichas/<id>/documentos?tipo=qr_arca` | Administración | Sube el QR y lo envía con o sin el aviso de clave. Destruye la clave (Estado 4) |
 | `POST /api/fichas/<id>/aprobar` | Administración | Cierre definitivo y disparadores |
-| `POST /api/fichas/<id>/observar`, `/rechazar` | Auditoría / médico | Motivo del catálogo + comentario |
+| `POST /api/fichas/<id>/observar`, `/rechazar` | Auditoría / médico | Motivo del catálogo + comentario. Al observar, también lo que puede corregir el broker (`permisos`) |
+| `POST /api/fichas/<id>/permisos` | Auditoría / médico | «Cambiar lo que puede corregir» en una Ficha observada |
+| `GET`, `PUT /api/fichas/aporte-minimo` | lectura: quien ve Ventas (también el broker); cambio: Comercial y ventas o Dirección | Aporte mínimo PMO, con quién y cuándo lo cambió |
 | `GET/POST/PUT /api/fichas/motivos` | lectura interna; escritura del Administrador Principal | Catálogo de motivos |
 | `GET /api/fichas/sla` | interno | Fichas demoradas |
 | `POST /api/fichas/<id>/clave-arca` | Administración | Ver la Clave Fiscal, con motivo registrado |
@@ -1132,7 +1314,9 @@ Las pantallas siguen el contrato de vistas del panel (`SALUD.vistas.fichas`: `re
 
 | Componente | Función en `js/vistas/fichas.js` | Detalle |
 |---|---|---|
-| **Secciones con lápiz** | `seccion`, `seccionEditable` | En la Ficha nueva, todo está abierto. Al abrir una Ficha «En carga», cada sección (unidad y plan, titular, DNI, datos laborales, grupo familiar, DDJJ y documentación) se ve en **solo lectura**, con un lápiz «Editar» en la cabecera. Se edita una sección por vez, con «Guardar cambios» y «Cancelar», y al guardar vuelve a quedar bloqueada. «Enviar a Auditoría» espera a que no quede ninguna abierta. En una Ficha observada: el DNI y los documentos, siempre; los datos, si volvió de los Estados 1 a 3; la unidad y el plan, nunca. |
+| **Secciones con lápiz** | `seccion`, `seccionEditable` | En la Ficha nueva, todo está abierto. Al abrir una Ficha «En carga», cada sección (unidad y plan, titular, DNI, datos laborales, grupo familiar, DDJJ y documentación) se ve en **solo lectura**, con un lápiz «Editar» en la cabecera. Se edita una sección por vez, con «Guardar cambios» y «Cancelar», y al guardar vuelve a quedar bloqueada. «Enviar a Auditoría» espera a que no quede ninguna abierta. En una Ficha observada, solo las secciones habilitadas tienen lápiz y el rótulo «Habilitado por Auditoría»; las demás dicen «No habilitado en esta observación». Al editar Documentación, solo aparecen los documentos habilitados. Una Ficha enviada no tiene lápices. |
+| **Tarjetas legibles** | `portalBroker` (envoltorio `.fi-portal`) | Contadores, tarjetas de unidad y plan, y tarjetas de Fichas con letra más grande, más contraste y más espacio. Los estilos solo valen dentro del portal: el panel interno no cambia. |
+| **Aporte mínimo PMO** | `avisoAporteMinimo` | En los planes PMO muestra la regla vigente, sin poder cambiarla. Con un aporte menor aparece la alerta roja y el envío se frena. En Care ofrece «Pasar a Génesis Híbrido» y «Pasar a Génesis Directo» (en un borrador guardado, «Cambiar el plan»). La tarjeta de cada plan PMO también muestra el mínimo. |
 | Unidad y plan | `seccionUnidad` | Tarjetas Care Salud / Celius / MyC. Care muestra Único, Génesis Híbrido y Génesis Directo; Celius y MyC, el Contrato PMO. |
 | Datos del titular | `seccionTitular` | Nombre, apellido, CUIL/CUIT (dígito verificador), DNI, fecha de nacimiento con la **edad calculada en solo lectura** (`campoEdad`), nacionalidad, sexo, domicilio, localidad, **provincia** (desplegable), **código postal** (4 números o CPA), **país** (Argentina por defecto) y contacto. CUIT del empleador en `seccionLaboral`. |
 | **DNI con giro 3D** | `visorDni`, `caraDni` | Tarjeta con `perspective` y `rotateY(180deg)`: un clic gira entre frente y dorso. Cada cara tiene su propia carga **desde la Ficha nueva**: el archivo queda en espera hasta guardar (`/api/fichas/previos`). |
@@ -1142,13 +1326,15 @@ Las pantallas siguen el contrato de vistas del panel (`SALUD.vistas.fichas`: `re
 | Documentación | `seccionDocs`, `gruposDoc` | Dos grupos: «Obligatoria para enviar a auditoría» y «Opcional / Diferida» ([§2.8](#28-archivos-en-espera-videollamada-solo-video-y-documentación)). La «Videollamada de respaldo (solo video)» acepta solo videos: el selector ofrece videos y `SALUD.medios` revisa el contenedor antes de subir. Cada documento muestra el estado de su lectura. Si un archivo en espera deja de corresponder (por ejemplo, se quitó el último familiar), la pantalla pide quitarlo. |
 | **Clave Fiscal (Estado 4)** | `bloqueClave` | No está en el formulario. Aparece en la Ficha del broker solo cuando Administración la pidió (`clave_fiscal`): el tilde «Autogestión realizada por el afiliado» o el campo de la clave, y «Enviar a Administración». Avisa que la clave se destruye al enviar el QR. |
 | **Tablero de Estados** | `tablero`, `tarjetaBroker` | Buscador por DNI o nombre, filtros por estado con contadores (incluido «Clave Fiscal») y tarjetas con chip de color y stepper. Arriba, las Fichas que esperan algo del broker: las observadas y las que tienen la Clave Fiscal pedida. Se actualiza en vivo (`escuchar`: evento de datos o aviso del bot). Una Ficha enviada se ve en solo lectura (`vistaBroker`). |
-| Motivo | `cajaMotivo` | Observada o Rechazada: el motivo, el comentario o, si no hay, el aviso estándar. |
+| Motivo | `cajaMotivo`, `avisoCorrecciones` | Observada o Rechazada: el motivo, el comentario o, si no hay, el aviso estándar. En una observada, también «Podés corregir: …» (o que solo puede reenviarla). |
 
 ### 3.2 Panel Interno (`#fichas`, `#fichas-<id>`, `#fichas-motivos`, `#fichas-demoradas`)
 
 | Componente | Función | Detalle |
 |---|---|---|
 | Bandeja | `bandeja` | KPIs de los Estados 1 a 4, Observadas y Demoradas; filtros, buscador y semáforo del pre-dictamen. |
+| **Aporte mínimo PMO** | `ajusteAporteMinimo` | Franja en la bandeja con el valor vigente y el último cambio (quién y cuándo). «Cambiar» abre el ajuste con el historial; solo lo ven Comercial y ventas y Dirección. |
+| **Qué puede corregir el broker** | `casillasPermisos`, `engancharPermisos` | Casillas «Datos» y «Documentos» al observar (también en la telefónica no conforme), marcadas según el motivo. Mientras sigue observada, «Cambiar lo que puede corregir». |
 | Ficha interna | `fichaInterna` | Datos, stepper, SLA, DNI con cruce, documentos, pre-dictamen (`tarjetaPreDictamen`), DDJJ del broker y del afiliado con su aclaración (`tarjetaDdjj`), legajo y audit log (`registroAuditoria`). |
 | Acciones por estado | `acciones` | Muestra solo lo que corresponde al estado y al rol: checklist del Estado 1, validación del Estado 2 (llamada de la auditora con su grabación, o la videollamada que aportó el broker, con el mismo guion), envío del contrato, sello con PIN (`pedirPin`), **«Solicitar Clave Fiscal»** con un mensaje opcional para el broker (y «Volver a pedirla»), QR de ARCA y cierre. Cada paso dice con qué nombre va a quedar en el legajo. |
 | **Trazabilidad** | `trazabilidadCard` | «Trazabilidad del legajo»: las filas de `V.trazabilidad`, con el nombre y apellido, la fecha y hora y el hash de cada paso ([§2.7](#27-legajo-inmutable-trazabilidad-audit-log-y-sla)). |
@@ -1192,7 +1378,9 @@ El paso del código se habilita recién cuando abrió todos los documentos y com
 | Videollamada del broker | Es opcional y solo video. Si la hay, una auditora la puede auditar como validación del Estado 2 en lugar de llamar; queda a nombre del broker que la aportó y de la auditora que la auditó. |
 | Domicilio y contacto | Domicilio, localidad, provincia y código postal son obligatorios para enviar (los usan el padrón y la credencial), y hace falta el celular o el email (por ahí van el contrato, la DDJJ y el QR). |
 | Edad | No se tipea: se calcula de la fecha de nacimiento. |
-| Ficha observada | El broker corrige el DNI y los documentos siempre, y los datos si volvió de los Estados 1 a 3. La unidad y el plan no se cambian: para otro plan, otra Ficha. |
+| Edición del broker | Solo en el borrador. Una vez enviada no cambia nada, ni siquiera el DNI de los familiares para la credencial (lo sube el equipo). |
+| Ficha observada | El broker corrige solo lo que tildó la administrativa al observarla. Las observaciones anteriores a este cambio no tienen nada tildado: hasta que la administrativa use «Cambiar lo que puede corregir», el broker solo puede reenviarlas. Si se observa después de la aprobación médica, solo se habilitan documentos. La unidad y el plan no se cambian: para otro plan, otra Ficha. |
+| Aporte mínimo PMO | Vale igual para las tres unidades y se compara con el aporte per cápita que carga el broker. Lo cambian Comercial y ventas y Dirección (`comercial` y `admin`) desde la bandeja de Fichas, no desde el CRM. |
 | Archivos en espera | Duran 24 horas. Lo que no se guardó en ese tiempo se borra. |
 | Pantallas internas | Con servidor, se refrescan solas cada 20 segundos (y al instante con los avisos del chat del Equipo Comercial). |
 | Lista negra | El broker recibe un mensaje genérico, sin el motivo ni la Ficha de origen. Una entrada no se borra; si fue un error, se documenta con una nota (en SQL, un trigger impide el `DELETE`). |
@@ -1217,7 +1405,11 @@ El paso del código se habilita recién cuando abrió todos los documentos y com
   - la trazabilidad con nombres;
   - la cadena de firmas, también en Fichas firmadas con la versión anterior del documento (siguen verificando al pedir, cargar y destruir la Clave Fiscal);
   - el bot en el canal del broker;
-  - el aislamiento del chat.
+  - el aislamiento del chat;
+  - la edición del broker: nada después del envío, y en una observada solo lo habilitado (también con pedidos armados a mano);
+  - el aporte mínimo PMO: $ 17.000 por defecto, quién lo cambia, el bloqueo del envío, el monto escrito «17.000» y que el broker recibe solo el monto;
+  - las observaciones después de la aprobación médica (solo documentos, y al volver a firmar pasa al cierre), lo que el broker cambió frena el reenvío aunque le saquen el permiso, y el DNI de un familiar repetido con el del titular;
+  - el DNI de los familiares que el equipo suma con la Ficha aprobada.
 - Esquema SQL: en una base vacía, `psql -f docs/sql/modulo-comercial.sql` y después `psql -f docs/sql/prueba-modulo-comercial.sql`. Cada caso de la prueba dice si tiene que fallar. Cubre:
   - un solo Administrador Principal;
   - CUIL contra DNI y edad contra nacimiento;
@@ -1229,6 +1421,9 @@ El paso del código se habilita recién cuando abrió todos los documentos y com
   - lista negra automática y su bloqueo;
   - aislamiento del chat;
   - plantilla del bot;
-  - seguridad por fila.
+  - seguridad por fila;
+  - aporte mínimo PMO: quién lo cambia, historial y bloqueo del envío y del reenvío;
+  - correcciones del broker: nada después del envío; en una observada, solo lo habilitado; el titular nunca en blanco; en el Estado 4, solo la autogestión;
+  - una observación posterior a la aprobación médica no habilita datos, y lo que el broker cambió frena el reenvío aunque le saquen el permiso.
 - Demostración (sin servidor): abrí `index.html` y cambiá de rol con el selector de arriba. Las Fichas de ejemplo cubren cada estado.
 - Con servidor: `SALUD_ADMIN_NOMBRE="Diego Andrés Romano" npm start`. Para leer documentos y DNI con IA hace falta `ANTHROPIC_API_KEY`; para guardar la clave maestra fuera del disco de datos, `SALUD_CLAVES_KEY`.

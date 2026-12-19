@@ -291,9 +291,9 @@ const exigir = (f, estados, msg) => {
 |---|---|---|---|
 | `POST /api/fichas` | broker, admin | — | Lista Negra, límite de 60 por hora. Adjunta los archivos en espera (`previos`) |
 | `POST /api/fichas/previos?tipo=` | broker, admin | — | Las mismas reglas que un documento. Quedan a nombre de quien los subió, el DNI se lee enseguida y vencen a las 24 h |
-| `PUT /:id` | el broker dueño | `borrador`, `observada` (los datos, si volvió de los Estados 1 a 3) | Lista Negra. En una observada, la unidad y el plan no cambian. **Después de enviar no se edita** (409) |
-| `POST /:id/previos` | el broker dueño | `borrador`, `observada` | Adjunta los archivos en espera y quita los marcados (solo en carga y nunca lo del legajo) |
-| `POST /:id/documentos?tipo=` | broker dueño / Auditoría | broker: `borrador`, `observada` (después del envío, solo el DNI de los familiares). Auditoría: hasta `auditoria_telefonica`, y en `traspaso` o `clave_fiscal` solo la constancia. El QR, en `traspaso` con la Clave Fiscal recibida | La videollamada del broker, **solo video** (se mira el contenedor). La grabación de la auditoría, audio o video. Hasta 600 MB los videos y audios; PDF o foto, hasta 25 MB. sha256 mientras llega |
+| `PUT /:id` | el broker dueño | `borrador`, `observada` (solo las secciones que habilitó Auditoría al observar) | Lista Negra. En una observada, la unidad, el plan y el medio de pago no cambian y el titular no puede quedar sin nombre, DNI ni CUIL válidos. **Después de enviar no se edita** (409). Detalle en [Módulo Comercial §2.2](modulo-comercial.md#22-máquina-de-estados-condicional) |
+| `POST /:id/previos` | el broker dueño | `borrador`, `observada` (solo lo habilitado) | Adjunta los archivos en espera y quita los marcados (solo en carga y nunca lo del legajo) |
+| `POST /:id/documentos?tipo=` | broker dueño / Auditoría | broker: `borrador`, y en `observada` solo los documentos que habilitó Auditoría al observar. Auditoría: hasta `auditoria_telefonica`, y en `traspaso` o `clave_fiscal` solo la constancia. El DNI de los familiares (diferido, para la credencial) lo suma en cualquier etapa, también con la Ficha aprobada; no en una rechazada o desistida. El QR, en `traspaso` con la Clave Fiscal recibida | La videollamada del broker, **solo video** (se mira el contenedor). La grabación de la auditoría, audio o video. Hasta 600 MB los videos y audios; PDF o foto, hasta 25 MB. sha256 mientras llega |
 | `POST /:id/enviar` | broker dueño | `borrador`, `observada` | `validarEnvio()`: datos, domicilio completo, CUIT (dígito verificador y que contenga el DNI), fecha de nacimiento de cada integrante, DDJJ, documentación obligatoria y **Lista Negra**. Asigna el turno (mañana 7–14 h, tarde 14–21 h) y la auditora con menos carga |
 | `POST /:id/tomar` | Auditoría | `enviada`, `en_auditoria` | — |
 | `POST /:id/fase1` `{resultado, checklist}` | Auditoría | `enviada`, `en_auditoria` (y el heredado `auditoria_medica`) | `aprobar`: sin faltantes, todo el control tildado (`checklistIngreso`) y sin `LISTA_NEGRA`. Guarda quién aprobó los papeles y la huella de la Ficha. También `observar` |
@@ -306,14 +306,17 @@ const exigir = (f, estados, msg) => {
 | `POST /:id/clave-fiscal` | el broker dueño | `clave_fiscal` | Que Administración la haya pedido. La clave (8 a 64 caracteres, letras y números) se cifra con AES-256-GCM, o se informa la autogestión |
 | `POST /:id/traspaso` `{accion}` | Auditoría | `traspaso` | `generar` (formulario con QR), `presentado` (n.º de trámite), `aprobado`, `rechazado` (vuelve a `observada`) |
 | `POST /:id/aprobar` | Auditoría | `por_aprobar` | Lista Negra, **cadena de firmas válida** y, si el plan tiene traspaso, el QR de ARCA enviado |
-| `POST /:id/observar` `{motivoId, comentario}` | Auditoría, Médico Auditor | cualquiera abierto | Motivo del catálogo, sin texto libre |
+| `POST /:id/observar` `{motivoId, comentario, permisos}` | Auditoría, Médico Auditor | cualquiera abierto | Motivo del catálogo, sin texto libre. `permisos`: lo que el broker puede corregir (secciones de datos, el DNI del titular y documentos). Después de la aprobación médica, solo documentos |
+| `POST /:id/permisos` `{permisos}` | Auditoría, Médico Auditor | `observada` | «Cambiar lo que puede corregir»: con las mismas reglas, y queda quién y cuándo |
+| `GET /api/fichas/aporte-minimo` | todos | — | El monto vigente del aporte mínimo PMO. Al broker le llega solo el monto; al resto, también quién lo cambió, cuándo y el historial |
+| `PUT /api/fichas/aporte-minimo` `{monto}` | Comercial y ventas, Dirección | — | Monto entre $ 1.000 y $ 10.000.000, escrito como se lee («17.000»). Queda quién y cuándo |
 | `POST /:id/rechazar` (o `no-aprobar`) | Auditoría, Médico Auditor | cualquiera abierto | Motivo del catálogo y confirmación escrita `RECHAZAR`. El CUIT y los DNIs van a la Lista Negra |
 | `POST /:id/desistir` | Auditoría | cualquiera abierto | — |
 | `GET /:id/verificar` | staff | — | Verificación de la cadena |
 | `POST /api/fichas/verificar` | broker (al escribir) | — | Responde solo `{ bloqueado, mensaje }`: no dice qué dato ni por qué |
 
 Además:
-- **Lo que recibe el broker** (`modelo.filtrar` y `fichaParaBroker`): sus Fichas, sin pre-dictamen, lecturas de la IA, historial interno, grabación de la auditoría ni evidencia de la firma. De las firmas recibe solo la etapa y la hora. La Lista Negra, la normativa y los eventos le llegan vacíos.
+- **Lo que recibe el broker** (`modelo.filtrar` y `fichaParaBroker`): sus Fichas, sin pre-dictamen, lecturas de la IA, historial interno, grabación de la auditoría ni evidencia de la firma. De las firmas recibe solo la etapa y la hora. La Lista Negra, la normativa y los eventos le llegan vacíos. Del aporte mínimo PMO, solo el monto.
 - **Bitácora**: cada descarga de un documento, cada intento con datos de la Lista Negra, cada rechazo y cada consulta de la Clave Fiscal quedan registrados con el usuario.
 
 ### 2.3 Lista Negra: qué se bloquea y dónde

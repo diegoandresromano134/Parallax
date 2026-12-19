@@ -63,6 +63,8 @@
     crearMotivo: (b) => api('fichas/motivos', { json: b }),
     editarMotivo: (id, b) => api(`fichas/motivos/${enc(id)}`, { method: 'PUT', json: b }),
     sla: () => api('fichas/sla'),
+    // Aporte mínimo PMO: lo cambian solo Comercial y ventas y Dirección
+    aporteMinimo: (monto) => conRecarga(api('fichas/aporte-minimo', { method: 'PUT', json: { monto } })),
     eventos: () => api('eventos'),
     reintentar: (id) => conRecarga(api(`eventos/${enc(id)}/reintentar`, { json: {} })),
     normativa: () => api('normativa'),
@@ -332,18 +334,18 @@
       recalcular(f);
       return listo({ ficha: f });
     },
-    /** Edición del broker: en carga, o si la observaron antes de la aprobación médica (sin cambiar el plan). */
+    /** Edición del broker: en carga, todo; observada, solo lo que habilitó la administrativa (el plan, nunca). */
     async guardar(id, b) {
       const f = ficha(id);
       if (!f) throw falla('No existe esa Ficha.', 404);
       if (!propia(f) && datos.rol !== 'admin') throw falla('Solo el broker que la cargó la edita.', 403);
-      if (!V.brokerEditaDatos(f)) throw falla(f.estado === 'observada' ? 'La observación es posterior a la aprobación médica: los datos ya no se cambian. Subí lo que pidió Auditoría y reenviala.' : 'Una vez enviada, la Ficha no se puede editar: seguila en el tablero.', 409);
-      const d = datosDe(b);
+      if (!V.brokerEditaDatos(f)) throw falla(f.estado === 'observada' ? V.SIN_DATOS_HABILITADOS : 'Una vez enviada, la Ficha no se puede editar: seguila en el tablero.', 409);
       const observada = f.estado === 'observada';
+      // Observada: de lo que llega solo se toma lo habilitado; el resto (y lo que firmó el afiliado) queda como estaba
+      const d = V.fusionarCorreccion(f, datosDe(b));
       if (observada) {
-        // El plan no cambia en una corrección; lo que firmó el afiliado se conserva
-        Object.assign(d, { unidad: V.unidadDe(f).id, modalidad: f.modalidad, planId: f.planId });
-        if (f.ddjj && f.ddjj.afiliado) d.ddjj.afiliado = f.ddjj.afiliado;
+        const pi = V.problemaIdentidadTitular(d.titular);
+        if (pi) throw falla(pi, 400);
       }
       if (V.enListaNegra(db(), V.identificadores(d)).length) throw falla('Alguno de estos datos no puede afiliarse. Consultá con Auditoría.', 403);
       const antes = V.huellaPartes(f);
@@ -405,7 +407,7 @@
       if (esBroker()) {
         if (!propia(f)) throw falla('No es tu Ficha.', 403);
         if (T.interno) throw falla('Ese documento lo sube Auditoría.', 403);
-        if (!V.brokerPuedeSubir(f, tipo)) throw falla(!V.subeBroker(f, tipo) ? 'Ese documento no corresponde a esta Ficha.' : (V.ESTADOS[f.estado] || {}).final ? 'La Ficha ya está cerrada.' : 'Solo se suben documentos mientras se carga o si Auditoría la observó. Después del envío, solo el DNI de los familiares.', 409);
+        if (!V.brokerPuedeSubir(f, tipo)) throw falla(!V.subeBroker(f, tipo) ? 'Ese documento no corresponde a esta Ficha.' : (V.ESTADOS[f.estado] || {}).final ? 'La Ficha ya está cerrada.' : V.SIN_DOC_HABILITADO, 409);
       } else if (!audita()) throw falla('Solo Auditoría y Administración agregan documentos a una Ficha enviada.', 403);
       else if (tipo === 'qr_arca') {
         exigir(f, ['traspaso'], 'El QR de ARCA se carga en el Estado 4, después de la aprobación médica.');
@@ -413,7 +415,7 @@
         if (ea !== 'cargada') throw falla(ea === 'solicitada' ? 'El broker todavía no cargó la Clave Fiscal ni informó la autogestión.' : 'Primero pedile la Clave Fiscal al broker: «Solicitar Clave Fiscal».', 409);
         const v = V.verificarCadena(db(), f, verificarFirmaDemo);
         if (!v.valida) throw falla(`La cadena de firmas no es válida${v.faltan.length ? ` (faltan: ${v.faltan.join(', ')})` : ''}: revisala antes de enviar el QR.`, 409);
-      } else if (T.diferido) { if ((V.ESTADOS[f.estado] || {}).final) throw falla('La Ficha ya está cerrada.', 409); }
+      } else if (T.diferido) { if (!V.subeDiferidoInterno(f)) throw falla('La Ficha está rechazada o desistida.', 409); }
       else if (['traspaso', 'clave_fiscal'].includes(f.estado) ? tipo !== 'comprobante_traspaso' : !['borrador', 'enviada', 'en_auditoria', 'auditoria_medica', 'observada', 'auditoria_telefonica'].includes(f.estado)) throw falla('En esta etapa no se agregan documentos: cambiarían lo que ya se firmó.', 409);
       const mime = await reglasDemo(tipo, archivo);
       if (onProgreso) onProgreso(0.25);
@@ -511,7 +513,7 @@
         if (!audita()) throw falla('El control de documentación y aportes es de Administración de Auditoría.', 403);
         exigir(f, ['enviada', 'en_auditoria', 'auditoria_medica']);
         recalcular(f);
-        if (b.resultado === 'observar') { avisar(V.observar(db(), f, quien(), { motivoId: b.motivoId, comentario: b.comentario })); evento(f, 'Observada', f.observacion.motivo); }
+        if (b.resultado === 'observar') { avisar(V.observar(db(), f, quien(), { motivoId: b.motivoId, comentario: b.comentario, permisos: b.permisos })); evento(f, 'Observada', f.observacion.motivo); evento(f, 'Correcciones habilitadas', V.textoCorrecciones(f)); }
         else if (b.resultado === 'aprobar') {
           if (V.faltantes(f).length) throw falla(`Faltan documentos: ${V.faltantes(f).map((t) => V.TIPOS_DOC[t].nombre).join(', ')}.`, 400);
           if (f.preDictamen.alertas.some((x) => x.codigo === 'LISTA_NEGRA')) throw falla('Hay datos en la lista negra.', 409);
@@ -530,8 +532,15 @@
         } else throw falla('Resultado inválido.', 400);
       } else if (accion === 'observar') {
         if (!(audita() || esMedico())) throw falla('Observan una Ficha Auditoría o el Médico Auditor.', 403);
-        avisar(V.observar(db(), f, quien(), { motivoId: b.motivoId, comentario: b.comentario }));
+        avisar(V.observar(db(), f, quien(), { motivoId: b.motivoId, comentario: b.comentario, permisos: b.permisos }));
         evento(f, 'Observada', f.observacion.motivo);
+        evento(f, 'Correcciones habilitadas', V.textoCorrecciones(f));
+      } else if (accion === 'permisos') {
+        // Observada: la administrativa cambia lo que el broker puede corregir (secciones y documentos)
+        if (!(audita() || esMedico())) throw falla('Lo que puede corregir el broker lo habilita Auditoría.', 403);
+        exigir(f, ['observada'], 'La Ficha no está observada.');
+        V.habilitarCorrecciones(f, quien(), b.permisos, { ahora: ahora() });
+        evento(f, 'Correcciones habilitadas', V.textoCorrecciones(f));
       } else if (accion === 'rechazar' || accion === 'no-aprobar') {
         if (!(audita() || esMedico())) throw falla('Solo Auditoría o el Médico Auditor rechazan una Ficha.', 403);
         if (!['RECHAZAR', 'NO APROBAR'].includes(b.confirmar)) throw falla('Para confirmar, escribí RECHAZAR.', 400);
@@ -568,7 +577,10 @@
         }
         f.telefonica = Object.assign(origen, { fecha: ahora(), duracionSeg: Number(b.duracionSeg) || null, checklist: PREG.reduce((a2, k) => Object.assign(a2, { [k]: ck[k] === true }), {}), resultado: b.resultado === 'conforme' ? 'conforme' : 'no_conforme', notas: String(b.notas || '').slice(0, 1500), auditora: yo(), en: ahora() });
         if (f.telefonica.resultado === 'conforme') mover(f, V.siguiente(f), origen.origen === 'broker' ? 'Videollamada del broker auditada: conforme' : 'Auditoría telefónica conforme');
-        else avisar(V.observar(db(), f, quien(), { motivo: V.motivoPorCodigo(db(), 'telefonica_no_conforme'), comentario: b.comentarioBroker || '' }));
+        else {
+          avisar(V.observar(db(), f, quien(), { motivo: V.motivoPorCodigo(db(), 'telefonica_no_conforme'), comentario: b.comentarioBroker || '', permisos: b.permisos }));
+          evento(f, 'Correcciones habilitadas', V.textoCorrecciones(f));
+        }
         evento(f, 'Auditoría telefónica', `${origen.origen === 'broker' ? `Videollamada aportada por el broker (${origen.aportadaPor.nombre})` : 'Llamada de la auditora'} · ${f.telefonica.resultado === 'conforme' ? `conforme · pasa a ${V.ESTADOS[f.estado].nombre}` : 'no conforme'}`, true);
         if (f.telefonica.resultado === 'conforme') firma = contratoDemo(f);
       } else if (accion === 'enviar-firma') {
@@ -683,6 +695,11 @@
       return listo({ motivo: m });
     },
     async sla() { return { demoradas: V.demoradas(db()).map((f) => ({ id: f.id, numero: f.numero, estado: f.estado, sla: V.sla(f, { db: db() }) })) }; },
+    /** Aporte mínimo PMO: lo cambian solo Comercial y ventas y Dirección (queda quién y cuándo). */
+    async aporteMinimo(monto) {
+      V.fijarAporteMinimo(db(), monto, quien(), { ahora: ahora() });
+      return listo({ aporteMinimo: V.aporteMinimoPmo(db()) });
+    },
     async eventos() { return { eventos: L('eventos').slice(-200).reverse() }; },
     async reintentar() { return { ok: true }; },
     async normativa() { return { documentos: L('normativa').map((d) => ({ id: d.id, titulo: d.titulo, fuente: d.fuente, tipo: d.tipo, orientativo: !!d.orientativo, fragmentos: (d.fragmentos || []).length, creadoEn: d.creadoEn, cargadoPor: d.cargadoPor })), vectorial: false, modelo: null }; },

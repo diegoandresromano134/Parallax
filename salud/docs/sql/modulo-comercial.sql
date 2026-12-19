@@ -98,6 +98,40 @@ END $$ LANGUAGE plpgsql;
 CREATE TRIGGER plantilla_solo_con_contrato BEFORE INSERT OR UPDATE ON plantillas_contrato
   FOR EACH ROW EXECUTE FUNCTION exige_plan_con_contrato();
 
+-- Aporte mínimo PMO: un solo valor vigente (por defecto $ 17.000 por cápita). Vale para los planes PMO
+-- (Plan Único de Care, PMO de Celius y de MyC). Lo cambian solo Comercial y ventas y Dirección; cada cambio
+-- guarda quién y cuándo, y queda en el historial.
+CREATE TABLE parametros_ventas (
+  id                boolean PRIMARY KEY DEFAULT true CHECK (id),              -- una sola fila
+  -- Al menos $ 1.000: frena los errores de tipeo (17 en lugar de 17.000)
+  aporte_minimo_pmo numeric(12,2) NOT NULL DEFAULT 17000 CHECK (aporte_minimo_pmo >= 1000 AND aporte_minimo_pmo <= 10000000),
+  actualizado_por   uuid REFERENCES usuarios,
+  actualizado_en    timestamptz
+);
+INSERT INTO parametros_ventas DEFAULT VALUES;
+CREATE TABLE aporte_minimo_historial (
+  id       bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  monto    numeric(12,2) NOT NULL,
+  anterior numeric(12,2) NOT NULL,
+  por      uuid NOT NULL REFERENCES usuarios,
+  en       timestamptz NOT NULL DEFAULT now()
+);
+CREATE FUNCTION cambiar_aporte_minimo() RETURNS trigger AS $$
+BEGIN
+  IF current_setting('app.usuario_rol', true) IS DISTINCT FROM 'comercial'
+     AND current_setting('app.usuario_rol', true) IS DISTINCT FROM 'admin' THEN
+    RAISE EXCEPTION 'El aporte mínimo PMO lo cambian solo Comercial y ventas y Dirección';
+  END IF;
+  NEW.actualizado_por := current_setting('app.usuario_id')::uuid;
+  NEW.actualizado_en  := now();
+  INSERT INTO aporte_minimo_historial (monto, anterior, por) VALUES (NEW.aporte_minimo_pmo, OLD.aporte_minimo_pmo, NEW.actualizado_por);
+  RETURN NEW;
+END $$ LANGUAGE plpgsql;
+CREATE TRIGGER aporte_minimo_quien BEFORE UPDATE ON parametros_ventas
+  FOR EACH ROW EXECUTE FUNCTION cambiar_aporte_minimo();
+-- El broker ve la regla, no quién la cambió
+CREATE VIEW aporte_minimo_vigente AS SELECT aporte_minimo_pmo FROM parametros_ventas;
+
 CREATE TABLE fichas (
   id                uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   numero            text UNIQUE NOT NULL,           -- 'FI-000123'
@@ -122,6 +156,12 @@ CREATE TABLE fichas (
   -- Observada / Rechazada: motivo del catálogo (obligatorio) + comentario (opcional)
   observacion_motivo_id text,                       -- FK a motivos (1.8)
   observacion_comentario text,
+  -- Lo que la administrativa habilita al observar: el broker corrige solo eso (2.2)
+  observacion_permisos     text[] NOT NULL DEFAULT '{}',
+  observacion_permisos_por uuid REFERENCES usuarios,      -- último «Cambiar lo que puede corregir»
+  observacion_permisos_en  timestamptz,
+  -- Lo que el broker cambió en esta observación: sus controles cuentan al reenviar, aunque después le saquen el permiso
+  correccion_partes        text[] NOT NULL DEFAULT '{}',
   rechazo_motivo_id     text,                       -- FK a motivos (1.8)
   rechazo_comentario    text,
 
@@ -136,7 +176,14 @@ CREATE TABLE fichas (
   creado_en         timestamptz NOT NULL DEFAULT now(),
 
   CHECK (estado <> 'observada' OR observacion_motivo_id IS NOT NULL),
-  CHECK (estado <> 'rechazada' OR rechazo_motivo_id IS NOT NULL)
+  CHECK (estado <> 'rechazada' OR rechazo_motivo_id IS NOT NULL),
+  CHECK (observacion_permisos <@ ARRAY['titular', 'grupo', 'laboral', 'ddjj', 'dni', 'doc:dni_familiar', 'doc:partida',
+         'doc:codem', 'doc:sabana', 'doc:cdil', 'doc:cert_negativa', 'doc:ddjj', 'doc:consentimiento', 'doc:otro']),
+  -- Habilitar el grupo familiar incluye su DDJJ, las partidas y el DNI de los familiares
+  CHECK (NOT ('grupo' = ANY (observacion_permisos)) OR observacion_permisos @> ARRAY['ddjj', 'doc:partida', 'doc:dni_familiar']),
+  -- Observada después de la aprobación médica (Estado 4): los datos ya no se cambian, solo documentos
+  CHECK (estado <> 'observada' OR estado_antes_de_observar NOT IN ('traspaso', 'por_aprobar')
+         OR NOT (observacion_permisos && ARRAY['titular', 'grupo', 'laboral', 'ddjj']))
 );
 CREATE INDEX fichas_por_broker ON fichas (broker_id, estado);
 CREATE INDEX fichas_sla    ON fichas (estado, estado_desde) WHERE estado NOT IN ('aprobada', 'rechazada', 'desistida');
@@ -147,8 +194,8 @@ CREATE TABLE integrantes (
   ficha_id     uuid NOT NULL REFERENCES fichas ON DELETE RESTRICT,
   es_titular   boolean NOT NULL,
   orden        int NOT NULL,                          -- 0 = titular
-  nombre       text NOT NULL,
-  apellido     text NOT NULL,
+  nombre       text NOT NULL CHECK (btrim(nombre) <> ''),     -- nunca en blanco
+  apellido     text NOT NULL CHECK (btrim(apellido) <> ''),
   dni          varchar(9) NOT NULL CHECK (dni ~ '^\d{7,9}$'),
   edad         int CHECK (edad BETWEEN 0 AND 120),
   nacimiento   date,
@@ -190,6 +237,91 @@ CREATE TABLE ddjj_respuestas (
   PRIMARY KEY (integrante_id, pregunta_id, origen)
 );
 
+-- Correcciones del broker (2.2). Edita solo el borrador. Una vez enviada no cambia nada, salvo lo que la
+-- administrativa habilitó al observarla; la unidad, el plan y la observación no los toca nunca.
+-- En el Estado 4 solo informa la autogestión del afiliado (la clave va en arca_claves, 1.5).
+CREATE FUNCTION correccion_del_broker() RETURNS trigger AS $$
+DECLARE libres text[] := ARRAY['estado', 'estado_desde', 'estado_antes_de_observar', 'enviada_en', 'avisar_cambio_clave'];
+BEGIN
+  -- Cada observación empieza sin correcciones registradas
+  IF NEW.estado = 'observada' AND OLD.estado IS DISTINCT FROM 'observada' THEN NEW.correccion_partes := '{}'; END IF;
+  IF current_setting('app.usuario_rol', true) IS DISTINCT FROM 'broker' OR OLD.estado = 'borrador' THEN RETURN NEW; END IF;
+  IF OLD.estado = 'traspaso' THEN
+    libres := ARRAY['arca_autogestion', 'avisar_cambio_clave'];
+  ELSIF OLD.estado <> 'observada' THEN
+    RAISE EXCEPTION 'Una vez enviada, la Ficha no se puede editar';
+  ELSIF 'laboral' = ANY (OLD.observacion_permisos) THEN
+    libres := libres || ARRAY['cuit_empleador', 'razon_social_empleador', 'aporte_per_capita', 'obra_social_actual'];
+  END IF;
+  IF (to_jsonb(NEW) - libres) IS DISTINCT FROM (to_jsonb(OLD) - libres) THEN
+    RAISE EXCEPTION 'Una vez enviada, el broker cambia solo lo que habilitó Auditoría';
+  END IF;
+  -- Si tocó los datos laborales, el reenvío controla el aporte mínimo aunque después le saquen el permiso
+  -- (la aplicación registra también el titular, el grupo y la DDJJ; acá alcanza con lo que controla el envío)
+  IF OLD.estado = 'observada' AND NOT ('laboral' = ANY (NEW.correccion_partes))
+     AND ROW(NEW.cuit_empleador, NEW.razon_social_empleador, NEW.aporte_per_capita, NEW.obra_social_actual)
+         IS DISTINCT FROM ROW(OLD.cuit_empleador, OLD.razon_social_empleador, OLD.aporte_per_capita, OLD.obra_social_actual) THEN
+    NEW.correccion_partes := array_append(NEW.correccion_partes, 'laboral');
+  END IF;
+  RETURN NEW;
+END $$ LANGUAGE plpgsql;
+CREATE TRIGGER ficha_correccion_broker BEFORE UPDATE ON fichas FOR EACH ROW EXECUTE FUNCTION correccion_del_broker();
+
+-- Titular y familiares: después del envío, solo con «Datos del titular» o «Grupo familiar» habilitados.
+-- El titular no se quita nunca; su nombre, DNI y CUIL ya no pueden quedar vacíos ni inválidos (CHECK de arriba).
+CREATE FUNCTION integrante_del_broker() RETURNS trigger AS $$
+DECLARE f fichas; fila integrantes;
+BEGIN
+  IF TG_OP = 'DELETE' THEN fila := OLD; ELSE fila := NEW; END IF;
+  IF current_setting('app.usuario_rol', true) IS DISTINCT FROM 'broker' THEN RETURN fila; END IF;
+  SELECT * INTO f FROM fichas WHERE id = fila.ficha_id;
+  IF f.estado = 'borrador' OR (f.estado = 'observada'
+     AND (CASE WHEN fila.es_titular THEN 'titular' ELSE 'grupo' END) = ANY (f.observacion_permisos)
+     AND NOT (TG_OP = 'DELETE' AND fila.es_titular)) THEN
+    RETURN fila;
+  END IF;
+  RAISE EXCEPTION 'Auditoría no habilitó este cambio en la Ficha %', f.numero;
+END $$ LANGUAGE plpgsql;
+CREATE TRIGGER integrante_correccion_broker BEFORE INSERT OR UPDATE OR DELETE ON integrantes
+  FOR EACH ROW EXECUTE FUNCTION integrante_del_broker();
+
+-- Pre-auditoría de la DDJJ: después del envío, solo con «Pre-auditoría de la DDJJ» habilitada
+CREATE FUNCTION ddjj_del_broker() RETURNS trigger AS $$
+DECLARE f fichas; integ uuid;
+BEGIN
+  IF TG_OP = 'DELETE' THEN integ := OLD.integrante_id; ELSE integ := NEW.integrante_id; END IF;
+  IF current_setting('app.usuario_rol', true) IS NOT DISTINCT FROM 'broker' THEN
+    SELECT fi.* INTO f FROM fichas fi JOIN integrantes i ON i.ficha_id = fi.id WHERE i.id = integ;
+    IF NOT (f.estado = 'borrador' OR (f.estado = 'observada' AND 'ddjj' = ANY (f.observacion_permisos))) THEN
+      RAISE EXCEPTION 'Auditoría no habilitó la DDJJ en esta observación';
+    END IF;
+  END IF;
+  IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+  RETURN NEW;
+END $$ LANGUAGE plpgsql;
+CREATE TRIGGER ddjj_correccion_broker BEFORE INSERT OR UPDATE OR DELETE ON ddjj_respuestas
+  FOR EACH ROW EXECUTE FUNCTION ddjj_del_broker();
+
+-- Envío y reenvío: un plan PMO no sale con un aporte per cápita menor al mínimo vigente.
+-- En el reenvío de una observada se controla si Auditoría habilitó los datos laborales o si el broker los cambió
+-- en esta observación (aunque después le hayan sacado el permiso).
+CREATE FUNCTION envio_con_aporte_minimo() RETURNS trigger AS $$
+DECLARE minimo numeric;
+BEGIN
+  IF ((OLD.estado = 'borrador' AND NEW.estado = 'enviada')
+      OR (OLD.estado = 'observada' AND NEW.estado NOT IN ('rechazada', 'desistida')
+          AND ('laboral' = ANY (OLD.observacion_permisos) OR 'laboral' = ANY (OLD.correccion_partes))))
+     AND (SELECT modalidad FROM planes_unidad WHERE id = NEW.plan_unidad_id) IN ('unico', 'pmo') THEN
+    SELECT aporte_minimo_pmo INTO minimo FROM parametros_ventas;
+    IF NEW.aporte_per_capita IS NULL OR NEW.aporte_per_capita < minimo THEN
+      RAISE EXCEPTION 'El aporte per cápita (%) no alcanza el mínimo exigido para el PMO (%)', coalesce(NEW.aporte_per_capita::text, 'sin cargar'), minimo;
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$ LANGUAGE plpgsql;
+CREATE TRIGGER ficha_envio_aporte_minimo BEFORE UPDATE OF estado ON fichas
+  FOR EACH ROW WHEN (OLD.estado IS DISTINCT FROM NEW.estado) EXECUTE FUNCTION envio_con_aporte_minimo();
+
 CREATE TABLE arca_claves (
   ficha_id     uuid PRIMARY KEY REFERENCES fichas ON DELETE RESTRICT,
   alg          text NOT NULL DEFAULT 'AES-256-GCM',
@@ -222,8 +354,9 @@ CREATE TABLE documentos (
   id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   ficha_id    uuid NOT NULL REFERENCES fichas ON DELETE RESTRICT,
   integrante_id uuid REFERENCES integrantes,
-  tipo        text NOT NULL,      -- dni_frente, dni_dorso, codem, sabana, partida, cdil, cert_negativa,
-                                  -- multimedia, grabacion_auditoria, contrato, ddjj_firmada, qr_arca, evidencia_*
+  tipo        text NOT NULL,      -- dni_frente, dni_dorso, dni_familiar, codem, sabana, partida, cdil, cert_negativa,
+                                  -- ddjj, consentimiento (videollamada del broker, solo video), otro,
+                                  -- grabacion_auditoria, contrato, ddjj_firmada, qr_arca, evidencia_*
   nombre      text NOT NULL,
   mime        text NOT NULL,
   tamano      bigint NOT NULL,
@@ -256,6 +389,20 @@ BEGIN
   RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
 END $$ LANGUAGE plpgsql;
 CREATE TRIGGER doc_inmutable BEFORE UPDATE OR DELETE ON documentos FOR EACH ROW EXECUTE FUNCTION legajo_inmutable();
+
+-- Después del envío, el broker sube solo los documentos que Auditoría habilitó al observar (2.2)
+CREATE FUNCTION documento_del_broker() RETURNS trigger AS $$
+DECLARE f fichas;
+BEGIN
+  IF current_setting('app.usuario_rol', true) IS DISTINCT FROM 'broker' THEN RETURN NEW; END IF;
+  SELECT * INTO f FROM fichas WHERE id = NEW.ficha_id;
+  IF f.estado = 'borrador' OR (f.estado = 'observada' AND
+     (CASE WHEN NEW.tipo IN ('dni', 'dni_frente', 'dni_dorso') THEN 'dni' ELSE 'doc:' || NEW.tipo END) = ANY (f.observacion_permisos)) THEN
+    RETURN NEW;
+  END IF;
+  RAISE EXCEPTION 'Una vez enviada, solo se suben los documentos que Auditoría habilita al observarla';
+END $$ LANGUAGE plpgsql;
+CREATE TRIGGER doc_carga_broker BEFORE INSERT ON documentos FOR EACH ROW EXECUTE FUNCTION documento_del_broker();
 
 -- Lectura de la IA (Vision/OCR) por documento: interna
 CREATE TABLE lecturas_ia (
@@ -455,8 +602,8 @@ CREATE POLICY fichas_ver ON fichas FOR SELECT
   USING (NOT es_broker() OR broker_id = yo());
 CREATE POLICY fichas_crear ON fichas FOR INSERT
   WITH CHECK (NOT es_broker() OR (broker_id = yo() AND estado = 'borrador'));
-CREATE POLICY fichas_editar ON fichas FOR UPDATE
-  USING (NOT es_broker() OR (broker_id = yo() AND estado IN ('borrador', 'observada')));
+CREATE POLICY fichas_editar ON fichas FOR UPDATE              -- qué columnas: ficha_correccion_broker (1.4)
+  USING (NOT es_broker() OR (broker_id = yo() AND estado IN ('borrador', 'observada', 'traspaso')));
 CREATE POLICY integrantes_ver ON integrantes FOR ALL
   USING (NOT es_broker() OR EXISTS (SELECT 1 FROM fichas f WHERE f.id = ficha_id AND f.broker_id = yo()));
 CREATE POLICY documentos_ver ON documentos FOR ALL
@@ -468,14 +615,14 @@ CREATE ROLE rol_broker NOLOGIN;
 REVOKE ALL ON fichas, integrantes, documentos, lecturas_ia, firmas_ficha, lista_negra, arca_claves FROM rol_broker;
 
 CREATE VIEW fichas_broker WITH (security_barrier) AS          -- sin pre-dictamen, override ni dictamen médico
-  SELECT id, numero, plan_unidad_id, estado, estado_desde, arca_autogestion,
-         observacion_motivo_id, observacion_comentario, rechazo_motivo_id, rechazo_comentario, creado_en
+  SELECT id, numero, plan_unidad_id, estado, estado_desde, arca_autogestion, observacion_motivo_id,
+         observacion_comentario, observacion_permisos, rechazo_motivo_id, rechazo_comentario, creado_en
   FROM fichas WHERE broker_id = yo();
 CREATE VIEW documentos_broker WITH (security_barrier) AS      -- sin grabación, QR ni evidencia de firmas
   SELECT d.id, d.ficha_id, d.tipo, d.nombre, d.mime, d.tamano, d.subido_en
   FROM documentos d JOIN fichas f ON f.id = d.ficha_id
   WHERE f.broker_id = yo() AND NOT d.interno;
-GRANT SELECT ON fichas_broker, documentos_broker TO rol_broker;
+GRANT SELECT ON fichas_broker, documentos_broker, aporte_minimo_vigente TO rol_broker;
 
 CREATE TYPE tipo_sala AS ENUM ('directo', 'grupo', 'broker');
 

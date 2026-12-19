@@ -93,7 +93,10 @@
     if (!m) return '';
     const rojo = V.esRechazada(f);
     const reg = rojo ? f.rechazo : f.observacion;
-    return `<div class="fi-alerta is-${rojo ? 'rojo' : 'amarillo'} mb">${icon(rojo ? 'lock' : 'alert', 'i-sm')}<div><strong>${rojo ? 'Rechazada' : 'Observada'}</strong><dl class="fi-motivo-dl"><dt>Motivo</dt><dd>${esc(m.motivo)}</dd><dt>Detalle</dt><dd class="${m.comentario ? '' : 'muted'}">${esc(m.detalle)}</dd></dl>${!broker && reg && reg.por ? `<span class="sub-line">${esc(reg.por.nombre)} · ${fechaHora(reg.en)}</span>` : ''}</div></div>`;
+    // Observada: qué habilitó la administrativa (el broker solo corrige eso)
+    const pm = rojo ? null : V.permisosObservacion(f);
+    const corrige = rojo ? '' : `<dt>${broker ? 'Podés corregir' : 'Puede corregir'}</dt><dd>${pm.length ? esc(V.textoPermisos(f, pm)) : `<span class="muted">${broker ? 'Nada: consultá por el chat con el equipo Comercial' : 'Nada: solo puede reenviarla'}</span>`}</dd>`;
+    return `<div class="fi-alerta is-${rojo ? 'rojo' : 'amarillo'} mb">${icon(rojo ? 'lock' : 'alert', 'i-sm')}<div><strong>${rojo ? 'Rechazada' : 'Observada'}</strong><dl class="fi-motivo-dl"><dt>Motivo</dt><dd>${esc(m.motivo)}</dd><dt>Detalle</dt><dd class="${m.comentario ? '' : 'muted'}">${esc(m.detalle)}</dd>${corrige}</dl>${!broker && reg && reg.por ? `<span class="sub-line">${esc(reg.por.nombre)} · ${fechaHora(reg.en)}</span>` : ''}</div></div>`;
   }
   const LECTURA = { pendiente: 'Leyendo con IA…', leido: 'Leído', sin_ia: 'Sin IA: lo revisa Auditoría', error: 'No se pudo leer: subí una foto más nítida', formato: 'Formato no legible por la IA' };
   function estadoLectura(d) {
@@ -146,7 +149,7 @@
         ${subir(tipo) ? `<label class="btn btn-xs">${icon(T.soloVideo ? 'play' : 'upload', 'i-sm')} ${T.soloVideo ? 'Subir video' : 'Subir'}<input type="file" hidden accept="${esc(accept(tipo))}" data-change="subir" data-tipo="${tipo}"></label>` : '<span></span>'}</li>`;
     };
     const generados = docs.filter((d) => d.generado || (/^evidencia/.test(d.tipo) && interno));
-    const sub = interno ? 'Las grabaciones de la auditoría telefónica, los contratos, las DDJJ y el QR quedan en el legajo: nadie los puede borrar ni sobrescribir (las versiones nuevas se suman).' : 'La obligatoria se pidió para enviarla a Auditoría. La opcional / diferida se puede sumar después (por ejemplo, el DNI de los familiares para la credencial).';
+    const sub = interno ? 'Las grabaciones de la auditoría telefónica, los contratos, las DDJJ y el QR quedan en el legajo: nadie los puede borrar ni sobrescribir (las versiones nuevas se suman).' : 'La obligatoria se pidió para enviarla a Auditoría. Una vez enviada, solo se suman los documentos que Auditoría habilite al observarla; el DNI de los familiares para la credencial lo suma el equipo.';
     return h.tarjeta({ titulo, ic: 'paperclip', sub, cuerpo: `${gruposDoc(f, { interno }).map((g) => `<h3 class="fi-doc-grupo is-${g.id}">${esc(g.titulo)}</h3><ul class="fi-docs">${g.tipos.map(fila).join('')}</ul>`).join('')}${generados.length ? `<p class="small mt"><strong>Generados por el sistema:</strong> ${generados.map((d) => `<button class="link" data-action="ver-doc" data-id="${esc(d.id)}">${esc(d.nombre)}</button>${candado(d)}`).join(' · ')}</p>` : ''}` });
   }
 
@@ -289,11 +292,13 @@
 
   /* ---------- Secciones: en carga, todo en solo lectura; cada una se corrige con su lápiz ---------- */
   const SECCIONES = { unidad: 'Unidad de negocio y plan', titular: 'Datos del titular', dni: 'DNI del titular · frente y dorso', laboral: 'Datos laborales', grupo: 'Grupo familiar', ddjj: 'Pre-auditoría de la DDJJ de salud', docs: 'Documentación' };
-  /** ¿Se puede corregir? En carga, todo. Observada: el DNI y los documentos siempre; los datos, si volvió de los Estados 1 a 3; la unidad y el plan, nunca. */
+  /**
+   * ¿Se puede corregir? En carga, todo. Una vez enviada, nada; si Auditoría la observó, solo lo que
+   * tildó la administrativa (la unidad y el plan, nunca). El servidor aplica la misma regla.
+   */
   function seccionEditable(f, s) {
     if (!f || f.estado === 'borrador') return true;
-    if (f.estado !== 'observada' || s === 'unidad') return false;
-    return s === 'dni' || s === 'docs' || V.brokerEditaDatos(f);
+    return s === 'docs' ? V.brokerCorrigeDocs(f) : V.brokerPuedeCorregir(f, s);
   }
   /** En la Ficha nueva todo está abierto; en una guardada, solo la sección del lápiz. */
   const editable = (st, f, s) => !f || st.seccion === s;
@@ -303,8 +308,8 @@
     const enEdicion = !!f && st.seccion === s;
     let cabecera = acciones;
     if (enEdicion) cabecera = `${acciones}<span class="fi-chip is-azul">${icon('edit', 'i-sm')} Editando</span>`;
-    else if (f && seccionEditable(f, s)) cabecera = `<button class="btn btn-xs fi-lapiz" data-action="seccion-editar" data-s="${s}"${st.seccion ? ' disabled title="Primero guardá o cancelá la sección que estás editando"' : ''} aria-label="Editar: ${esc(SECCIONES[s])}">${icon('edit', 'i-sm')} Editar</button>`;
-    else if (f) cabecera = `<span class="fi-sec-fija">${icon('lock', 'i-sm')} No se cambia en esta etapa</span>`;
+    else if (f && seccionEditable(f, s)) cabecera = `${f.estado === 'observada' ? '<span class="fi-chip is-amarillo">Habilitado por Auditoría</span>' : ''}<button class="btn btn-xs fi-lapiz" data-action="seccion-editar" data-s="${s}"${st.seccion ? ' disabled title="Primero guardá o cancelá la sección que estás editando"' : ''} aria-label="Editar: ${esc(SECCIONES[s])}">${icon('edit', 'i-sm')} Editar</button>`;
+    else if (f) cabecera = `<span class="fi-sec-fija">${icon('lock', 'i-sm')} ${f.estado === 'observada' ? 'No habilitado en esta observación' : 'No se cambia en esta etapa'}</span>`;
     const pie = enEdicion ? `<div class="fi-seccion-pie"><button class="btn btn-sm" data-action="seccion-cancelar"${st.guardando ? ' disabled' : ''}>${icon('x', 'i-sm')} Cancelar</button><button class="btn btn-sm btn-primary" data-action="seccion-guardar"${st.guardando || st.subiendo ? ' disabled' : ''}>${icon('check', 'i-sm')} ${st.guardando ? 'Guardando…' : 'Guardar cambios'}</button></div>` : '';
     return `<div class="fi-seccion ${enEdicion ? 'is-editando' : f ? 'is-lectura' : 'is-nueva'}" id="fi-sec-${s}">${h.tarjeta({ titulo: `${n}. ${SECCIONES[s]}`, ic, sub, acciones: cabecera, cuerpo: cuerpo + pie })}</div>`;
   }
@@ -320,7 +325,7 @@
     const plan = datos.all('planes').find((p) => p.id === e.planId);
     const eleccion = ed ? `
       <div class="fi-unidades" role="radiogroup" aria-label="Unidad de negocio">${Object.values(V.UNIDADES).map((u) => `<label class="fi-unidad${e.unidad === u.id ? ' is-on' : ''}"><input type="radio" name="fi-unidad" value="${u.id}" data-change="unidad"${e.unidad === u.id ? ' checked' : ''}><strong>${esc(u.nombre)}</strong><small>${u.modalidades.map((x) => esc(x === 'pmo' ? 'Contrato PMO' : V.MODALIDADES[x].corto)).join(' · ')}</small></label>`).join('')}</div>
-      <div class="fi-modalidades${un.modalidades.length === 1 ? ' is-una' : ''}" role="radiogroup" aria-label="Plan de ${esc(un.nombre)}">${un.modalidades.map((id) => V.MODALIDADES[id]).map((x) => `<label class="fi-modalidad${e.modalidad === x.id ? ' is-on' : ''}"><input type="radio" name="fi-mod" value="${x.id}" data-change="modalidad"${e.modalidad === x.id ? ' checked' : ''}><strong>${esc(x.id === 'pmo' ? `Contrato PMO · ${un.nombre}` : x.corto)}</strong><span>${esc(x.descripcion)}</span><small>${esc(x.registro)} · ${[x.llamada ? 'Auditoría telefónica' : 'Sin llamada', x.contrato ? 'Contrato y DDJJ' : 'Sin contrato comercial', x.traspaso ? 'QR de ARCA' : 'Sin QR'].join(' · ')}</small></label>`).join('')}</div>
+      <div class="fi-modalidades${un.modalidades.length === 1 ? ' is-una' : ''}" role="radiogroup" aria-label="Plan de ${esc(un.nombre)}">${un.modalidades.map((id) => V.MODALIDADES[id]).map((x) => `<label class="fi-modalidad${e.modalidad === x.id ? ' is-on' : ''}"><input type="radio" name="fi-mod" value="${x.id}" data-change="modalidad"${e.modalidad === x.id ? ' checked' : ''}><strong>${esc(x.id === 'pmo' ? `Contrato PMO · ${un.nombre}` : x.corto)}</strong><span>${esc(x.descripcion)}</span><small>${esc(x.registro)} · ${[x.llamada ? 'Auditoría telefónica' : 'Sin llamada', x.contrato ? 'Contrato y DDJJ' : 'Sin contrato comercial', x.traspaso ? 'QR de ARCA' : 'Sin QR'].join(' · ')}</small>${V.MODALIDADES_PMO.includes(x.id) ? `<em class="fi-minimo-pmo">Aporte mínimo: ${V.pesos(V.aporteMinimoPmo(datos.db).monto)} por cápita</em>` : ''}</label>`).join('')}</div>
       <div class="grid grid-2 mt">${campo(st, 'planId', 'Plan', { opciones: [{ value: '', label: planes.length ? 'Elegí el plan' : 'No hay planes cargados para esta opción' }].concat(planes.map((p) => ({ value: p.id, label: p.nombre }))) })}${m.bolsillo ? campo(st, 'medioPago', 'Medio de pago de la cuota', { opciones: ['Débito automático', 'Tarjeta de crédito', 'Transferencia'] }) : ''}</div>`
       : `<dl class="fi-eleccion"><div><dt>Unidad de negocio</dt><dd>${esc(un.nombre)}</dd></div><div><dt>Plan</dt><dd>${esc(m.id === 'pmo' ? `Contrato PMO · ${un.nombre}` : m.corto)}<span class="sub-line">${esc(m.registro)} · ${plan ? esc(plan.nombre) : '<span class="neg">sin plan elegido</span>'}</span></dd></div>${m.bolsillo ? `<div><dt>Medio de pago</dt><dd>${esc(e.medioPago || '—')}</dd></div>` : ''}</dl>`;
     return seccion(st, f, 'unidad', { n, ic: 'shield', cuerpo: `${eleccion}
@@ -366,11 +371,29 @@
     const leyendo = ['dni_frente', 'dni_dorso'].some((t) => { const l = ladoDni(fc, f, t); return !!l.doc && l.doc.estadoLectura === 'pendiente'; });
     return seccion(st, f, 'dni', { n, ic: 'id-card', sub: ed ? 'Subí el frente y el dorso: la IA lee el DNI al instante y avisa si algo no coincide con lo que cargaste. Tocá el DNI para girarlo.' : 'Tocá el DNI para girarlo.', cuerpo: `${visorDni(st, f, fc, { subir: ed })}${leyendo ? `<p class="small muted mt-sm"><span class="fi-girando" aria-hidden="true"></span> La IA está leyendo el DNI…</p>` : ''}${tablaCruce(cruceVivo(fc, f), { broker: true })}` });
   }
+  /**
+   * Aporte mínimo PMO (Plan Único de Care Salud y PMO de Celius y MyC): el broker ve la regla vigente,
+   * que fija Comercial, y una alerta si el aporte per cápita no llega. Así la Ficha no se envía como PMO.
+   */
+  function avisoAporteMinimo(st, f) {
+    const v = virtual(st, f);
+    if (!V.esPmo(v)) return '';
+    const min = V.aporteMinimoPmo(datos.db);
+    const regla = `<p class="fi-regla-minimo">${icon('shield', 'i-sm')} <span><strong>Aporte mínimo ${esc(V.nombrePmo(v))}: ${V.pesos(min.monto)} por cápita.</strong> Lo fija Comercial: con un aporte menor, la Ficha no se puede enviar como PMO.</span></p>`;
+    const problema = V.problemaAporteMinimo(datos.db, v);
+    // Ficha enviada y observada sin el aporte habilitado: no hay nada que el broker pueda hacer acá
+    if (!problema || (f && f.estado !== 'borrador' && !V.brokerPuedeCorregir(f, 'laboral'))) return regla;
+    const care = V.unidadDe(v).id === 'care';
+    let salida = '';
+    if (care && (!f || st.seccion === 'unidad')) salida = `<div class="fi-alerta-botones">${['hibrido', 'directo'].map((x) => `<button class="btn btn-sm" type="button" data-action="pasar-modalidad" data-m="${x}">${icon('arrow-right', 'i-sm')} Pasar a ${esc(V.MODALIDADES[x].corto)}</button>`).join('')}</div>`;
+    else if (care && f && f.estado === 'borrador' && !st.seccion) salida = `<div class="fi-alerta-botones"><button class="btn btn-sm" type="button" data-action="seccion-editar" data-s="unidad">${icon('edit', 'i-sm')} Cambiar el plan</button></div>`;
+    return `${regla}<div class="fi-alerta is-rojo fi-alerta-minimo" role="alert">${icon('alert', 'i-sm')}<div><strong>No alcanza el aporte mínimo exigido.</strong> ${esc(problema)}${salida}</div></div>`;
+  }
   function seccionLaboral(st, f, n) {
     const l = st.edit.laboral;
     const ro = !editable(st, f, 'laboral');
     const mal = !!(l.cuitEmpleador && !V.cuitValido(l.cuitEmpleador));
-    return seccion(st, f, 'laboral', { n, ic: 'briefcase', cuerpo: `<div class="grid grid-2">${campo(st, 'laboral.cuitEmpleador', 'CUIT del empleador', { ro, inputmode: 'numeric', mostrar: (v) => V.formatoCuit(v) || v || '', ayuda: mal ? 'El CUIT no es válido.' : '', mal })}${campo(st, 'laboral.razonSocialEmpleador', 'Razón social del empleador', { ro })}${campo(st, 'laboral.aportePerCapita', 'Aporte per cápita ($)', { ro, tipo: 'number', mostrar: (v) => (v === '' || v == null ? '' : plata(v)), ayuda: ro ? '' : 'Por integrante. Auditoría lo cruza con la sábana de aportes.' })}${campo(st, 'laboral.obraSocialActual', 'Obra social actual', { ro })}</div>` });
+    return seccion(st, f, 'laboral', { n, ic: 'briefcase', cuerpo: `${avisoAporteMinimo(st, f)}<div class="grid grid-2">${campo(st, 'laboral.cuitEmpleador', 'CUIT del empleador', { ro, inputmode: 'numeric', mostrar: (v) => V.formatoCuit(v) || v || '', ayuda: mal ? 'El CUIT no es válido.' : '', mal })}${campo(st, 'laboral.razonSocialEmpleador', 'Razón social del empleador', { ro })}${campo(st, 'laboral.aportePerCapita', 'Aporte per cápita ($)', { ro, tipo: 'number', mostrar: (v) => (v === '' || v == null ? '' : plata(v)), ayuda: ro ? '' : 'Por integrante. Auditoría lo cruza con la sábana de aportes.' })}${campo(st, 'laboral.obraSocialActual', 'Obra social actual', { ro })}</div>` });
   }
   function seccionGrupo(st, f, n) {
     const fam = st.edit.familiares;
@@ -386,7 +409,7 @@
       <p class="fi-nota-grupo">${icon('info', 'i-sm')} Completar solo datos de familiares. El titular siempre suma 1 automáticamente.</p>
       ${filas}
       <p class="fi-capitas"><strong>${cap(1 + fam.length)}</strong> · titular (1)${fam.length ? ` + ${fam.length} ${fam.length === 1 ? 'familiar' : 'familiares'}` : ''}</p>
-      ${fam.length ? `<p class="small muted fi-linea">${icon('paperclip', 'i-sm')} Con familiares a cargo, las partidas (nacimiento, matrimonio o convivencia) son obligatorias para enviarla: acreditan el vínculo. El DNI de los familiares es opcional: suele pedirse después del QR, para la credencial.</p>` : ''}` });
+      ${fam.length ? `<p class="small muted fi-linea">${icon('paperclip', 'i-sm')} Con familiares a cargo, las partidas (nacimiento, matrimonio o convivencia) son obligatorias para enviarla: acreditan el vínculo. El DNI de los familiares es opcional: si no lo subís ahora, el equipo lo pide después del QR, para la credencial.</p>` : ''}` });
   }
   /** Pre-auditoría de salud: un formulario Sí/No por integrante, que se arma solo con el grupo cargado. */
   function seccionDdjj(st, f, n) {
@@ -596,6 +619,7 @@
     return `<a class="pcard fi-tarjeta is-${color}${nueva ? ' is-nueva' : ''}" href="#fichas-${esc(f.id)}"><header><div><strong>${esc(nombre(f.titular) || 'Sin titular')}</strong><span class="sub-line">${esc(f.numero)} · DNI ${esc((f.titular || {}).dni || '—')}</span></div>${chip(f)}</header>
       <p class="muted small">${esc(V.planCorto(f))} · ${cap(V.personasDe(f).length)} · actualizada ${fechaHora(f.estadoDesde || f.creadoEn)}</p>
       ${mb ? `<p class="fi-tarjeta-motivo is-${color}">${icon('alert', 'i-sm')} <span><strong>${esc(mb.motivo)}</strong><br>${esc(mb.detalle)}</span></p>` : ''}
+      ${f.estado === 'observada' ? `<p class="fi-tarjeta-accion">${icon('edit', 'i-sm')} <span>${V.permisosObservacion(f).length ? `<strong>Podés corregir:</strong> ${esc(V.textoPermisos(f, V.permisosObservacion(f)))}.` : '<strong>Sin cambios habilitados:</strong> consultá por el chat y reenviala cuando te lo indiquen.'}</span></p>` : ''}
       ${pideClave ? `<p class="fi-tarjeta-accion">${icon('lock', 'i-sm')} <span><strong>Administración pidió la Clave Fiscal de ARCA.</strong><br>Entrá para cargarla o informar la autogestión del afiliado.</span></p>` : ''}
       ${f.estado === 'borrador' ? `<p class="small fi-tarjeta-carga">${icon('edit', 'i-sm')} <span>En carga: revisala y enviala a Auditoría.</span></p>` : stepper(f, { compacto: true })}</a>`;
   }
@@ -605,7 +629,7 @@
     const l = todas.filter((f) => (!filtro.es || filtro.es(f)) && buscaFicha(st.q, f));
     const nueva = st.ultimoAviso && Date.now() - st.ultimoAviso.en < 10000 ? st.ultimoAviso.fichaId : null;
     const esperan = todas.filter((f) => f.estado === 'observada' || (f.estado === 'clave_fiscal' && V.estadoArca(f) === 'solicitada'));
-    return `${h.pagina({ titulo: 'Tablero de Estados', sub: 'Tus Fichas en tiempo real. Cada cambio de estado también te llega al chat con el equipo Comercial. Una vez enviada, la Ficha no se edita.', acciones: `<a class="btn btn-primary" href="#fichas-nueva">${icon('plus', 'i-sm')} Nueva Ficha</a>` })}
+    return `${h.pagina({ titulo: 'Tablero de Estados', sub: 'Tus Fichas en tiempo real. Cada cambio de estado también te llega al chat con el equipo Comercial. Una vez enviada, la Ficha no se edita: si Auditoría la observa, corregís solo lo que te habilite.', acciones: `<a class="btn btn-primary" href="#fichas-nueva">${icon('plus', 'i-sm')} Nueva Ficha</a>` })}
       ${h.avisoDemo()}
       ${esperan.length ? `<div class="fi-pendientes">${icon('bell', 'i-sm')}<span><strong>${esperan.length === 1 ? '1 Ficha espera algo de vos' : `${esperan.length} Fichas esperan algo de vos`}:</strong> ${esperan.slice(0, 4).map((f) => `<a class="link" href="#fichas-${esc(f.id)}">${esc(f.numero)} · ${f.estado === 'observada' ? 'observada' : 'Clave Fiscal'}</a>`).join(' · ')}${esperan.length > 4 ? ' …' : ''}</span></div>` : ''}
       <div class="fi-contadores" role="group" aria-label="Filtrar por estado">${FILTROS.map((x) => `<button class="fi-contador${x.color ? ` is-${x.color}` : ''}${filtro.id === x.id ? ' is-on' : ''}" data-action="filtro" data-f="${x.id}" aria-pressed="${filtro.id === x.id}"><strong>${h.num(x.es ? todas.filter(x.es).length : todas.length)}</strong><span>${esc(x.nombre)}</span></button>`).join('')}</div>
@@ -652,6 +676,20 @@
   }
   const sinDato = (txt) => `<span class="muted">${esc(txt)}</span>`;
   const celdaTitular = (x) => `${x.titular ? `<span class="strong">${esc(x.titular)}</span>` : sinDato('Sin nombre cargado')}<span class="sub-line fi-nw">${x.dni ? `DNI ${esc(x.dni)}` : 'DNI sin cargar'}</span><span class="sub-line fi-nw">${x.cuit ? `CUIT ${esc(x.cuit)}` : 'CUIT sin cargar'}</span>`;
+  /**
+   * Ajuste rápido del aporte mínimo PMO (Plan Único de Care Salud, PMO de Celius y de MyC): lo ve el equipo
+   * en la bandeja; lo cambian solo Comercial y ventas y Dirección, y queda quién y cuándo.
+   */
+  function ajusteAporteMinimo() {
+    const a = V.aporteMinimoPmo(datos.db);
+    const puede = V.ajustaAporteMinimo({ rol: datos.rol });
+    const ultimo = a.actualizadoEn ? `Último cambio: ${esc((a.actualizadoPor || {}).nombre || '—')} · ${fechaHora(a.actualizadoEn)}` : 'Valor por defecto: todavía nadie lo cambió';
+    return `<div class="fi-ajuste" role="group" aria-label="Aporte mínimo PMO">
+      <div class="fi-ajuste-dato">${icon('shield', 'i-sm')}<div><span class="fi-ajuste-titulo">Aporte mínimo PMO</span><strong>${V.pesos(a.monto)} <small>por cápita</small></strong></div></div>
+      <div class="fi-ajuste-txt"><span>Plan Único (Care Salud) · PMO de Celius · PMO de MyC</span><span class="sub-line">${ultimo}</span></div>
+      ${puede ? `<button class="btn btn-sm" data-action="aporte-minimo">${icon('edit', 'i-sm')} Cambiar</button>` : '<span class="small muted">Lo cambian Comercial y ventas o Dirección</span>'}
+    </div>`;
+  }
   function bandeja(st) {
     const g = GRUPOS[st.grupo] ? st.grupo : esMedico() && !audita() ? 'e3' : 'abiertas';
     const todas = datos.all('fichas').filter((f) => f.estado !== 'borrador');
@@ -670,6 +708,7 @@
         ${ui.kpi({ label: 'Observadas', value: h.num(n('observada')), hint: 'Esperan al broker', ic: 'alert' })}
         ${ui.kpi({ label: 'Demoradas', value: h.num(dem), hint: 'Fuera del plazo (SLA)', ic: 'clock-alert', tone: dem ? 'magenta' : '' })}
       </div>
+      ${ajusteAporteMinimo()}
       <div class="toolbar">${h.buscador(st.q || '', 'Buscar N.º, titular, DNI, CUIT o broker…')}
         <select class="select sm" data-change="grupo" aria-label="Estado">${Object.entries(GRUPOS).map(([k, x]) => `<option value="${k}"${g === k ? ' selected' : ''}>${esc(x.nombre)}</option>`).join('')}</select>
         <select class="select sm" data-change="unidad-f" aria-label="Unidad de negocio"><option value="">Las 3 unidades</option>${Object.values(V.UNIDADES).map((u) => `<option value="${u.id}"${st.unidad === u.id ? ' selected' : ''}>${esc(u.nombre)}</option>`).join('')}</select>
@@ -832,7 +871,8 @@
       // A dónde vuelve si la reenvía ahora: si el broker corrige datos, al Estado 1; si cambió algo firmado, a firmar de nuevo
       let dr = { destino: f.estadoAntesDeObservar || 'en_auditoria', motivo: '' };
       try { dr = V.destinoReenvio(datos.db, f); } catch (err) { /* sin firmas para verificar */ }
-      cuerpo = `${cajaMotivo(f, { broker: false })}<p class="small">Espera que el broker corrija lo pedido y la reenvíe. Vuelve a: <strong>${esc(estadoDe(dr.destino).nombre)}</strong>.${dr.motivo ? ` ${esc(dr.motivo)}` : ''}</p>`;
+      cuerpo = `${cajaMotivo(f, { broker: false })}<p class="small">Espera que el broker corrija lo habilitado y la reenvíe. Vuelve a: <strong>${esc(estadoDe(dr.destino).nombre)}</strong>.${dr.motivo ? ` ${esc(dr.motivo)}` : ''}</p>`;
+      if (audita() || esMedico()) b.push(boton('permisos-editar', 'Cambiar lo que puede corregir', 'edit'));
     } else if (V.esRechazada(f)) {
       const ln = datos.all('listaNegra').filter((x) => x.fichaId === f.id);
       cuerpo = `${cajaMotivo(f, { broker: false })}<p class="small"><strong>En la lista negra:</strong> ${ln.map((x) => `${x.tipo.toUpperCase()} ${esc(x.tipo === 'cuit' ? V.formatoCuit(x.valor) : x.valor)}`).join(' · ') || '—'}</p>`;
@@ -906,7 +946,8 @@
   function subeInterno(f, t) {
     const T = V.TIPOS_DOC[t] || {};
     if (!audita() || t === 'qr_arca' || T.generado) return false;
-    if (T.diferido) return !estadoDe(f.estado).final;
+    // El DNI de los familiares lo suma el equipo también con la Ficha aprobada (para la credencial)
+    if (T.diferido) return V.subeDiferidoInterno(f);
     if (['traspaso', 'clave_fiscal'].includes(f.estado)) return t === 'comprobante_traspaso';
     return ['enviada', 'en_auditoria', 'auditoria_medica', 'observada', 'auditoria_telefonica'].includes(f.estado);
   }
@@ -1042,6 +1083,34 @@
       body: `<div class="fi-link"><input class="input mono" readonly id="fi-clave-vista" value="${esc(clave)}"><button class="btn btn-sm" data-maction="copiar">${icon('copy', 'i-sm')} Copiar</button></div><p class="small muted mt-sm">La consulta quedó registrada. La clave se destruye cuando se envía el QR de ARCA.</p>`,
       onAction: { copiar: async () => { const i = document.getElementById('fi-clave-vista'); try { await navigator.clipboard.writeText(i.value); ui.toast('Copiada.'); } catch (e) { i.select(); } } } });
   }
+  /**
+   * Casillas «Qué puede corregir el broker»: las tilda la administrativa al observar (o después). El broker
+   * solo toca eso; el resto de la Ficha le queda bloqueado. `marcados`: lo que ya viene tildado.
+   */
+  function casillasPermisos(f, marcados) {
+    const ops = V.opcionesCorreccion(f);
+    const grupo = (g, titulo) => `<div class="fi-permisos-grupo"><span class="label">${esc(titulo)}</span><div class="checks" data-checks="permisos">${ops.filter((o) => o.grupo === g).map((o) => `<label class="check"><input type="checkbox" name="permisos" value="${esc(o.id)}"${marcados.includes(o.id) ? ' checked' : ''}><span>${esc(o.nombre)}</span></label>`).join('')}</div></div>`;
+    return `<fieldset class="fi-permisos"><legend>Qué puede corregir el broker</legend>
+      <p class="small muted">Tildá solo lo que tiene que corregir: el resto de la Ficha le queda bloqueado. La unidad y el plan no se cambian nunca. Sin nada tildado, solo puede reenviarla.</p>
+      ${V.observacionPosMedica(f) ? `<p class="small fi-linea">${icon('lock', 'i-sm')} ${esc(V.SIN_DATOS_POS_MEDICA)}</p>` : grupo('datos', 'Datos')}${grupo('docs', 'Documentos')}
+      ${V.observacionPosMedica(f) ? '' : `<p class="small muted fi-linea">${icon('info', 'i-sm')} Habilitar el grupo familiar incluye su DDJJ, las partidas y el DNI de los familiares.</p>`}</fieldset>`;
+  }
+  /**
+   * Engancha las casillas al formulario del modal (que es nuevo cada vez): «Grupo familiar» tilda lo que
+   * arrastra y, mientras nadie las haya tocado, cada motivo trae lo sugerido.
+   */
+  function engancharPermisos(form, f, { motivo = null } = {}) {
+    let tocadas = false;
+    const cajas = () => Array.from(form.querySelectorAll('input[name="permisos"]'));
+    const marcar = (ids) => cajas().forEach((c) => { c.checked = ids.includes(c.value); });
+    form.addEventListener('change', (e) => {
+      const t = e.target;
+      if (t.name === 'permisos') {
+        tocadas = true;
+        if (t.value === 'grupo' && t.checked) cajas().forEach((c) => { if (['ddjj', 'doc:partida', 'doc:dni_familiar'].includes(c.value)) c.checked = true; });
+      } else if (motivo && t.name === motivo && !tocadas) marcar(V.permisosSugeridos(f, t.value));
+    });
+  }
   function modalMotivo(ctx, tipo) {
     const f = fichaPorId(ctx.sub);
     const rojo = tipo === 'rechazada';
@@ -1049,12 +1118,13 @@
     const ids = rojo ? V.identificadores(f) : [];
     ui.modal({
       title: rojo ? 'Rechazar la Ficha' : 'Observar la Ficha',
-      sub: rojo ? 'Rojo · cierre definitivo. El CUIT del titular y el DNI de todo el grupo pasan a la lista negra y no se pueden volver a cargar.' : 'Amarillo · el broker sube lo que falta y la reenvía; vuelve al mismo paso.',
+      sub: rojo ? 'Rojo · cierre definitivo. El CUIT del titular y el DNI de todo el grupo pasan a la lista negra y no se pueden volver a cargar.' : 'Amarillo · el broker corrige solo lo que tildes abajo y la reenvía.',
       body: `${ui.form([{ name: 'motivoId', label: 'Motivo', type: 'select', required: true, span: 2, options: [{ value: '', label: 'Elegí el motivo de la lista' }].concat(lista.map((m) => ({ value: m.id, label: m.texto }))), hint: esAdminPrincipal() ? 'Editás la lista en la pestaña Motivos.' : 'La lista la edita el Administrador Principal.' }, { name: 'comentario', label: 'Comentarios / detalle adicional (opcional)', type: 'textarea', span: 2, hint: `Si lo dejás vacío, el broker ve el motivo y: «${esc(V.AVISO_SIN_COMENTARIO)}»` }].concat(rojo ? [{ name: 'confirmar', label: 'Para confirmar, escribí RECHAZAR', required: true, span: 2, attrs: 'autocomplete="off"' }] : []))}
-        ${rojo ? `<div class="fi-alerta is-rojo mt-sm">${icon('lock', 'i-sm')}<div><strong>Pasan a la lista negra:</strong> ${ids.map((i) => `${i.tipo.toUpperCase()} ${esc(i.tipo === 'cuit' ? V.formatoCuit(i.valor) : i.valor)} <span class="muted">(${esc(i.de)})</span>`).join(' · ')}</div></div>` : ''}
+        ${rojo ? `<div class="fi-alerta is-rojo mt-sm">${icon('lock', 'i-sm')}<div><strong>Pasan a la lista negra:</strong> ${ids.map((i) => `${i.tipo.toUpperCase()} ${esc(i.tipo === 'cuit' ? V.formatoCuit(i.valor) : i.valor)} <span class="muted">(${esc(i.de)})</span>`).join(' · ')}</div></div>` : casillasPermisos(f, [])}
         <p class="small muted mt-sm fi-linea">${icon('message', 'i-sm')} El broker recibe el aviso en su chat privado: Afiliado, CUIT, Nuevo Estado y Motivo / Detalle.</p>`,
       submitLabel: rojo ? 'Rechazar' : 'Observar', danger: rojo,
-      onSubmit: (v) => { if (!v.motivoId) { ui.toast('Elegí un motivo de la lista.', 'warn'); return false; } return accion(ctx, rojo ? 'rechazar' : 'observar', v, rojo ? 'Rechazada: el CUIT y los DNI quedaron en la lista negra.' : 'Observada: el broker recibió el aviso.'); }
+      onMount: rojo ? null : (d, form) => engancharPermisos(form, f, { motivo: 'motivoId' }),
+      onSubmit: (v) => { if (!v.motivoId) { ui.toast('Elegí un motivo de la lista.', 'warn'); return false; } return accion(ctx, rojo ? 'rechazar' : 'observar', rojo ? v : Object.assign(v, { permisos: v.permisos || [] }), rojo ? 'Rechazada: el CUIT y los DNI quedaron en la lista negra.' : 'Observada: el broker recibió el aviso y ve qué puede corregir.'); }
     });
   }
   async function recargarMotivos(ctx) { try { ctx.state.motivos = await svc().motivos(); } catch (e) { ui.toast(e.message, 'warn'); } ctx.render(); }
@@ -1117,6 +1187,38 @@
     }, 2000);
   }
 
+  /** Portal del broker: Tablero de Estados, Ficha nueva, borrador u observada (formulario) y Ficha enviada. */
+  function portalBroker(ctx, st) {
+    const sub = ctx.sub || '';
+    // La Clave Fiscal escrita y sin enviar no queda en memoria al salir de esa Ficha
+    if (st.claveDe && st.claveDe !== sub) Object.assign(st, { claveDe: null, claveArca: '', arcaAuto: false, verClave: false });
+    const reset = (formDe, edit) => { descartarPrevios(st); Object.assign(st, { formDe, edit, seccion: null, quitar: [], previos: [], bloqueo: '', ddjjPersona: 'titular', guardando: false }); };
+    if (sub === 'nueva') {
+      if (st.formDe !== 'nueva' || !st.edit) reset('nueva', vacia());
+      autoPlan(st.edit);
+      return `${volver('Tablero de Estados')}${h.pagina({ titulo: 'Nueva Ficha', sub: 'Completá los datos y subí el DNI y la documentación desde acá: la IA lee el DNI al instante. Guardala como borrador o enviala a Auditoría.' })}${formulario(st, null)}`;
+    }
+    if (sub) {
+      const f = fichaPorId(sub);
+      if (!f) return `${h.pagina({ titulo: 'Ficha no encontrada' })}<a class="btn btn-sm" href="#fichas">Volver</a>`;
+      if (f.estado === 'borrador' || f.estado === 'observada') {
+        if (st.formDe !== f.id) reset(f.id, copia(f));
+        // Sin una sección abierta, se muestra siempre lo último guardado (también si llegó un aviso)
+        if (!st.seccion) st.edit = copia(f);
+        const obs = f.estado === 'observada';
+        return `${volver('Tablero de Estados')}${h.pagina({ titulo: `${f.numero} · ${nombre(f.titular) || 'en carga'}`, sub: obs ? `${chip(f)} · corregí solo lo que habilitó Auditoría y reenviala.` : `${chip(f)} · en solo lectura: tocá «Editar» en la sección que quieras corregir. Una vez enviada, ya no se edita.` })}${obs ? `${stepper(f)}${cajaMotivo(f, { broker: true })}${avisoCorrecciones(f)}` : ''}${formulario(st, f)}`;
+      }
+      return vistaBroker(st, f);
+    }
+    return tablero(st);
+  }
+  /** Broker, Ficha observada: qué hacer según lo que habilitó la administrativa (el detalle está en el motivo). */
+  function avisoCorrecciones(f) {
+    return V.permisosObservacion(f).length
+      ? `<p class="fi-solo-lectura is-habilitado">${icon('edit', 'i-sm')} <span>Corregí solo lo habilitado, con el lápiz «Editar» de esa sección, y reenviala. El resto de la Ficha queda bloqueado: la unidad y el plan nunca se cambian.</span></p>`
+      : `<p class="fi-solo-lectura">${icon('lock', 'i-sm')} <span>Auditoría no te habilitó cambios en esta observación: consultá por el chat con el equipo Comercial y reenviala cuando te lo indiquen.</span></p>`;
+  }
+
   /* ---------- Vista ---------- */
   SALUD.vistas.fichas = {
     titulo: 'Fichas',
@@ -1124,29 +1226,8 @@
     render(ctx) {
       const st = ctx.state;
       const sub = ctx.sub || '';
-      if (esBroker()) {
-        // La Clave Fiscal escrita y sin enviar no queda en memoria al salir de esa Ficha
-        if (st.claveDe && st.claveDe !== sub) Object.assign(st, { claveDe: null, claveArca: '', arcaAuto: false, verClave: false });
-        const reset = (formDe, edit) => { descartarPrevios(st); Object.assign(st, { formDe, edit, seccion: null, quitar: [], previos: [], bloqueo: '', ddjjPersona: 'titular', guardando: false }); };
-        if (sub === 'nueva') {
-          if (st.formDe !== 'nueva' || !st.edit) reset('nueva', vacia());
-          autoPlan(st.edit);
-          return `${volver('Tablero de Estados')}${h.pagina({ titulo: 'Nueva Ficha', sub: 'Completá los datos y subí el DNI y la documentación desde acá: la IA lee el DNI al instante. Guardala como borrador o enviala a Auditoría.' })}${formulario(st, null)}`;
-        }
-        if (sub) {
-          const f = fichaPorId(sub);
-          if (!f) return `${h.pagina({ titulo: 'Ficha no encontrada' })}<a class="btn btn-sm" href="#fichas">Volver</a>`;
-          if (f.estado === 'borrador' || f.estado === 'observada') {
-            if (st.formDe !== f.id) reset(f.id, copia(f));
-            // Sin una sección abierta, se muestra siempre lo último guardado (también si llegó un aviso)
-            if (!st.seccion) st.edit = copia(f);
-            const obs = f.estado === 'observada';
-            return `${volver('Tablero de Estados')}${h.pagina({ titulo: `${f.numero} · ${nombre(f.titular) || 'en carga'}`, sub: obs ? `${chip(f)} · corregí lo que pidió Auditoría y reenviala.` : `${chip(f)} · en solo lectura: tocá «Editar» en la sección que quieras corregir. Una vez enviada, ya no se edita.` })}${obs ? `${stepper(f)}${cajaMotivo(f, { broker: true })}<p class="fi-solo-lectura">${icon('info', 'i-sm')} ${V.brokerEditaDatos(f) ? 'Podés corregir los datos, el DNI y la documentación con el lápiz de cada sección (la unidad y el plan no se cambian).' : 'Volvió de una etapa avanzada: solo podés corregir el DNI y la documentación.'}</p>` : ''}${formulario(st, f)}`;
-          }
-          return vistaBroker(st, f);
-        }
-        return tablero(st);
-      }
+      // Portal del broker: tarjetas y textos más grandes (estilos de .fi-portal)
+      if (esBroker()) return `<div class="fi-portal">${portalBroker(ctx, st)}</div>`;
       if (sub && !TABS.includes(sub)) {
         const f = fichaPorId(sub);
         return f ? fichaInterna(st, f) : `${h.pagina({ titulo: 'Ficha no encontrada' })}<a class="btn btn-sm" href="#fichas">Volver</a>`;
@@ -1167,6 +1248,8 @@
       // Con el servidor, la lectura del DNI es asíncrona: se consulta hasta que termina (lo guardado y lo que está en espera)
       if (esBroker()) sondearPrevios(ctx);
       clearTimeout(sondeo);
+      // Con el servidor, mientras la IA lee un documento se consulta cada 3 s. Lo que cambia Auditoría (por ejemplo,
+      // lo que el broker puede corregir) llega con la sincronización general de cada 20 s, que repinta si hubo cambios.
       if (f && datos.modo === 'servidor' && (f.documentos || []).some((d) => d.estadoLectura === 'pendiente')) {
         sondeo = setTimeout(async () => { try { await datos.recargar(); } catch (e) { /* sin conexión */ } if (root.location.hash === `#fichas-${f.id}`) ctx.render(); }, 3000);
       }
@@ -1211,6 +1294,15 @@
         ctx.render();
       },
       'seccion-guardar': (el, e, ctx) => guardarSeccion(ctx),
+      // Aporte menor al mínimo PMO en Care Salud: pasar al Génesis (en la Ficha nueva o con la sección del plan abierta)
+      'pasar-modalidad': (el, e, ctx) => {
+        const st = ctx.state;
+        const f = ctx.sub && ctx.sub !== 'nueva' ? fichaPorId(ctx.sub) : null;
+        if (!st.edit || (f && st.seccion !== 'unidad') || !V.UNIDADES[V.idUnidad(st.edit.unidad)].modalidades.includes(el.dataset.m)) return;
+        Object.assign(st.edit, { modalidad: el.dataset.m, planId: '' });
+        autoPlan(st.edit);
+        ctx.render();
+      },
       'ir-dni': () => { const x = document.getElementById('fi-sec-dni'); if (x) x.scrollIntoView({ behavior: 'smooth', block: 'start' }); },
       'familiar-agregar': (el, e, ctx) => {
         const st = ctx.state;
@@ -1277,12 +1369,66 @@
       predictamen: (el, e, ctx) => accion(ctx, 'predictamen', {}, 'Pre-dictamen actualizado.'),
       'ingreso-aprobar': (el, e, ctx) => { const ck = Object.assign({}, ctx.state.ck); delete ck.id; return accion(ctx, 'fase1', { resultado: 'aprobar', checklist: ck }, `Estado 1 aprobado: «Documentación aprobada por: ${yoNombre()}».`); },
       observar: (el, e, ctx) => modalMotivo(ctx, 'observada'),
+      // Observada: la administrativa cambia lo que el broker puede corregir
+      'permisos-editar': (el, e, ctx) => {
+        const f = fichaPorId(ctx.sub);
+        if (!f || f.estado !== 'observada') return;
+        ui.modal({ title: 'Qué puede corregir el broker', size: 'narrow', sub: `${esc(f.numero)} · Observada: ${esc((f.observacion || {}).motivo || '')}`, body: casillasPermisos(f, V.permisosObservacion(f)), submitLabel: 'Guardar',
+          onMount: (d, form) => engancharPermisos(form, f),
+          onSubmit: (v) => accion(ctx, 'permisos', { permisos: v.permisos || [] }, 'Listo: el broker ve en su tablero lo que puede corregir.') });
+      },
+      // Aporte mínimo PMO: lo cambian solo Comercial y ventas y Dirección
+      'aporte-minimo': (el, e, ctx) => {
+        if (!V.ajustaAporteMinimo({ rol: datos.rol })) return;
+        const a = V.aporteMinimoPmo(datos.db);
+        const hist = a.historial.slice(-5).reverse();
+        // Se escribe como se lee («17.000»): el monto viaja como texto y lo interpreta el núcleo (un campo
+        // numérico del navegador leería «17.000» como 17)
+        const sinSigno = (n) => V.pesos(n).replace(/^\$\s*/, '');
+        ui.modal({ title: 'Aporte mínimo PMO', size: 'narrow', submitLabel: 'Guardar',
+          sub: 'Rige para el Plan Único de Care Salud y el PMO de Celius y de MyC. Con un aporte per cápita menor, el broker no puede enviar la Ficha como PMO.',
+          body: `${ui.form([{ name: 'monto', label: 'Aporte mínimo por cápita ($)', type: 'text', cls: 'num', required: true, value: sinSigno(a.monto), placeholder: '17.000', attrs: 'inputmode="decimal" autocomplete="off" data-monto-minimo', hint: a.actualizadoEn ? `Último cambio: ${esc((a.actualizadoPor || {}).nombre || '—')} · ${fechaHora(a.actualizadoEn)}` : `Valor por defecto: ${V.pesos(V.APORTE_MINIMO_PMO)}.` }])}
+            <p class="small fi-minimo-vista" data-minimo-vista aria-live="polite"></p>
+            ${hist.length ? `<ul class="fi-ajuste-hist">${hist.map((x) => `<li>${V.pesos(x.anterior)} → <strong>${V.pesos(x.monto)}</strong> · ${esc((x.por || {}).nombre || '—')} · ${fechaHora(x.en)}</li>`).join('')}</ul>` : ''}`,
+          // Muestra cómo queda el monto mientras se escribe, para que se vea si se interpretó bien
+          onMount: (d) => {
+            const inp = d.querySelector('[data-monto-minimo]');
+            const vista = d.querySelector('[data-minimo-vista]');
+            if (!inp || !vista) return;
+            const pintar = () => {
+              const n = V.leerPesos(inp.value);
+              let txt = '';
+              let tono = 'muted';
+              if (!String(inp.value).trim() || !Number.isFinite(n) || n <= 0) txt = 'Escribí el monto en pesos, por ejemplo 17.000.';
+              else if (n < V.APORTE_MINIMO_PISO) { txt = `${V.pesos(n)} es menos de ${V.pesos(V.APORTE_MINIMO_PISO)}: revisá el monto.`; tono = 'warn'; }
+              else if (n > 10000000) { txt = 'El monto es demasiado alto.'; tono = 'warn'; }
+              else {
+                const r = Math.round(n);
+                const grande = r > a.monto * 1.5 || r < a.monto / 1.5;
+                txt = `Queda en <strong>${V.pesos(r)}</strong> por cápita${r !== a.monto ? ` (antes, ${V.pesos(a.monto)})` : ' (sin cambios)'}.${grande ? ' Es un cambio grande: revisalo antes de guardar.' : ''}`;
+                if (grande) tono = 'warn';
+              }
+              vista.innerHTML = txt;
+              vista.classList.toggle('is-warn', tono === 'warn');
+              vista.classList.toggle('muted', tono === 'muted');
+            };
+            inp.addEventListener('input', pintar);
+            pintar();
+          },
+          onSubmit: (v) => {
+            // Si el monto no sirve, la ventana queda abierta para corregirlo
+            try { V.validarAporteMinimo(v.monto); } catch (err) { ui.toast(err.message, 'warn'); return false; }
+            svc().aporteMinimo(v.monto).then(() => { ui.toast('Aporte mínimo PMO actualizado.'); ctx.render(); }, (err) => ui.toast(err.message, 'warn'));
+            return undefined;
+          } });
+      },
       rechazar: (el, e, ctx) => modalMotivo(ctx, 'rechazada'),
       desistir: (el, e, ctx) => ui.modal({ title: 'Marcar como desistida', size: 'narrow', body: ui.form([{ name: 'motivo', label: 'Motivo', required: true }]), onSubmit: (v) => accion(ctx, 'desistir', v, 'Desistida.') }),
       'telefonica-conforme': (el, e, ctx) => accion(ctx, 'telefonica', datosTelefonica(ctx.state, 'conforme'), 'Validación telefónica conforme.'),
       'telefonica-no': (el, e, ctx) => {
         const b = datosTelefonica(ctx.state, 'no_conforme');
-        ui.modal({ title: 'Auditoría telefónica no conforme', sub: `La Ficha queda Observada con el motivo «${esc((V.motivoPorCodigo(datos.db, 'telefonica_no_conforme') || {}).texto || 'Auditoría telefónica no conforme')}».`, size: 'narrow', body: ui.form([{ name: 'comentarioBroker', label: 'Comentario para el broker (opcional)', type: 'textarea', hint: `Si lo dejás vacío, ve: «${esc(V.AVISO_SIN_COMENTARIO)}»` }]), submitLabel: 'Registrar', onSubmit: (v) => accion(ctx, 'telefonica', Object.assign(b, v), 'Registrada como no conforme: el broker recibió el aviso.') });
+        const f = fichaPorId(ctx.sub);
+        ui.modal({ title: 'Auditoría telefónica no conforme', sub: `La Ficha queda Observada con el motivo «${esc((V.motivoPorCodigo(datos.db, 'telefonica_no_conforme') || {}).texto || 'Auditoría telefónica no conforme')}».`, size: 'narrow', body: `${ui.form([{ name: 'comentarioBroker', label: 'Comentario para el broker (opcional)', type: 'textarea', hint: `Si lo dejás vacío, ve: «${esc(V.AVISO_SIN_COMENTARIO)}»` }])}${f ? casillasPermisos(f, []) : ''}`, submitLabel: 'Registrar', onMount: f ? (d, form) => engancharPermisos(form, f) : null, onSubmit: (v) => accion(ctx, 'telefonica', Object.assign(b, v, { permisos: v.permisos || [] }), 'Registrada como no conforme: el broker recibió el aviso.') });
       },
       // Estado 4: Administración pide la Clave Fiscal al broker (aviso al tablero y al chat)
       'solicitar-clave': (el, e, ctx) => {
@@ -1421,7 +1567,7 @@
       'ddjj-obs': (el, e, ctx) => { ctx.state.edit.ddjj.observaciones = el.value; },
       'ddjj-completa': (el, e, ctx) => { ctx.state.edit.ddjj.completada = el.checked; ctx.render(); },
       'arca-auto': (el, e, ctx) => { const st = ctx.state; st.arcaAuto = el.checked; if (el.checked) Object.assign(st, { claveArca: '', verClave: false }); ctx.render(); },
-      /** Subida directa: el legajo del equipo y, después del envío, lo diferido del broker. */
+      /** Subida directa: el legajo del equipo (el broker, una vez enviada, solo corrige lo habilitado desde el formulario). */
       subir: async (el, e, ctx) => {
         const st = ctx.state;
         const archivo = el.files && el.files[0];

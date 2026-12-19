@@ -16,7 +16,7 @@
   'use strict';
 
   /** Versión de los datos de ejemplo: si cambia, la demostración regenera los guardados en el navegador. */
-  const VERSION = 10; // 2: legajos, vacaciones, legales y prestacional · 3: credenciales digitales · 4: firmas de la Dirección médica · 5: expedientes y buzón de Legales · 6: asistente telefónico, autorizaciones y telemedicina · 7: Ventas y Auditoría de Fichas · 8: Clave Fiscal al final, domicilio completo y trazabilidad por nombre · 9: Celius y MyC (antes Celsius y MIC) · 10: código de plan MyC-PMO
+  const VERSION = 11; // 2: legajos, vacaciones, legales y prestacional · 3: credenciales digitales · 4: firmas de la Dirección médica · 5: expedientes y buzón de Legales · 6: asistente telefónico, autorizaciones y telemedicina · 7: Ventas y Auditoría de Fichas · 8: Clave Fiscal al final, domicilio completo y trazabilidad por nombre · 9: Celius y MyC (antes Celsius y MIC) · 10: código de plan MyC-PMO · 11: correcciones que habilita Auditoría al observar y aporte mínimo PMO
 
   const { fechas, r2 } = calc;
 
@@ -1153,8 +1153,8 @@
 
     // 1. Borrador del broker de la demostración (le faltan documentos)
     add(nueva({ modalidad: 'hibrido', broker: B.demo, horas: 4, titular: P('Camila', 'Rossi', 38201456, 31), familiares: [hijo('Mateo', 'Rossi', 55012345, 4)], sinDocs: ['codem', 'sabana', 'cdil', 'cert_negativa', 'partida', 'consentimiento'] }));
-    // 2. Observada con comentario: falta un documento de la cónyuge
-    add((() => { const x = nueva({ modalidad: 'directo', broker: B.demo, horas: 60, titular: P('Martín', 'Acosta', 32456789, 39, 'M'), familiares: [conyuge('Lucía', 'Pérez', 33567890, 37)] }); enviar(x, 58); tomar(x, 50); V.observar(db, x, AUD.manana, { motivoId: 'obs-doc', comentario: 'El DNI de la cónyuge está cortado: subí el dorso completo.', ahora: iso(40) }); x.historial.push({ en: iso(40), por: AUD.manana.nombre, accion: 'Observada', detalle: x.observacion.motivo }); return x; })());
+    // 2. Observada con comentario: falta un documento de la cónyuge (la administrativa habilitó solo ese documento)
+    add((() => { const x = nueva({ modalidad: 'directo', broker: B.demo, horas: 60, titular: P('Martín', 'Acosta', 32456789, 39, 'M'), familiares: [conyuge('Lucía', 'Pérez', 33567890, 37)] }); enviar(x, 58); tomar(x, 50); V.observar(db, x, AUD.manana, { motivoId: 'obs-doc', comentario: 'El DNI de la cónyuge está cortado: subí el dorso completo.', permisos: ['doc:dni_familiar'], ahora: iso(40) }); x.historial.push({ en: iso(40), por: AUD.manana.nombre, accion: 'Observada', detalle: x.observacion.motivo }, { en: iso(40), por: AUD.manana.nombre, accion: 'Correcciones habilitadas', detalle: V.textoCorrecciones(x) }); return x; })());
     // 3. Ingresada: la sábana no coincide con los aportes declarados
     add((() => { const x = nueva({ modalidad: 'hibrido', broker: B.lucas, horas: 6, titular: P('Florencia', 'Gómez', 35987654, 34), familiares: [hijo('Tiago', 'Gómez', 54321987, 6)], aporteReal: 26000 }); enviar(x, 5); return x; })());
     // 4. Ingresada · Plan Único sin observaciones (turno tarde)
@@ -1194,10 +1194,12 @@
       x.historial.push({ en: iso(470), por: AUD.manana.nombre, accion: 'Rechazada', detalle: 'Lista negra' });
       return x;
     })());
-    // 20. Observada sin comentario (el broker ve el motivo y el aviso estándar)
-    add((() => { const x = nueva({ unidad: 'myc', modalidad: 'pmo', broker: B.demo, horas: 26, titular: P('Ezequiel', 'Romero', 35111888, 37, 'M'), aporteReal: 30000 }); enviar(x, 25); tomar(x, 22); V.observar(db, x, AUD.manana, { motivoId: 'obs-sabana', ahora: iso(18) }); return x; })());
+    // 20. Observada sin comentario (el broker ve el motivo y el aviso estándar): puede corregir el aporte y subir la sábana
+    add((() => { const x = nueva({ unidad: 'myc', modalidad: 'pmo', broker: B.demo, horas: 26, titular: P('Ezequiel', 'Romero', 35111888, 37, 'M'), aporteReal: 30000 }); enviar(x, 25); tomar(x, 22); V.observar(db, x, AUD.manana, { motivoId: 'obs-sabana', permisos: ['laboral', 'doc:sabana'], ahora: iso(18) }); x.historial.push({ en: iso(18), por: AUD.manana.nombre, accion: 'Observada', detalle: x.observacion.motivo }, { en: iso(18), por: AUD.manana.nombre, accion: 'Correcciones habilitadas', detalle: V.textoCorrecciones(x) }); return x; })());
     // 21. Desistida
     add((() => { const x = nueva({ modalidad: 'directo', broker: B.lucas, horas: 90, titular: P('Rocío', 'Méndez', 41333222, 24) }); enviar(x, 88); paso(x, 'desistida', AUD.manana, 70, 'Decidió quedarse en su obra social.'); x.cerradaEn = iso(70); x.historial.push({ en: iso(70), por: AUD.manana.nombre, accion: 'Desistida', detalle: 'Decidió quedarse en su obra social.' }); return x; })());
+    // 22. Borrador del broker de la demostración · Plan Único con un aporte que no llega al mínimo PMO ($ 17.000): la alerta frena el envío
+    add(nueva({ modalidad: 'unico', broker: B.demo, horas: 2, titular: P('Nicolás', 'Ferreyra', 40888123, 27, 'M'), laboral: { aportePerCapita: 15000 } }));
     db.fichas.forEach((x) => V.recalcular(db, x, hoy));
 
     // Base normativa inicial

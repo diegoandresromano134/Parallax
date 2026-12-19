@@ -178,7 +178,7 @@
     dni_frente: { nombre: 'DNI del titular · frente', ia: true },
     dni_dorso: { nombre: 'DNI del titular · dorso', ia: true },
     dni: { nombre: 'DNI del titular (frente y dorso)', ia: true },
-    dni_familiar: { nombre: 'DNI de los familiares', ia: true, diferido: true, ayuda: 'Opcional: no frena el envío. Suele pedirse después del QR, al tramitar la credencial.' },
+    dni_familiar: { nombre: 'DNI de los familiares', ia: true, diferido: true, ayuda: 'Opcional: no frena el envío. Si no lo subís ahora, el equipo lo pide después del QR y lo suma al legajo, para la credencial.' },
     partida: { nombre: 'Partidas (nacimiento, matrimonio o convivencia)', ayuda: 'Obligatorias si hay familiares a cargo: validan el vínculo.' },
     codem: { nombre: 'CODEM', ia: true },
     sabana: { nombre: 'Sábana de aportes', ia: true, ayuda: 'Podés subir más de un archivo (por ejemplo, un PDF por período).' },
@@ -220,14 +220,118 @@
   /** Tipos que el broker puede subir en esa Ficha (los internos y los generados, nunca). */
   const subeBroker = (f, tipo) => requeridos(f).concat(opcionales(f)).includes(tipo);
   /**
-   * ¿El broker puede agregar ese documento ahora? En carga y si está observada, todos los suyos;
-   * después del envío, solo los diferidos (el DNI de los familiares), salvo Rechazada o Desistida.
+   * ¿El broker puede agregar ese documento ahora? En carga, todos los suyos. Después del envío, nada:
+   * solo si Auditoría la observó y la administrativa habilitó ese documento (ver «Correcciones habilitadas»).
+   * El DNI de los familiares que se pide para la credencial lo agrega el equipo interno.
    */
   function brokerPuedeSubir(f, tipo) {
     const T = TIPOS_DOC[tipo];
-    if (!T || T.interno || T.generado || !subeBroker(f, tipo)) return false;
-    if (['borrador', 'observada'].includes(f.estado)) return true;
-    return !!T.diferido && !['rechazada', 'no_aprobada', 'desistida'].includes(f.estado);
+    if (!f || !T || T.interno || T.generado || !subeBroker(f, tipo)) return false;
+    if (f.estado === 'borrador') return true;
+    return brokerPuedeCorregir(f, parteDeDoc(tipo));
+  }
+  /**
+   * Lo diferido (el DNI de los familiares, para la credencial) lo suma el equipo interno en cualquier etapa,
+   * también con la Ficha aprobada: no forma parte de lo firmado. En una Ficha rechazada o desistida, no.
+   */
+  const subeDiferidoInterno = (f) => !!f && !esRechazada(f) && f.estado !== 'desistida';
+  /** Permiso que cubre un tipo de documento: el DNI del titular es «dni»; el resto, «doc:<tipo>». */
+  const parteDeDoc = (tipo) => (/^dni(_frente|_dorso)?$/.test(tipo) ? 'dni' : `doc:${tipo}`);
+
+  /* ---------- Correcciones habilitadas en una Ficha observada ---------- */
+  /**
+   * El broker edita la Ficha solo en carga (borrador). Una vez enviada no cambia nada, salvo que
+   * Auditoría la observe: entonces la administrativa comercial tilda qué puede corregir (secciones de
+   * datos y documentos puntuales) y el broker solo toca eso. La unidad, el plan y el medio de pago, nunca.
+   */
+  const SECCIONES_CORREGIBLES = { titular: 'Datos del titular', grupo: 'Grupo familiar', laboral: 'Datos laborales y aporte', ddjj: 'Pre-auditoría de la DDJJ de salud', dni: 'DNI del titular (fotos de frente y dorso)' };
+  /** Lo que habilitar el grupo familiar arrastra: la DDJJ y la documentación de los familiares que se sumen. */
+  const ARRASTRA_GRUPO = ['ddjj', 'doc:partida', 'doc:dni_familiar'];
+  const SECCIONES_DATOS = ['titular', 'grupo', 'laboral', 'ddjj'];
+  /**
+   * ¿La observación es (o sería) posterior a la aprobación médica? En el Estado 4 los datos ya no se cambian:
+   * lo firmaron la auditora y el Médico Auditor (o el override) y ya empezó la gestión de ARCA. Solo documentos.
+   */
+  const observacionPosMedica = (f) => !!f && num((ESTADOS[f.estado === 'observada' ? f.estadoAntesDeObservar : f.estado] || {}).etapa) >= 4;
+  const SIN_DATOS_POS_MEDICA = 'La observación es posterior a la aprobación médica: los datos ya no se cambian. Solo se pueden habilitar documentos.';
+  /** Opciones que tilda la administrativa en esa Ficha: [{ id, nombre, grupo: 'datos' | 'docs' }]. */
+  function opcionesCorreccion(f) {
+    const datos = (observacionPosMedica(f) ? [] : SECCIONES_DATOS).filter((s) => s !== 'laboral' || modalidadDe(f).aportes).map((s) => ({ id: s, nombre: SECCIONES_CORREGIBLES[s], grupo: 'datos' }));
+    const tipos = requeridos(f).concat(opcionales(f)).filter((t) => parteDeDoc(t) !== 'dni');
+    return datos.concat([{ id: 'dni', nombre: SECCIONES_CORREGIBLES.dni, grupo: 'docs' }], tipos.map((t) => ({ id: `doc:${t}`, nombre: TIPOS_DOC[t].nombre, grupo: 'docs' })));
+  }
+  /** Deja solo permisos válidos para esa Ficha, en orden. Habilitar el grupo familiar suma su DDJJ y sus partidas. */
+  function normalizarPermisos(f, lista) {
+    const pedidos = new Set((Array.isArray(lista) ? lista : []).map(String));
+    const validos = opcionesCorreccion(f).map((o) => o.id);
+    if (pedidos.has('grupo') && validos.includes('grupo')) ARRASTRA_GRUPO.forEach((x) => { pedidos.add(x); if (!validos.includes(x)) validos.push(x); });
+    return validos.filter((x) => pedidos.has(x));
+  }
+  /** Permisos vigentes de la observación (una observación sin permisos no habilita nada). */
+  const permisosObservacion = (f) => (f && f.estado === 'observada' && f.observacion && Array.isArray(f.observacion.permisos) ? f.observacion.permisos : []);
+  /**
+   * ¿El broker puede corregir esa parte? `parte`: unidad, titular, dni, laboral, grupo, ddjj o «doc:<tipo>».
+   * En carga, todo; observada, solo lo habilitado (la unidad y el plan, nunca); en cualquier otro estado, nada.
+   */
+  function brokerPuedeCorregir(f, parte) {
+    if (!f) return false;
+    if (f.estado === 'borrador') return true;
+    if (f.estado !== 'observada' || parte === 'unidad') return false;
+    // Después de la aprobación médica, los datos no (aunque un permiso viejo los nombre)
+    if (SECCIONES_DATOS.includes(parte) && observacionPosMedica(f)) return false;
+    return permisosObservacion(f).includes(parte);
+  }
+  /** ¿Habilitaron algún documento? (la sección Documentación muestra el lápiz). */
+  const brokerCorrigeDocs = (f) => !!f && (f.estado === 'borrador' || permisosObservacion(f).some((x) => /^doc:/.test(x)));
+  /** Nombres de los permisos, para mostrarlos: «Datos del titular, CODEM y Sábana de aportes». */
+  function textoPermisos(f, lista) {
+    const ops = opcionesCorreccion(f);
+    const nombres = (lista || []).map((id) => (ops.find((o) => o.id === id) || {}).nombre || SECCIONES_CORREGIBLES[id] || (TIPOS_DOC[String(id).replace(/^doc:/, '')] || {}).nombre || '').filter(Boolean);
+    return nombres.length > 1 ? `${nombres.slice(0, -1).join(', ')} y ${nombres[nombres.length - 1]}` : nombres[0] || '';
+  }
+  /** Para el legajo y el historial: qué quedó habilitado en la observación. */
+  const textoCorrecciones = (f) => textoPermisos(f, permisosObservacion(f)) || 'Ninguna: el broker no cambia datos ni documentos';
+  const SIN_DATOS_HABILITADOS = 'En esta observación Auditoría no te habilitó cambios en los datos: corregí solo lo habilitado y reenviala, o consultá por el chat.';
+  const SIN_DOC_HABILITADO = 'Una vez enviada, solo se suben los documentos que Auditoría habilita al observarla.';
+  /** El titular no puede quedar sin nombre ni con un DNI o un CUIL/CUIT que no sirvan ('' si está bien). */
+  function problemaIdentidadTitular(t) {
+    const x = t || {};
+    if (!String(x.nombre || '').trim() || !String(x.apellido || '').trim()) return 'El nombre y el apellido del titular no pueden quedar vacíos.';
+    if (!dniValido(x.dni)) return 'El DNI del titular no es válido (7 u 8 números).';
+    if (!cuitValido(x.cuit)) return 'El CUIL/CUIT del titular no es válido.';
+    if (dniDeCuit(x.cuit) !== dniNorm(x.dni)) return 'El CUIL/CUIT del titular no corresponde a su DNI.';
+    return '';
+  }
+  /** Lo que se tilda solo al elegir el motivo (la administrativa lo puede cambiar). */
+  const PERMISOS_SUGERIDOS = { 'obs-dni': ['titular', 'dni'], 'obs-codem': ['doc:codem'], 'obs-sabana': ['doc:sabana'], 'obs-aportes': ['laboral', 'doc:sabana'], 'obs-partida': ['doc:partida'], 'obs-ddjj': ['ddjj'] };
+  const permisosSugeridos = (f, motivoId) => normalizarPermisos(f, PERMISOS_SUGERIDOS[motivoId] || []);
+  /**
+   * Al guardar una Ficha observada, de lo que mandó el broker solo se toma lo habilitado; el resto queda
+   * como estaba. La unidad, el plan y el medio de pago no cambian, y lo que firmó el afiliado se conserva.
+   */
+  function fusionarCorreccion(f, d) {
+    if (!f || f.estado !== 'observada') return d;
+    const copia = (x) => JSON.parse(JSON.stringify(x));
+    const ok = (s) => brokerPuedeCorregir(f, s);
+    const r = Object.assign({}, d, { unidad: unidadDe(f).id, modalidad: f.modalidad, planId: f.planId, medioPago: f.medioPago || '', notasBroker: f.notasBroker || '' });
+    if (!ok('titular')) r.titular = copia(f.titular || {});
+    if (!ok('grupo')) r.familiares = copia(f.familiares || []);
+    if (!ok('laboral')) r.laboral = copia(f.laboral || {});
+    if (!ok('ddjj')) r.ddjj = copia(f.ddjj || {});
+    else {
+      // La DDJJ se limpia contra el grupo que queda de verdad (no contra el que mandó el cliente)
+      r.ddjj = Object.assign(limpiarDdjj(d.ddjj, { titular: r.titular, familiares: r.familiares }), { completada: !!(d.ddjj && d.ddjj.completada) });
+      if (f.ddjj && f.ddjj.afiliado) r.ddjj.afiliado = f.ddjj.afiliado;
+    }
+    return r;
+  }
+  /** «Cambiar lo que puede corregir»: Auditoría ajusta los permisos de una Ficha que ya está observada. */
+  function habilitarCorrecciones(f, quien, permisos, { ahora = new Date().toISOString() } = {}) {
+    if (f.estado !== 'observada' || !f.observacion) throw falla(409, 'La Ficha no está observada.');
+    const antes = permisosObservacion(f);
+    const nuevos = normalizarPermisos(f, permisos);
+    Object.assign(f.observacion, { permisos: nuevos, permisosPor: quienDe(quien), permisosEn: ahora });
+    return { antes, nuevos };
   }
   const vigente = (d) => !d.eliminado && d.vigente !== false;
   const docsDe = (f, tipo) => (f.documentos || []).filter((d) => d.tipo === tipo && vigente(d));
@@ -341,7 +445,9 @@
       const etapas = etapasFirma(f);
       const i = etapas.indexOf(e.slice(6));
       if (i >= 0 && i < etapas.length - 1) return ESTADO_FIRMA[etapas[i + 1]];
-      return m.traspaso ? 'traspaso' : 'por_aprobar';
+      // Si se volvió a firmar después de enviar el QR de ARCA (por ejemplo, un documento nuevo tras una
+      // observación del Estado 4), la gestión de ARCA ya terminó: sigue al cierre
+      return m.traspaso && estadoArca(f) !== 'finalizada' ? 'traspaso' : 'por_aprobar';
     }
     if (e === 'clave_fiscal') return 'traspaso';
     if (e === 'traspaso') return 'por_aprobar';
@@ -441,12 +547,13 @@
     (f.transiciones = f.transiciones || []).push({ de, a: nuevo, en: ahora, por: quienDe(quien), detalle: String(detalle || '').slice(0, 300) || undefined });
     return avisoBroker(f, { ahora });
   }
-  /** Observar (amarillo): motivo del catálogo + comentario opcional. El broker sube lo que falta y la reenvía. */
-  function observar(db, f, quien, { motivoId, comentario = '', ahora = new Date().toISOString(), motivo: m0 } = {}) {
+  /** Observar (amarillo): motivo del catálogo + comentario opcional + lo que el broker puede corregir. Lo corrige y la reenvía. */
+  function observar(db, f, quien, { motivoId, comentario = '', ahora = new Date().toISOString(), motivo: m0, permisos = [] } = {}) {
     if ((ESTADOS[f.estado] || {}).final || ['borrador', 'observada'].includes(f.estado)) throw falla(409, 'Esta Ficha no se puede observar ahora.');
     const m = m0 || resolverMotivo(db, 'observada', motivoId);
     const c = String(comentario || '').trim().slice(0, 1000);
-    f.observacion = { motivoId: m.id, motivo: m.texto, comentario: c, por: quienDe(quien), en: ahora };
+    // `permisos`: lo que la administrativa habilita al broker para corregir (sin permisos, no toca nada)
+    f.observacion = { motivoId: m.id, motivo: m.texto, comentario: c, permisos: normalizarPermisos(f, permisos), por: quienDe(quien), en: ahora };
     f.auditoria = Object.assign(f.auditoria || {}, { observacion: `${m.texto}${c ? `: ${c}` : ''}` });
     f.estadoAntesDeObservar = f.estado === 'enviada' ? 'en_auditoria' : f.estado;
     return transicion(f, 'observada', quien, { ahora, detalle: m.texto });
@@ -463,20 +570,31 @@
     delete f.correccion;
     return transicion(f, destino || f.estadoAntesDeObservar || 'en_auditoria', quien, { ahora, detalle: detalle || 'Reenviada con lo pedido' });
   }
-  /** ¿El broker puede corregir los datos? En carga, y si la observaron antes de la aprobación médica (etapas 1 a 3). */
-  const brokerEditaDatos = (f) => f.estado === 'borrador' || (f.estado === 'observada' && num((ESTADOS[f.estadoAntesDeObservar] || {}).etapa) >= 1 && num((ESTADOS[f.estadoAntesDeObservar] || {}).etapa) <= 3);
+  /** ¿El broker puede guardar datos? En carga, sí; observada, si la administrativa habilitó alguna sección de datos. */
+  const brokerEditaDatos = (f) => !!f && (f.estado === 'borrador' || ['titular', 'grupo', 'laboral', 'ddjj'].some((s) => brokerPuedeCorregir(f, s)));
   /** Partes que se comparan al guardar una Ficha observada (la edad no: sale de la fecha). */
   const sinEdad = (p) => { const x = Object.assign({}, p || {}); delete x.edad; return x; };
   const huellaPartes = (f) => ({
     datos: F.hashDe({ unidad: idUnidad(f.unidad), modalidad: f.modalidad || '', planId: f.planId || '', titular: sinEdad(f.titular), familiares: (f.familiares || []).map(sinEdad), laboral: f.laboral || {}, medioPago: f.medioPago || '' }),
-    ddjj: F.hashDe({ personas: (f.ddjj || {}).personas || {}, observaciones: (f.ddjj || {}).observaciones || '' })
+    ddjj: F.hashDe({ personas: (f.ddjj || {}).personas || {}, observaciones: (f.ddjj || {}).observaciones || '' }),
+    // Una huella por sección, para saber cuáles tocó el broker
+    titular: F.hashDe(sinEdad(f.titular)),
+    grupo: F.hashDe((f.familiares || []).map(sinEdad)),
+    laboral: F.hashDe(f.laboral || {})
   });
-  /** Marca qué corrigió el broker en una Ficha observada (comparando antes y después de guardar). */
+  /**
+   * Marca qué corrigió el broker en una Ficha observada (comparando antes y después de guardar). `partes`:
+   * las secciones que tocó en esta observación; sus problemas frenan el reenvío aunque después la
+   * administrativa le saque el permiso (ver validarEnvio).
+   */
   function marcarCorreccion(f, antes, { ahora = new Date().toISOString(), por = null } = {}) {
     const despues = huellaPartes(f);
     const c = f.correccion || {};
     if (antes.datos !== despues.datos) c.datos = true;
     if (antes.ddjj !== despues.ddjj) c.ddjj = true;
+    const partes = new Set(c.partes || []);
+    SECCIONES_DATOS.forEach((k) => { if (antes[k] !== undefined && antes[k] !== despues[k]) partes.add(k); });
+    if (partes.size) c.partes = SECCIONES_DATOS.filter((k) => partes.has(k));
     if (c.datos || c.ddjj) f.correccion = Object.assign(c, { en: ahora, por });
     return f.correccion || null;
   }
@@ -724,51 +842,136 @@
     return { estado: !frente && !dorso ? 'sin_lectura' : difieren.length ? 'discrepancias' : 'coincide', items, discrepancias: difieren.length, frente: !!frente, dorso: !!dorso };
   }
 
+  /* ---------- Aporte mínimo PMO ---------- */
+  /**
+   * Aporte per cápita mínimo para los planes PMO de las tres unidades: el Plan Único de Care Salud y el
+   * PMO de Celius y de MyC. Lo cambian solo Comercial y ventas y Dirección (config.ventas.aporteMinimoPmo,
+   * con quién y cuándo); el broker ve la regla y nunca el ajuste.
+   */
+  const APORTE_MINIMO_PMO = 17000;
+  const MODALIDADES_PMO = ['unico', 'pmo'];
+  const esPmo = (f) => MODALIDADES_PMO.includes(modalidadDe(f).id);
+  const ROLES_APORTE_MINIMO = ['comercial', 'admin'];
+  const ajustaAporteMinimo = (u) => !!u && ROLES_APORTE_MINIMO.includes(u.rol);
+  /** Mínimo vigente: { monto, actualizadoPor, actualizadoEn, historial, porDefecto }. */
+  function aporteMinimoPmo(db) {
+    const c = (((db || {}).config || {}).ventas || {}).aporteMinimoPmo;
+    const x = c && typeof c === 'object' ? c : { monto: c };
+    const propio = num(x.monto) > 0;
+    return { monto: propio ? Math.round(num(x.monto)) : APORTE_MINIMO_PMO, actualizadoPor: propio ? x.actualizadoPor || null : null, actualizadoEn: propio ? x.actualizadoEn || null : null, historial: Array.isArray(x.historial) ? x.historial : [], porDefecto: !propio };
+  }
+  /** Nombre del plan PMO de la Ficha: «Plan Único», «PMO de Celius». */
+  const nombrePmo = (f) => (modalidadDe(f).id === 'unico' ? 'Plan Único' : `PMO de ${unidadDe(f).nombre}`);
+  /** '' si el aporte alcanza (o no es PMO, o todavía no se cargó); si no, el problema. En Care Salud sugiere el Génesis. */
+  function problemaAporteMinimo(db, f) {
+    if (!esPmo(f)) return '';
+    const aporte = num((f.laboral || {}).aportePerCapita);
+    const minimo = aporteMinimoPmo(db).monto;
+    if (!(aporte > 0) || aporte >= minimo) return '';
+    // El plan se cambia solo en carga: después del envío, la unidad y el plan quedan fijos
+    const enCarga = !f.estado || f.estado === 'borrador';
+    const salida = !enCarga ? ' La unidad y el plan no se cambian después del envío: si el aporte estaba mal cargado, corregilo; si no, consultá con la administrativa comercial.' : unidadDe(f).id === 'care' ? ' Pasala al Génesis Híbrido (aportes + diferencia de bolsillo) o al Génesis Directo (100 % de bolsillo).' : '';
+    return `El aporte per cápita (${pesos(aporte)}) no alcanza el mínimo exigido para el ${nombrePmo(f)} (${pesos(minimo)}).${salida}`;
+  }
+  /**
+   * Un monto en pesos escrito como lo escribe la gente: «17.000», «$ 17.000», «17.000,50» o «17000,50».
+   * El punto es de miles solo delante de grupos de 3 cifras («17000.50» es 17000,5). NaN si no se entiende.
+   */
+  function leerPesos(x) {
+    if (typeof x === 'number') return x;
+    let s = String(x == null ? '' : x).replace(/[$\s\u00a0]/g, '');
+    if (!s) return NaN;
+    if (s.includes(',')) s = s.replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.');
+    else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
+    return /^\d+(\.\d+)?$/.test(s) ? Number(s) : NaN;
+  }
+  /** Piso del mínimo: frena los errores de tipeo (17 en lugar de 17.000). */
+  const APORTE_MINIMO_PISO = 1000;
+  /** Monto nuevo: entero entre $ 1.000 y $ 10.000.000. */
+  function validarAporteMinimo(monto) {
+    const n = leerPesos(monto);
+    if (!Number.isFinite(n) || n <= 0) throw falla(400, 'Indicá el monto en pesos, por ejemplo 17.000.');
+    if (n < APORTE_MINIMO_PISO) throw falla(400, `El aporte mínimo no puede ser menor a ${pesos(APORTE_MINIMO_PISO)}: revisá el monto (por ejemplo, 17.000).`);
+    if (n > 10000000) throw falla(400, 'El monto es demasiado alto.');
+    return Math.round(n);
+  }
+  /** Guarda el mínimo nuevo con quién y cuándo (y los últimos 20 cambios). Solo Comercial y ventas y Dirección. */
+  function fijarAporteMinimo(db, monto, quien, { ahora = new Date().toISOString() } = {}) {
+    if (!ajustaAporteMinimo(quien)) throw falla(403, 'El aporte mínimo PMO lo cambian solo Comercial y ventas y Dirección.');
+    const n = validarAporteMinimo(monto);
+    const ant = aporteMinimoPmo(db);
+    const por = quienDe(quien);
+    db.config = db.config || {};
+    db.config.ventas = db.config.ventas || {};
+    db.config.ventas.aporteMinimoPmo = { monto: n, actualizadoPor: por, actualizadoEn: ahora, historial: ant.historial.concat([{ monto: n, anterior: ant.monto, por, en: ahora }]).slice(-20) };
+    return { anterior: ant.monto, monto: n };
+  }
+
   /* ---------- Validaciones de la Ficha ---------- */
-  /** Problemas que impiden enviarla a Auditoría (el broker los ve). */
-  function validarEnvio(db, f, hoy = fechas.hoy()) {
+  /**
+   * Problemas que impiden enviarla a Auditoría, con la parte de la Ficha a la que tocan:
+   * unidad, titular, dni, laboral, grupo, ddjj, «doc:<tipo>» o «siempre» (la lista negra).
+   */
+  function problemasEnvio(db, f, hoy = fechas.hoy()) {
     const p = [];
+    // `tambien`: otra sección que lo puede haber causado (el problema cuenta si se puede corregir cualquiera de las dos)
+    const add = (parte, texto, tambien = '') => p.push(tambien ? { parte, texto, tambien } : { parte, texto });
     const t = f.titular || {};
     const m = modalidadDe(f);
-    if (!(unidadDe(f).modalidades || []).includes(m.id)) p.push(`${unidadDe(f).nombre} no tiene el plan ${m.corto}.`);
-    if (!t.nombre || !t.apellido) p.push('Completá el nombre y el apellido del titular.');
-    if (!dniValido(t.dni)) p.push('El DNI del titular no es válido (7 u 8 números).');
-    if (!cuitValido(t.cuit)) p.push('El CUIL/CUIT del titular no es válido.');
-    else if (dniDeCuit(t.cuit) !== dniNorm(t.dni)) p.push('El CUIL/CUIT del titular no corresponde a su DNI.');
+    if (!(unidadDe(f).modalidades || []).includes(m.id)) add('unidad', `${unidadDe(f).nombre} no tiene el plan ${m.corto}.`);
+    if (!t.nombre || !t.apellido) add('titular', 'Completá el nombre y el apellido del titular.');
+    if (!dniValido(t.dni)) add('titular', 'El DNI del titular no es válido (7 u 8 números).');
+    if (!cuitValido(t.cuit)) add('titular', 'El CUIL/CUIT del titular no es válido.');
+    else if (dniDeCuit(t.cuit) !== dniNorm(t.dni)) add('titular', 'El CUIL/CUIT del titular no corresponde a su DNI.');
     // La edad no se tipea: sale de la fecha de nacimiento
     const pn = problemaNacimiento(t.nacimiento, 'del titular', hoy);
-    if (pn) p.push(pn);
-    if (!t.nacionalidad) p.push('Indicá la nacionalidad del titular.');
+    if (pn) add('titular', pn);
+    if (!t.nacionalidad) add('titular', 'Indicá la nacionalidad del titular.');
     // Domicilio completo: lo necesitan el padrón y la credencial
     const pais = t.pais || PAIS_DEFECTO;
-    if (!String(t.domicilio || '').trim() || !String(t.localidad || '').trim()) p.push('Completá el domicilio y la localidad del titular.');
-    if (esArgentina(pais) && !PROVINCIAS.includes(t.provincia)) p.push('Elegí la provincia del domicilio del titular.');
-    else if (!esArgentina(pais) && !String(t.provincia || '').trim()) p.push('Indicá la provincia, estado o región del domicilio del titular.');
-    if (!cpValido(t.codigoPostal, pais)) p.push(esArgentina(pais) ? 'El código postal no es válido: 4 números (1414) o el CPA de 8 caracteres (C1414AAB).' : 'Indicá el código postal del domicilio del titular.');
+    if (!String(t.domicilio || '').trim() || !String(t.localidad || '').trim()) add('titular', 'Completá el domicilio y la localidad del titular.');
+    if (esArgentina(pais) && !PROVINCIAS.includes(t.provincia)) add('titular', 'Elegí la provincia del domicilio del titular.');
+    else if (!esArgentina(pais) && !String(t.provincia || '').trim()) add('titular', 'Indicá la provincia, estado o región del domicilio del titular.');
+    if (!cpValido(t.codigoPostal, pais)) add('titular', esArgentina(pais) ? 'El código postal no es válido: 4 números (1414) o el CPA de 8 caracteres (C1414AAB).' : 'Indicá el código postal del domicilio del titular.');
     // El contrato, la DDJJ y el QR de ARCA le llegan por WhatsApp o email
-    if (!String(t.celular || '').trim() && !String(t.email || '').trim()) p.push('Cargá el celular o el email del titular: por ahí le llegan el contrato, la DDJJ y el QR de ARCA.');
-    if (String(t.email || '').trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(t.email).trim())) p.push('El email del titular no es válido.');
-    if (!f.planId) p.push('Elegí el plan.');
+    if (!String(t.celular || '').trim() && !String(t.email || '').trim()) add('titular', 'Cargá el celular o el email del titular: por ahí le llegan el contrato, la DDJJ y el QR de ARCA.');
+    if (String(t.email || '').trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(t.email).trim())) add('titular', 'El email del titular no es válido.');
+    if (!f.planId) add('unidad', 'Elegí el plan.');
     const vistos = new Map([[dniNorm(t.dni), 'el titular']]);
     (f.familiares || []).forEach((x, i) => {
       const quien = `del familiar ${i + 1}${x.nombre ? ` (${x.nombre})` : ''}`;
-      if (!x.nombre || !x.apellido) p.push(`Completá el nombre y apellido del familiar ${i + 1}.`);
-      if (!dniValido(x.dni)) p.push(`El DNI del familiar ${i + 1} no es válido (7 u 8 números; no el CUIL).`);
-      else if (vistos.has(dniNorm(x.dni))) p.push(`El DNI del familiar ${i + 1} se repite con ${vistos.get(dniNorm(x.dni))}.`);
+      if (!x.nombre || !x.apellido) add('grupo', `Completá el nombre y apellido del familiar ${i + 1}.`);
+      if (!dniValido(x.dni)) add('grupo', `El DNI del familiar ${i + 1} no es válido (7 u 8 números; no el CUIL).`);
+      // Repetido con el titular: lo puede haber causado un cambio en cualquiera de las dos secciones
+      else if (vistos.has(dniNorm(x.dni))) add('grupo', `El DNI del familiar ${i + 1} se repite con ${vistos.get(dniNorm(x.dni))}.`, vistos.get(dniNorm(x.dni)) === 'el titular' ? 'titular' : '');
       else vistos.set(dniNorm(x.dni), `el familiar ${i + 1}`);
       const pf = problemaNacimiento(x.nacimiento, quien, hoy);
-      if (pf) p.push(pf);
+      if (pf) add('grupo', pf);
     });
     if (m.aportes) {
-      if (!cuitValido((f.laboral || {}).cuitEmpleador)) p.push('El CUIT del empleador no es válido.');
-      if (!(num((f.laboral || {}).aportePerCapita) > 0)) p.push('Indicá el aporte per cápita.');
+      if (!cuitValido((f.laboral || {}).cuitEmpleador)) add('laboral', 'El CUIT del empleador no es válido.');
+      if (!(num((f.laboral || {}).aportePerCapita) > 0)) add('laboral', 'Indicá el aporte per cápita.');
+      // Plan Único y PMO: el aporte per cápita tiene que alcanzar el mínimo vigente
+      const pa = problemaAporteMinimo(db, f);
+      if (pa) add('laboral', pa);
     }
     // La Clave Fiscal de ARCA ya no se pide en la carga: la pide Administración en el Estado 4
-    estadoDdjj(f, { d: f.ddjj || {} }).faltan.forEach((x) => p.push(`DDJJ: ${x}`));
-    if (!f.ddjj || !f.ddjj.completada) p.push('Confirmá que el titular revisó la pre-auditoría de salud de todo el grupo.');
-    faltantes(f).forEach((t2) => p.push(`Falta subir: ${TIPOS_DOC[t2].nombre}.`));
-    if (enListaNegra(db, identificadores(f)).length) p.push('Alguno de estos datos no puede afiliarse. Consultá con Auditoría.');
+    estadoDdjj(f, { d: f.ddjj || {} }).faltan.forEach((x) => add('ddjj', `DDJJ: ${x}`));
+    if (!f.ddjj || !f.ddjj.completada) add('ddjj', 'Confirmá que el titular revisó la pre-auditoría de salud de todo el grupo.');
+    faltantes(f).forEach((t2) => add(parteDeDoc(t2), `Falta subir: ${TIPOS_DOC[t2].nombre}.`));
+    if (enListaNegra(db, identificadores(f)).length) add('siempre', 'Alguno de estos datos no puede afiliarse. Consultá con Auditoría.');
     return p;
+  }
+  /**
+   * Problemas que impiden enviarla (el broker los ve). En una Ficha observada cuentan los de lo que la
+   * administrativa habilitó, los de lo que el broker cambió en esta observación (aunque después le hayan
+   * sacado el permiso) y la lista negra. Lo demás ya lo controló Auditoría y el broker no lo puede tocar.
+   */
+  function validarEnvio(db, f, hoy = fechas.hoy()) {
+    if (f.estado !== 'observada') return problemasEnvio(db, f, hoy).map((x) => x.texto);
+    const cambiadas = (f.correccion && f.correccion.partes) || [];
+    const cuenta = (parte) => !!parte && (brokerPuedeCorregir(f, parte) || cambiadas.includes(parte));
+    return problemasEnvio(db, f, hoy).filter((x) => x.parte === 'siempre' || cuenta(x.parte) || cuenta(x.tambien)).map((x) => x.texto);
   }
 
   /* ---------- Controles que tilda Auditoría (el servidor exige todos) ---------- */
@@ -1084,13 +1287,14 @@
   return {
     UNIDADES, UNIDADES_ANTERIORES, idUnidad, MODALIDADES, unidadDe, modalidadDe, planCorto, VINCULOS, NACIONALIDADES, PROVINCIAS, PAISES, PAIS_DEFECTO, esArgentina, cpValido, domicilioTexto, PATOLOGIAS, PREGUNTAS_DDJJ, TIPOS_DOC, TURNOS, FASES, ESTADOS, ESTADO_FIRMA, ETAPA_NOMBRE, COLORES, CERO,
     PLANTILLAS_CONTRATO, plantillaContrato, esPermanente, vigente,
-    edadDe, edadGuardada, problemaNacimiento, fechaIsoValida, personasDe, cotizar, requeridos, opcionales, documentacion, GRUPOS_DOC, subeBroker, brokerPuedeSubir, docsDe, faltantes, cuitValido, dniDeCuit, dniNorm, dniValido, formatoCuit,
+    edadDe, edadGuardada, problemaNacimiento, fechaIsoValida, personasDe, cotizar, requeridos, opcionales, documentacion, GRUPOS_DOC, subeBroker, brokerPuedeSubir, subeDiferidoInterno, parteDeDoc, docsDe, faltantes, cuitValido, dniDeCuit, dniNorm, dniValido, formatoCuit,
     identificadores, enListaNegra, entradasListaNegra, fasesDe, nombreEnrutamiento, etapasFirma, siguiente, stepper, turnoDe, asignar, esRechazada,
     MOTIVOS_BASE, TIPOS_MOTIVO, AVISO_SIN_COMENTARIO, motivos, resolverMotivo, motivoPorCodigo, validarMotivo, motivoParaBroker,
-    quienDe, avisoBroker, transicion, observar, reenviar, rechazar, brokerEditaDatos, huellaPartes, marcarCorreccion, destinoReenvio, anularFirmas, MOTIVOS_OVERRIDE, validarOverride,
+    quienDe, avisoBroker, transicion, observar, reenviar, rechazar, brokerEditaDatos, SECCIONES_CORREGIBLES, SECCIONES_DATOS, observacionPosMedica, SIN_DATOS_POS_MEDICA, opcionesCorreccion, normalizarPermisos, permisosObservacion, brokerPuedeCorregir, brokerCorrigeDocs, textoPermisos, textoCorrecciones, SIN_DATOS_HABILITADOS, SIN_DOC_HABILITADO, problemaIdentidadTitular, PERMISOS_SUGERIDOS, permisosSugeridos, fusionarCorreccion, habilitarCorrecciones, huellaPartes, marcarCorreccion, destinoReenvio, anularFirmas, MOTIVOS_OVERRIDE, validarOverride,
     SLA_HORAS, sla, demoradas, validarClaveArca, usaArca, estadoArca, ESTADOS_ARCA, solicitarClave, cargarClave, mensajeQrArca,
     estadoDdjj, ddjjVigente, diferenciasDdjj, limpiarDdjj, cruceDni, fechaLeida, lecturasDe, recalcular,
-    validarEnvio, checklistIngreso, GUION_TELEFONICA, canalesTexto, patologiasDeclaradas, preDictamen, DOC_VERSION, documentoFicha, hashFicha, textoFirma, hashEslabon, hashEvidencia, firmasDe, eslabon, verificarCadena,
-    trazabilidad, afiliadoDesde, comisionDe
+    APORTE_MINIMO_PMO, APORTE_MINIMO_PISO, MODALIDADES_PMO, esPmo, ROLES_APORTE_MINIMO, ajustaAporteMinimo, aporteMinimoPmo, nombrePmo, problemaAporteMinimo, leerPesos, validarAporteMinimo, fijarAporteMinimo,
+    problemasEnvio, validarEnvio, checklistIngreso, GUION_TELEFONICA, canalesTexto, patologiasDeclaradas, preDictamen, DOC_VERSION, documentoFicha, hashFicha, textoFirma, hashEslabon, hashEvidencia, firmasDe, eslabon, verificarCadena,
+    trazabilidad, afiliadoDesde, comisionDe, pesos
   };
 });

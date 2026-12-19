@@ -432,7 +432,11 @@ function applyOp(op, user) {
   if (op.op === 'config') {
     if (!rol.configuracion) throw new Error('Tu usuario no puede cambiar la configuración.');
     if (!op.config || typeof op.config !== 'object') throw new Error('Configuración inválida.');
+    // El aporte mínimo PMO tiene su propio ajuste (Comercial y Dirección, con quién y cuándo): la configuración general no lo pisa
+    const minimo = ((db.config || {}).ventas || {}).aporteMinimoPmo;
     db.config = op.config;
+    if (db.config.ventas && typeof db.config.ventas === 'object') delete db.config.ventas.aporteMinimoPmo;
+    if (minimo !== undefined) { db.config.ventas = db.config.ventas && typeof db.config.ventas === 'object' ? db.config.ventas : {}; db.config.ventas.aporteMinimoPmo = minimo; }
     modelo.completar(db);
     return { accion: 'configuración' };
   }

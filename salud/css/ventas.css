@@ -378,3 +378,122 @@
   .fi-bandeja .tbl td.fi-col-estado .fi-chip { white-space: normal; border-radius: 12px; }
   .fi-bandeja .tbl td.fi-col-ia { min-width: 170px; }
 }
+
+/* Aporte mínimo PMO: la regla que ve el broker, la alerta que frena el envío y el ajuste rápido de Comercial */
+.fi-regla-minimo { display: flex; gap: 8px; align-items: flex-start; margin: 0 0 12px; padding: 10px 12px; border-radius: 12px; font-size: 13.5px; line-height: 1.45; color: var(--text); background: rgba(141, 155, 255, 0.08); border: 1px solid rgba(141, 155, 255, 0.32); }
+.fi-regla-minimo > .i { color: var(--violet); flex: none; margin-top: 2px; }
+.fi-alerta.fi-alerta-minimo { margin: 0 0 14px; padding: 12px 14px; font-size: 14px; line-height: 1.45; border-color: color-mix(in srgb, var(--tono) 60%, transparent); }
+.fi-alerta-minimo strong:first-child { color: var(--magenta); }
+.fi-alerta-botones { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.fi-minimo-pmo { justify-self: start; margin-top: 4px; padding: 2px 10px; border-radius: 999px; font-style: normal; font-size: 12.5px; font-weight: 600; color: var(--violet); background: rgba(141, 155, 255, 0.12); border: 1px solid rgba(141, 155, 255, 0.38); }
+.fi-ajuste { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; margin: 0 0 16px; padding: 12px 16px; border-radius: 14px; border: 1px solid rgba(141, 155, 255, 0.35); background: rgba(141, 155, 255, 0.07); }
+.fi-ajuste-dato { display: flex; gap: 10px; align-items: center; flex: none; }
+.fi-ajuste-dato > .i { color: var(--violet); flex: none; }
+.fi-ajuste-dato > div { display: grid; gap: 1px; }
+.fi-ajuste-titulo { font-size: 11.5px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-2); }
+.fi-ajuste-dato strong { font-family: var(--font-display); font-size: 18px; color: var(--text); font-variant-numeric: tabular-nums; }
+.fi-ajuste-dato strong small { font-family: var(--font-ui); font-size: 12px; font-weight: 400; letter-spacing: 0; color: var(--text-2); }
+.fi-ajuste-txt { flex: 1 1 240px; min-width: 0; display: grid; gap: 2px; font-size: 13px; color: var(--text); }
+.fi-ajuste-txt .sub-line { color: var(--text-2); }
+.fi-ajuste-hist { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 4px; font-size: 12.5px; color: var(--text-2); }
+/* Cómo queda el monto mientras se escribe (se ve si «17.000» se leyó bien) */
+.fi-minimo-vista { margin: 8px 0 0; min-height: 1.4em; }
+.fi-minimo-vista.is-warn { color: var(--amber); font-weight: 600; }
+.fi-ajuste-hist li { padding: 6px 10px; border-radius: 8px; background: var(--surface); overflow-wrap: anywhere; }
+
+/* Observada: lo que la administrativa habilita para corregir (casillas del modal) y el aviso del broker */
+.fi-permisos { margin: 14px 0 0; padding: 10px 14px 12px; min-width: 0; border-radius: 12px; border: 1px solid rgba(242, 192, 99, 0.45); background: rgba(242, 192, 99, 0.05); }
+.fi-permisos legend { padding: 0 6px; font-size: 13px; font-weight: 700; color: var(--amber); }
+.fi-permisos > p { margin: 0 0 6px; }
+.fi-permisos > p.fi-linea { margin: 10px 0 0; }
+.fi-permisos-grupo { display: grid; gap: 4px; margin-top: 8px; }
+.fi-permisos-grupo .checks { gap: 6px 14px; }
+.fi-permisos .check { font-size: 13.5px; color: var(--text); }
+.fi-solo-lectura.is-habilitado { margin: 0 0 14px; padding: 10px 12px; border-radius: 12px; color: var(--text); background: rgba(242, 192, 99, 0.08); border: 1px solid rgba(242, 192, 99, 0.42); }
+.fi-solo-lectura.is-habilitado > .i { color: var(--amber); flex: none; }
+.fi-solo-lectura > .i { flex: none; }
+
+/* ==========================================================================
+   Portal del broker: letra más grande, más contraste y más aire en las tarjetas
+   (contadores del Tablero de Estados, unidad de negocio y plan, y tarjetas de cada Ficha)
+   ========================================================================== */
+/* Los grises apagados suben de tono: los textos secundarios se leen de un vistazo */
+.fi-portal { --muted: #919da0; --faint: #7b878a; }
+.fi-portal .is-gris { --tono: var(--text-2); }
+.fi-portal .sub-line { font-size: 13px; color: var(--text-2); }
+.fi-portal .pcard-title { font-size: 16px; }
+.fi-portal .pcard-sub { font-size: 13.5px; color: var(--text-2); }
+.fi-portal .fi-chip { padding: 3px 12px 3px 10px; font-size: 13.5px; font-weight: 700; background: color-mix(in srgb, var(--tono) 16%, transparent); border-color: color-mix(in srgb, var(--tono) 55%, transparent); }
+.fi-portal .fi-chip::before { width: 8px; height: 8px; }
+.fi-portal .fi-alerta { font-size: 14px; line-height: 1.45; }
+.fi-portal .fi-motivo-dl dt { font-size: 13px; color: var(--text-2); }
+.fi-portal .fi-motivo-dl dd { font-size: 14px; }
+.fi-portal .fi-solo-lectura { font-size: 14px; color: var(--text); }
+.fi-portal .fi-sec-fija { font-size: 13px; color: var(--text-2); }
+.fi-portal .field .hint { font-size: 12.5px; color: var(--text-2); }
+.fi-portal .fi-valor { font-size: 15px; }
+
+/* Contadores: cuántas Fichas hay en cada estado (filtran el tablero) */
+.fi-portal .fi-contadores { gap: 10px; margin-bottom: 18px; }
+.fi-portal .fi-contador { gap: 6px; align-content: start; min-height: 92px; padding: 14px 16px 16px; border-top-width: 4px; color: var(--text); }
+.fi-portal .fi-contador strong { font-size: 28px; line-height: 1.1; }
+.fi-portal .fi-contador span { font-size: 14px; font-weight: 600; line-height: 1.25; color: var(--text-2); }
+.fi-portal .fi-contador.is-on span { color: var(--text); }
+.fi-portal .fi-contador:not(.is-on):hover { background: var(--surface-2); }
+.fi-portal .fi-contador:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+.fi-portal .fi-pendientes { padding: 12px 16px; font-size: 14.5px; color: var(--text); }
+.fi-portal .fi-vivo { font-size: 13px; }
+
+/* Tarjetas de las Fichas */
+.fi-portal .fi-tarjetas { grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr)); gap: 16px; }
+.fi-portal .fi-tarjeta { gap: 10px; padding: 18px 20px; border-left-width: 4px; font-size: 14.5px; }
+.fi-portal .fi-tarjeta:hover { background: linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.025)); }
+.fi-portal .fi-tarjeta:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+.fi-portal .fi-tarjeta header { flex-wrap: wrap; gap: 8px 12px; }
+.fi-portal .fi-tarjeta header strong { font-size: 17px; line-height: 1.3; color: var(--text); }
+.fi-portal .fi-tarjeta header .sub-line { margin-top: 3px; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.fi-portal .fi-tarjeta header .fi-chip { white-space: normal; border-radius: 12px; }
+.fi-portal .fi-tarjeta > p.muted { font-size: 14px; color: var(--text-2); }
+.fi-portal .fi-tarjeta-motivo, .fi-portal .fi-tarjeta-accion { padding: 10px 12px; font-size: 14px; line-height: 1.45; color: var(--text); }
+.fi-portal .fi-tarjeta-carga { font-size: 14px; color: var(--text); }
+.fi-portal .fi-stepper.is-compacto { margin-top: 6px; }
+.fi-portal .fi-stepper.is-compacto .fi-paso { width: 26px; height: 26px; font-size: 12.5px; }
+.fi-portal .fi-stepper.is-compacto li::before { top: 12px; }
+.fi-portal .fi-stepper li { font-size: 13px; color: var(--text-2); }
+.fi-portal .fi-paso-nombre small { font-size: 11px; }
+
+/* Selección de la unidad de negocio y del plan */
+.fi-portal .fi-unidades, .fi-portal .fi-modalidades { gap: 12px; }
+.fi-portal .fi-unidad { gap: 6px; padding: 16px 18px; }
+.fi-portal .fi-unidad strong { font-size: 15px; letter-spacing: 0.05em; color: var(--text); }
+.fi-portal .fi-modalidad { gap: 8px; align-content: start; padding: 18px; }
+.fi-portal .fi-modalidad strong { font-size: 17px; line-height: 1.3; color: var(--text); }
+.fi-portal .fi-modalidad span { font-size: 14px; line-height: 1.45; color: var(--text); }
+.fi-portal .fi-unidad small, .fi-portal .fi-modalidad small { font-size: 13px; line-height: 1.4; color: var(--text-2); }
+.fi-portal .fi-unidad.is-on, .fi-portal .fi-modalidad.is-on { box-shadow: 0 0 0 3px var(--cyan-a10); }
+.fi-portal .fi-unidad.is-on strong, .fi-portal .fi-modalidad.is-on strong { color: var(--cyan); }
+.fi-portal .fi-unidad:not(.is-on):hover, .fi-portal .fi-modalidad:not(.is-on):hover { border-color: var(--border-2); background: var(--surface-2); }
+.fi-portal .fi-eleccion > div { padding: 14px 16px; }
+.fi-portal .fi-eleccion dt { font-size: 13px; color: var(--text-2); }
+.fi-portal .fi-eleccion dd { font-size: 15px; }
+.fi-portal .fi-recorrido { font-size: 14px; color: var(--text); }
+.fi-portal .fi-cotizacion > div { font-size: 14px; }
+
+/* Grupo familiar y DDJJ (solo lectura) */
+.fi-portal .fi-familiares-ro li { font-size: 14.5px; }
+.fi-portal .fi-capitas { font-size: 14px; }
+.fi-portal .fi-ddjj-tab span { font-size: 12px; }
+.fi-portal .fi-ddjj-tab strong { font-size: 14px; }
+.fi-portal .fi-ddjj-tab small { font-size: 12.5px; }
+
+/* Con la letra más grande, los 8 contadores pasan a 4 por fila antes */
+@media (max-width: 1280px) {
+  .fi-portal .fi-contadores { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .fi-portal .fi-contadores { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .fi-portal .fi-contador { min-height: 0; padding: 12px 14px; }
+  .fi-portal .fi-contador strong { font-size: 24px; }
+  .fi-portal .fi-tarjeta { padding: 16px; }
+  .fi-permisos-grupo .checks { grid-template-columns: 1fr; }
+}

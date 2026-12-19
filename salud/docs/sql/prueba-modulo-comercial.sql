@@ -103,3 +103,96 @@ ROLLBACK;
 BEGIN; SET LOCAL ROLE app_salud; SET LOCAL app.usuario_rol = 'comercial'; SET LOCAL app.usuario_id = '00000000-0000-0000-0000-0000000000c1';
 SELECT 'comercial ve: ' || string_agg(numero, ', ' ORDER BY numero) FROM fichas;
 ROLLBACK;
+\echo '13. Aporte mínimo PMO: el broker y la auditora no lo cambian (deben fallar); Comercial sí:'
+SET app.usuario_rol = 'broker'; SET app.usuario_id = '00000000-0000-0000-0000-0000000000b1';
+UPDATE parametros_ventas SET aporte_minimo_pmo = 1000;
+SET app.usuario_rol = 'auditor'; SET app.usuario_id = '00000000-0000-0000-0000-0000000000a1';
+UPDATE parametros_ventas SET aporte_minimo_pmo = 1000;
+SET app.usuario_rol = 'comercial'; SET app.usuario_id = '00000000-0000-0000-0000-0000000000c1';
+UPDATE parametros_ventas SET aporte_minimo_pmo = 18500;
+SELECT 'mínimo: ' || aporte_minimo_pmo || ', cambiado por ' || (SELECT nombre FROM usuarios WHERE id = actualizado_por) FROM parametros_ventas;
+SELECT 'historial: ' || string_agg(anterior || ' -> ' || monto, ', ') FROM aporte_minimo_historial;
+\echo '    monto cero, o 17 en lugar de 17.000 (deben fallar):'
+UPDATE parametros_ventas SET aporte_minimo_pmo = 0;
+UPDATE parametros_ventas SET aporte_minimo_pmo = 17;
+\echo '14. Enviar un Plan Único con un aporte menor al mínimo (debe fallar), y con el aporte suficiente (ok):'
+SET app.usuario_rol = 'broker'; SET app.usuario_id = '00000000-0000-0000-0000-0000000000b1';
+INSERT INTO fichas (id, numero, broker_id, plan_unidad_id, aporte_per_capita) VALUES ('10000000-0000-0000-0000-000000000003','FI-000003','00000000-0000-0000-0000-0000000000b1','care:unico', 15000);
+INSERT INTO integrantes (id, ficha_id, es_titular, orden, nombre, apellido, dni, cuit, nacionalidad) VALUES ('30000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000003', true, 0, 'Paula','Romero','30111222','27301112225','Argentina');
+UPDATE fichas SET estado = 'enviada' WHERE numero = 'FI-000003';
+UPDATE fichas SET aporte_per_capita = 42000 WHERE numero = 'FI-000003';
+UPDATE fichas SET estado = 'enviada' WHERE numero = 'FI-000003';
+\echo '    un Génesis Directo no tiene mínimo (ok):'
+INSERT INTO fichas (id, numero, broker_id, plan_unidad_id) VALUES ('10000000-0000-0000-0000-000000000004','FI-000004','00000000-0000-0000-0000-0000000000b1','care:directo');
+UPDATE fichas SET estado = 'enviada' WHERE numero = 'FI-000004';
+SELECT 'enviadas: ' || string_agg(numero || ' ' || estado, ', ' ORDER BY numero) FROM fichas WHERE numero IN ('FI-000003', 'FI-000004');
+\echo '15. Ficha enviada: el broker no cambia datos, ni el titular, ni sube documentos (deben fallar):'
+UPDATE fichas SET aporte_per_capita = 43000 WHERE numero = 'FI-000003';
+UPDATE integrantes SET nombre = 'Otra' WHERE id = '30000000-0000-0000-0000-000000000001';
+INSERT INTO documentos (ficha_id, tipo, nombre, mime, tamano, sha256, storage_key) VALUES ('10000000-0000-0000-0000-000000000003','codem','codem.pdf','application/pdf',10,repeat('c',64),'k3');
+\echo '16. Observar: permisos inventados o el grupo familiar sin su DDJJ (deben fallar):'
+SET app.usuario_rol = 'auditor'; SET app.usuario_id = '00000000-0000-0000-0000-0000000000a1';
+UPDATE fichas SET estado = 'observada', observacion_motivo_id = 'obs-codem', observacion_permisos = '{inventado}' WHERE numero = 'FI-000003';
+UPDATE fichas SET estado = 'observada', observacion_motivo_id = 'obs-codem', observacion_permisos = '{grupo}' WHERE numero = 'FI-000003';
+\echo '    observada con «Datos laborales» y «Sábana de aportes» (ok):'
+UPDATE fichas SET estado = 'observada', estado_antes_de_observar = 'enviada', observacion_motivo_id = 'obs-codem', observacion_permisos = '{laboral,doc:sabana}' WHERE numero = 'FI-000003';
+SET app.usuario_rol = 'broker'; SET app.usuario_id = '00000000-0000-0000-0000-0000000000b1';
+\echo '    el broker cambia el plan, los permisos o el titular, o sube el CODEM (deben fallar):'
+UPDATE fichas SET plan_unidad_id = 'care:directo' WHERE numero = 'FI-000003';
+UPDATE fichas SET observacion_permisos = '{laboral,doc:sabana,titular}' WHERE numero = 'FI-000003';
+UPDATE integrantes SET nombre = 'Otra' WHERE id = '30000000-0000-0000-0000-000000000001';
+INSERT INTO documentos (ficha_id, tipo, nombre, mime, tamano, sha256, storage_key) VALUES ('10000000-0000-0000-0000-000000000003','codem','codem.pdf','application/pdf',10,repeat('c',64),'k3');
+\echo '    corrige lo habilitado (ok): el aporte y la sábana'
+UPDATE fichas SET aporte_per_capita = 16000 WHERE numero = 'FI-000003';
+INSERT INTO documentos (ficha_id, tipo, nombre, mime, tamano, sha256, storage_key) VALUES ('10000000-0000-0000-0000-000000000003','sabana','sabana.pdf','application/pdf',10,repeat('d',64),'k4');
+\echo '    reenvía con el aporte bajo el mínimo (debe fallar), y corregido (ok):'
+UPDATE fichas SET estado = 'enviada' WHERE numero = 'FI-000003';
+UPDATE fichas SET aporte_per_capita = 43000 WHERE numero = 'FI-000003';
+UPDATE fichas SET estado = 'enviada' WHERE numero = 'FI-000003';
+SELECT 'FI-000003: ' || estado || ', aporte ' || aporte_per_capita || ', documentos: ' || (SELECT string_agg(tipo, ', ') FROM documentos WHERE ficha_id = '10000000-0000-0000-0000-000000000003') FROM fichas WHERE numero = 'FI-000003';
+\echo '17. Observada con «Datos del titular»: el nombre en blanco (debe fallar), corregido (ok):'
+SET app.usuario_rol = 'auditor'; SET app.usuario_id = '00000000-0000-0000-0000-0000000000a1';
+UPDATE fichas SET estado = 'observada', observacion_permisos = '{titular}' WHERE numero = 'FI-000003';
+SET app.usuario_rol = 'broker'; SET app.usuario_id = '00000000-0000-0000-0000-0000000000b1';
+UPDATE integrantes SET nombre = '  ' WHERE id = '30000000-0000-0000-0000-000000000001';
+UPDATE integrantes SET nombre = 'Paula Andrea' WHERE id = '30000000-0000-0000-0000-000000000001';
+\echo '    quitar al titular, o sumar un familiar sin «Grupo familiar» (deben fallar):'
+DELETE FROM integrantes WHERE id = '30000000-0000-0000-0000-000000000001';
+INSERT INTO integrantes (ficha_id, es_titular, orden, nombre, apellido, dni, vinculo, edad) VALUES ('10000000-0000-0000-0000-000000000003', false, 1, 'Tomás','Romero','55111222','Hijo/a', 5);
+SELECT 'titular: ' || nombre || ' ' || apellido FROM integrantes WHERE id = '30000000-0000-0000-0000-000000000001';
+\echo '18. Estado 4: el broker informa la autogestión (ok), pero no cambia otros datos (debe fallar):'
+SET app.usuario_rol = 'auditor'; SET app.usuario_id = '00000000-0000-0000-0000-0000000000a1';
+UPDATE fichas SET estado = 'traspaso' WHERE numero = 'FI-000003';
+SET app.usuario_rol = 'broker'; SET app.usuario_id = '00000000-0000-0000-0000-0000000000b1';
+UPDATE fichas SET arca_autogestion = true WHERE numero = 'FI-000003';
+UPDATE fichas SET aporte_per_capita = 50000 WHERE numero = 'FI-000003';
+SELECT 'FI-000003 en ' || estado || ': autogestión ' || arca_autogestion || ', avisar cambio de clave ' || avisar_cambio_clave FROM fichas WHERE numero = 'FI-000003';
+\echo '19. Observada con «Datos laborales»: el broker baja el aporte y después le sacan el permiso;'
+\echo '    el reenvío igual controla el mínimo (debe fallar), y con el aporte corregido (ok):'
+INSERT INTO fichas (id, numero, broker_id, plan_unidad_id, aporte_per_capita) VALUES ('10000000-0000-0000-0000-000000000005','FI-000005','00000000-0000-0000-0000-0000000000b1','care:unico', 42000);
+INSERT INTO integrantes (id, ficha_id, es_titular, orden, nombre, apellido, dni, cuit, nacionalidad) VALUES ('30000000-0000-0000-0000-000000000005','10000000-0000-0000-0000-000000000005', true, 0, 'Lucía','Benítez','30555666','27305556661','Argentina');
+UPDATE fichas SET estado = 'enviada' WHERE numero = 'FI-000005';
+SET app.usuario_rol = 'auditor'; SET app.usuario_id = '00000000-0000-0000-0000-0000000000a1';
+UPDATE fichas SET estado = 'observada', estado_antes_de_observar = 'enviada', observacion_motivo_id = 'obs-codem', observacion_permisos = '{laboral,doc:sabana}' WHERE numero = 'FI-000005';
+SET app.usuario_rol = 'broker'; SET app.usuario_id = '00000000-0000-0000-0000-0000000000b1';
+UPDATE fichas SET aporte_per_capita = 5000 WHERE numero = 'FI-000005';
+SET app.usuario_rol = 'auditor'; SET app.usuario_id = '00000000-0000-0000-0000-0000000000a1';
+UPDATE fichas SET observacion_permisos = '{doc:sabana}' WHERE numero = 'FI-000005';
+SET app.usuario_rol = 'broker'; SET app.usuario_id = '00000000-0000-0000-0000-0000000000b1';
+SELECT 'FI-000005: permisos ' || observacion_permisos::text || ', cambió ' || correccion_partes::text || ', aporte ' || aporte_per_capita FROM fichas WHERE numero = 'FI-000005';
+UPDATE fichas SET estado = 'enviada' WHERE numero = 'FI-000005';
+SET app.usuario_rol = 'auditor'; SET app.usuario_id = '00000000-0000-0000-0000-0000000000a1';
+UPDATE fichas SET observacion_permisos = '{laboral,doc:sabana}' WHERE numero = 'FI-000005';
+SET app.usuario_rol = 'broker'; SET app.usuario_id = '00000000-0000-0000-0000-0000000000b1';
+UPDATE fichas SET aporte_per_capita = 43000 WHERE numero = 'FI-000005';
+UPDATE fichas SET estado = 'enviada' WHERE numero = 'FI-000005';
+SELECT 'FI-000005: ' || estado || ', aporte ' || aporte_per_capita FROM fichas WHERE numero = 'FI-000005';
+\echo '    una observación nueva empieza sin correcciones registradas:'
+SET app.usuario_rol = 'auditor'; SET app.usuario_id = '00000000-0000-0000-0000-0000000000a1';
+UPDATE fichas SET estado = 'observada', estado_antes_de_observar = 'enviada', observacion_motivo_id = 'obs-codem', observacion_permisos = '{doc:codem}' WHERE numero = 'FI-000005';
+SELECT 'FI-000005 observada de nuevo: cambió ' || correccion_partes::text FROM fichas WHERE numero = 'FI-000005';
+\echo '20. Observada en el Estado 4 (después del Médico Auditor): habilitar datos (debe fallar), solo documentos (ok):'
+UPDATE fichas SET estado = 'observada', estado_antes_de_observar = 'traspaso', observacion_motivo_id = 'obs-codem', observacion_permisos = '{titular,doc:codem}' WHERE numero = 'FI-000003';
+UPDATE fichas SET estado = 'observada', estado_antes_de_observar = 'traspaso', observacion_motivo_id = 'obs-codem', observacion_permisos = '{doc:codem}' WHERE numero = 'FI-000003';
+SELECT 'FI-000003: ' || estado || ' desde ' || estado_antes_de_observar || ', permisos ' || observacion_permisos::text FROM fichas WHERE numero = 'FI-000003';
+RESET app.usuario_rol; RESET app.usuario_id;

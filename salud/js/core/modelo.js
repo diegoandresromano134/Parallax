@@ -291,9 +291,9 @@
   /** Tipos de documento que el broker no ve: grabación de la auditoría, QR de ARCA y la evidencia de las firmas. */
   const DOC_INTERNO_FICHA = (d) => ['grabacion_auditoria', 'qr_arca'].includes(d.tipo) || /^evidencia/.test(d.tipo);
   /** Novedades del historial que el broker sí ve (sin nombres internos, notas ni el detalle del override). */
-  const HISTORIAL_BROKER = /^(Ficha creada|Datos corregidos|Enviada a Auditoría|Reenviada|Ingresada|Observada|Rechazada|Desistida|Contrato y DDJJ enviados|Firmó el afiliado|Clave Fiscal solicitada|Clave Fiscal cargada|Autogestión informada|Clave Fiscal destruida|QR de ARCA enviado|Cierre definitivo|Documento subido)/;
+  const HISTORIAL_BROKER = /^(Ficha creada|Datos corregidos|Enviada a Auditoría|Reenviada|Ingresada|Observada|Rechazada|Desistida|Contrato y DDJJ enviados|Firmó el afiliado|Clave Fiscal solicitada|Clave Fiscal cargada|Autogestión informada|Clave Fiscal destruida|QR de ARCA enviado|Cierre definitivo|Documento subido|Correcciones habilitadas)/;
   /** De estas novedades el broker ve también el detalle (el motivo, el comentario de Administración o el archivo). */
-  const DETALLE_BROKER = /^(Observada|Rechazada|Desistida|Clave Fiscal solicitada|Documento subido|Datos corregidos)/;
+  const DETALLE_BROKER = /^(Observada|Rechazada|Desistida|Clave Fiscal solicitada|Documento subido|Datos corregidos|Correcciones habilitadas)/;
   /**
    * Lo que ve un broker de su Ficha: sin pre-dictamen de la IA, lecturas, notas, grabaciones,
    * quién de Auditoría hizo cada paso, ni el detalle del override. Sí ve el cruce del DNI,
@@ -306,7 +306,8 @@
     if (x.auditoria) x.auditoria = { observacion: x.auditoria.observacion || '' };
     if (x.telefonica) x.telefonica = { fecha: x.telefonica.fecha, medio: x.telefonica.medio, origen: x.telefonica.origen || 'interna' };
     const motivo = (m) => (m ? { motivoId: m.motivoId, motivo: m.motivo, comentario: m.comentario || '', en: m.en } : m);
-    if (x.observacion) x.observacion = motivo(x.observacion);
+    // De la observación ve también lo que la administrativa le habilitó corregir
+    if (x.observacion) x.observacion = Object.assign(motivo(x.observacion), { permisos: Array.isArray(f.observacion.permisos) ? f.observacion.permisos.slice() : [] });
     if (x.observacionAnterior) x.observacionAnterior = motivo(x.observacionAnterior);
     if (x.rechazo) x.rechazo = motivo(x.rechazo);
     if (x.transiciones) x.transiciones = x.transiciones.map((t) => ({ de: t.de, a: t.a, en: t.en }));
@@ -334,6 +335,13 @@
   /**
    * Datos que recibe cada rol. `usuario` (opcional) filtra lo propio: el broker ve solo sus Fichas.
    */
+  function configParaBroker(config) {
+    const c = config || {};
+    const v = c.ventas || {};
+    const am = v.aporteMinimoPmo;
+    if (!am || typeof am !== 'object') return c;
+    return Object.assign({}, c, { ventas: Object.assign({}, v, { aporteMinimoPmo: { monto: am.monto } }) });
+  }
   function filtrar(db, rol, usuario = null) {
     const out = { version: db.version, meta: db.meta, config: db.config };
     const salud = veSalud(rol);
@@ -361,6 +369,8 @@
     });
     // El broker cotiza: recibe la lista de planes vigentes (sin el resto de Comercial)
     if ((rolDe(rol) || {}).broker) out.planes = (Array.isArray(db.planes) ? db.planes : []).filter((p) => p.activo !== false);
+    // Del aporte mínimo PMO, el broker recibe solo la regla (el monto): ni quién la cambió ni el historial
+    if ((rolDe(rol) || {}).broker) out.config = configParaBroker(db.config);
     // Las firmas de sus liquidaciones las ve Prestacional, y las de sus compras, Finanzas
     if (!out.firmas && (puede(rol, 'prestacional') || puede(rol, 'finanzas'))) {
       out.firmas = (Array.isArray(db.firmas) ? db.firmas : []).filter((f) => (f.tipo === 'liquidacion' && puede(rol, 'prestacional')) || (f.tipo === 'compra' && puede(rol, 'finanzas'))).map(sinClave);
