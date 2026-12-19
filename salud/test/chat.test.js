@@ -75,7 +75,7 @@ test('archivos: se acepta por la firma real, no por la extensión', () => {
 /* ---------- Servidor: WebSocket real con dos usuarios ---------- */
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'salud-chat-'));
 Object.assign(process.env, { SALUD_DATA_DIR: DATA, SALUD_DOS_PASOS: '0', SALUD_ADMIN_PASSWORD: 'clave-de-prueba-1', SALUD_CHAT_GRACIA_SEG: '0.2' });
-const { server, chat } = require('../server/server.js');
+const { server, chat, esperarRegistro } = require('../server/server.js');
 const WebSocket = require('ws');
 
 let BASE = '';
@@ -125,7 +125,7 @@ test('chat en tiempo real: presencia, mensajes, lecturas, grupos, permisos y adj
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   HOST = `127.0.0.1:${server.address().port}`;
   BASE = `http://${HOST}`;
-  t.after(() => { chat.cerrar(); server.closeAllConnections && server.closeAllConnections(); server.close(); fs.rmSync(DATA, { recursive: true, force: true }); });
+  t.after(async () => { chat.cerrar(); server.closeAllConnections && server.closeAllConnections(); server.close(); await esperarRegistro(); fs.rmSync(DATA, { recursive: true, force: true }); });
 
   const admin = await ingresar('admin', 'clave-de-prueba-1');
   const alta = await pedir(admin, '/api/usuarios', { json: { usuario: 'lucia', password: 'clave-de-prueba-2', rol: 'rrhh', nombre: 'Lucía Fernández', area: 'Credenciales', email: 'lucia@example.com' } });

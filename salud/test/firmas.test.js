@@ -75,7 +75,7 @@ test('permisos: firma solo el rol Dirección médica; las firmas las escribe sol
 /* ---------- Servidor ---------- */
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'salud-firmas-'));
 Object.assign(process.env, { SALUD_DATA_DIR: DATA, SALUD_DOS_PASOS: '0', SALUD_ADMIN_PASSWORD: 'clave-de-prueba-1' });
-const { server, chat, credenciales, _db } = require('../server/server.js');
+const { server, chat, credenciales, esperarRegistro, _db } = require('../server/server.js');
 let BASE = '';
 async function pedir(cookie, ruta, opts = {}) {
   const headers = Object.assign({ Origin: BASE }, opts.headers || {});
@@ -96,7 +96,7 @@ const pago = (gastoId, importe, id) => ({ op: 'insert', col: 'movimientos', rec:
 test('circuito completo: enviar desde la liquidación, firmar con PIN, pagar solo lo firmado', async (t) => {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   BASE = `http://127.0.0.1:${server.address().port}`;
-  t.after(() => { chat.cerrar(); credenciales.cerrar(); server.closeAllConnections(); server.close(); fs.rmSync(DATA, { recursive: true, force: true }); });
+  t.after(async () => { chat.cerrar(); credenciales.cerrar(); server.closeAllConnections(); server.close(); await esperarRegistro(); fs.rmSync(DATA, { recursive: true, force: true }); });
 
   const admin = await ingresar('admin', 'clave-de-prueba-1');
   for (const [u, rol, nombre] of [['pres', 'prestaciones', 'Prestaciones'], ['cont', 'contable', 'Contabilidad'], ['med', 'medico', 'Dra. Ana Torres']]) {

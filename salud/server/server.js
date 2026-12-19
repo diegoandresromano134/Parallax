@@ -104,9 +104,17 @@ function saveDb() {
 const saveUsers = () => writeJsonAtomic(USERS_FILE, users);
 
 /* ---------- Registro de actividad ---------- */
+// Las líneas se escriben una detrás de otra, en el orden en que pasaron. «escrituras» es lo que falta
+// escribir: antes de apagar el servidor o de borrar la carpeta de datos se espera con esperarRegistro().
+let escrituras = Promise.resolve();
 function registrar(user, accion, detalle = {}) {
   const linea = JSON.stringify(Object.assign({ fecha: new Date().toISOString(), usuario: user ? user.usuario : 'sistema', rol: user ? user.rol : null, accion }, detalle));
-  fs.appendFile(LOG_FILE, `${linea}\n`, () => {});
+  escrituras = escrituras.then(() => fs.promises.appendFile(LOG_FILE, `${linea}\n`)).catch(() => {});
+}
+/** Termina cuando se escribieron todas las líneas pendientes del registro de actividad (también las que se sumen mientras espera). */
+async function esperarRegistro() {
+  let p;
+  do { p = escrituras; await p; } while (p !== escrituras);
 }
 function leerActividad(limite = 300, filtro = '') {
   try {
@@ -902,6 +910,7 @@ async function handleApi(req, res, url) {
   if (user.rol !== 'admin') return fail(res, 403, 'No tenés permiso para esta acción.');
 
   if (p === 'actividad' && req.method === 'GET') {
+    await escrituras; // que se vea también lo último que pasó (solo lo que ya estaba por escribirse)
     return json(res, 200, { actividad: leerActividad(Math.min(1000, Number(url.searchParams.get('limite')) || 300), String(url.searchParams.get('q') || '').slice(0, 80)) });
   }
   if (p === 'ia/uso' && req.method === 'GET') return json(res, 200, { uso: usoIA(), ia: agente.disponible() });
@@ -1011,4 +1020,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { server, chat, credenciales, firmas, juridico, voz, atencion, fichas, eventos, normativa, _db: () => db }; // _db: solo para las pruebas
+module.exports = { server, chat, credenciales, firmas, juridico, voz, atencion, fichas, eventos, normativa, esperarRegistro, _db: () => db }; // _db: solo para las pruebas

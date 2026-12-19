@@ -133,7 +133,7 @@ let ultimoCodigo = null;
 mensajeria.enviarCodigo = async (x) => { ultimoCodigo = x.codigo; return { modo: 'consola' }; };
 const avisosEnviados = [];
 mensajeria.enviarEmail = async (para, msg) => { avisosEnviados.push({ canal: 'email', para, asunto: msg.asunto }); return { modo: 'consola' }; };
-const { server, chat, credenciales, _db } = require('../server/server.js');
+const { server, chat, credenciales, esperarRegistro, _db } = require('../server/server.js');
 
 let BASE = '';
 async function pedir(cookie, ruta, opts = {}) {
@@ -155,7 +155,7 @@ async function ingresar(usuario, password) {
 test('servidor: emisión, token, QR, validación, vencimientos, renovación, App, prestadores y webhook', async (t) => {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   BASE = `http://127.0.0.1:${server.address().port}`;
-  t.after(() => { chat.cerrar(); credenciales.cerrar(); server.closeAllConnections(); server.close(); fs.rmSync(DATA, { recursive: true, force: true }); });
+  t.after(async () => { chat.cerrar(); credenciales.cerrar(); server.closeAllConnections(); server.close(); await esperarRegistro(); fs.rmSync(DATA, { recursive: true, force: true }); });
 
   const admin = await ingresar('admin', 'clave-de-prueba-1');
   await pedir(admin, '/api/usuarios', { json: { usuario: 'ventas', password: 'clave-de-prueba-2', rol: 'comercial', nombre: 'Ventas', email: 'v@example.com' } });

@@ -54,7 +54,7 @@ const orden = (over = {}) => Object.assign({
 }, over);
 const foto = (n = 1) => ({ nombre: `orden-${n}.png`, tipo: 'image/png', contenido: Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), Buffer.alloc(200 + n)]).toString('base64') });
 
-const { server, chat, credenciales, _db } = require('../server/server.js');
+const { server, chat, credenciales, esperarRegistro, _db } = require('../server/server.js');
 let BASE = '';
 async function pedir(cookie, ruta, opts = {}) {
   const headers = Object.assign(opts.sinOrigen ? {} : { Origin: BASE }, opts.headers || {});
@@ -89,7 +89,7 @@ async function leida(id) {
 test('órdenes: foto desde la App → lectura con IA → semáforo (verde, amarillo, rojo) y consola de auditoría', async (t) => {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   BASE = `http://127.0.0.1:${server.address().port}`;
-  t.after(() => { chat.cerrar(); credenciales.cerrar(); server.closeAllConnections(); server.close(); fs.rmSync(DATA, { recursive: true, force: true }); });
+  t.after(async () => { chat.cerrar(); credenciales.cerrar(); server.closeAllConnections(); server.close(); await esperarRegistro(); fs.rmSync(DATA, { recursive: true, force: true }); });
   const admin = await ingresar('admin', 'clave-de-prueba-1');
   for (const [u, rol] of [['aud', 'prestaciones'], ['com', 'comercial']]) {
     assert.equal((await pedir(admin, '/api/usuarios', { json: { usuario: u, password: `clave-${u}-12345`, rol, nombre: u, email: `${u}@example.com` } })).status, 200);
@@ -198,8 +198,8 @@ test('órdenes: foto desde la App → lectura con IA → semáforo (verde, amari
   assert.equal(r7.status, 201);
   assert.equal(r7.data.autorizacion.lectura, undefined);
   assert.equal(_db().autorizaciones.find((x) => x.id === r7.data.autorizacion.id).estado, 'pendiente');
-  // La bitácora registra cada lectura
-  await new Promise((r) => setTimeout(r, 50));
+  // La bitácora registra cada lectura (se espera a que termine de escribirse)
+  await esperarRegistro();
   const log = fs.readdirSync(DATA).filter((f) => f === 'actividad.jsonl').map((f) => fs.readFileSync(path.join(DATA, f), 'utf8')).join('');
   assert.ok(log.split('\n').filter((l) => l.includes('"orden médica leída"')).length >= 6);
 });

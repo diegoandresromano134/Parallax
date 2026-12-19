@@ -114,7 +114,7 @@ test('permisos: Legales escribe expedientes y el buzón; las demás áreas no lo
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'salud-legales-'));
 const SECRETO = 'buzon-de-prueba-123';
 Object.assign(process.env, { SALUD_DATA_DIR: DATA, SALUD_DOS_PASOS: '0', SALUD_ADMIN_PASSWORD: 'clave-de-prueba-1', SALUD_LEGALES_BUZON_SECRETO: SECRETO });
-const { server, chat, credenciales, _db } = require('../server/server.js');
+const { server, chat, credenciales, esperarRegistro, _db } = require('../server/server.js');
 let BASE = '';
 async function pedir(cookie, ruta, opts = {}) {
   const headers = Object.assign({ Origin: BASE }, opts.headers || {});
@@ -134,7 +134,7 @@ const ops = (cookie, lista) => pedir(cookie, '/api/ops', { json: { ops: lista } 
 test('servidor: buzón por webhook, alerta y bloqueo del afiliado, y lo que ve cada rol', async (t) => {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   BASE = `http://127.0.0.1:${server.address().port}`;
-  t.after(() => { chat.cerrar(); credenciales.cerrar(); server.closeAllConnections(); server.close(); fs.rmSync(DATA, { recursive: true, force: true }); });
+  t.after(async () => { chat.cerrar(); credenciales.cerrar(); server.closeAllConnections(); server.close(); await esperarRegistro(); fs.rmSync(DATA, { recursive: true, force: true }); });
 
   const admin = await ingresar('admin', 'clave-de-prueba-1');
   for (const [u, rol, nombre] of [['com', 'comercial', 'Comercial'], ['leg', 'legales', 'Dra. Legales']]) {
@@ -200,4 +200,9 @@ test('servidor: buzón por webhook, alerta y bloqueo del afiliado, y lo que ve c
   assert.equal((await ops(leg, [{ op: 'update', col: 'expedientes', id: e.id, patch: { estado: 'Cerrado' } }])).status, 200);
   assert.equal((await pedir(com, '/api/datos')).data.afiliados.find((a) => a.id === 'af1').estadoLegal, undefined);
   assert.equal((await ops(com, [{ op: 'update', col: 'afiliados', id: 'af1', patch: { estado: 'suspendido' } }])).status, 200);
+
+  // El registro de actividad ya muestra lo último que pasó, aunque se pida enseguida
+  const act = await pedir(admin, '/api/actividad?limite=2');
+  assert.equal(act.status, 200);
+  assert.deepEqual([act.data.actividad[0].usuario, act.data.actividad[0].accion, act.data.actividad[0].id], ['com', 'modificación', 'af1']);
 });

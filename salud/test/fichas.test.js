@@ -460,7 +460,7 @@ let ultimoCodigo = null;
 const emails = [];
 mensajeria.enviarCodigo = async (x) => { ultimoCodigo = x.codigo; return { modo: 'consola' }; };
 mensajeria.enviarEmail = async (para, m) => { emails.push({ para, asunto: m.asunto, texto: m.texto }); return { modo: 'smtp' }; };
-let server, chat, credenciales, eventos, _db;
+let server, chat, credenciales, eventos, esperarRegistro, _db;
 let BASE = '';
 async function pedir(cookie, ruta, opts = {}) {
   const headers = Object.assign(opts.sinOrigen ? {} : { Origin: BASE }, opts.headers || {});
@@ -507,10 +507,10 @@ const chatNucleo = require('../js/core/chat.js');
 test('servidor: Híbrido de punta a punta con override y Clave Fiscal tardía, Directo con el Médico Auditor, Único con la videollamada del broker y autogestión, Rechazada con lista negra y bot en el chat del broker', async (t) => {
   await new Promise((r) => receptor.listen(0, '127.0.0.1', r));
   process.env.SALUD_WEBHOOKS_URLS = `http://127.0.0.1:${receptor.address().port}/care`;
-  ({ server, chat, credenciales, eventos, _db } = require('../server/server.js'));
+  ({ server, chat, credenciales, eventos, esperarRegistro, _db } = require('../server/server.js'));
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   BASE = `http://127.0.0.1:${server.address().port}`;
-  t.after(() => { chat.cerrar(); credenciales.cerrar(); eventos.cerrar(); server.closeAllConnections(); server.close(); receptor.close(); fs.rmSync(DATA, { recursive: true, force: true }); });
+  t.after(async () => { chat.cerrar(); credenciales.cerrar(); eventos.cerrar(); server.closeAllConnections(); server.close(); receptor.close(); await esperarRegistro(); fs.rmSync(DATA, { recursive: true, force: true }); });
 
   const admin = await ingresar('admin', 'clave-de-prueba-1');
   const ids = {};

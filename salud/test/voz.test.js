@@ -134,7 +134,7 @@ const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'salud-voz-'));
 const SECRETO = 'vapi-secreto-de-prueba';
 const RETELL = 'key_retell_de_prueba';
 Object.assign(process.env, { SALUD_DATA_DIR: DATA, SALUD_DOS_PASOS: '0', SALUD_ADMIN_PASSWORD: 'clave-de-prueba-1', SALUD_VOZ_SECRETO: SECRETO, RETELL_API_KEY: RETELL, SALUD_VOZ_DERIVAR_HUMANO: '+5491140000000', SALUD_VOZ_DERIVAR_LEGALES: '+5491140000001' });
-const { server, chat, credenciales, _db } = require('../server/server.js');
+const { server, chat, credenciales, esperarRegistro, _db } = require('../server/server.js');
 let BASE = '';
 async function pedir(cookie, ruta, opts = {}) {
   const headers = Object.assign({ Origin: BASE }, opts.headers || {});
@@ -159,7 +159,7 @@ function retell(ruta, cuerpo, { clave = RETELL, ms = Date.now() } = {}) {
 test('servidor: Vapi y Retell con la base real, verificación exigida por el servidor', async (t) => {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   BASE = `http://127.0.0.1:${server.address().port}`;
-  t.after(() => { chat.cerrar(); credenciales.cerrar(); server.closeAllConnections(); server.close(); fs.rmSync(DATA, { recursive: true, force: true }); });
+  t.after(async () => { chat.cerrar(); credenciales.cerrar(); server.closeAllConnections(); server.close(); await esperarRegistro(); fs.rmSync(DATA, { recursive: true, force: true }); });
   const admin = await ingresar('admin', 'clave-de-prueba-1');
   const b = base();
   assert.equal((await pedir(admin, '/api/ops', { json: { ops: [].concat(b.planes.map((rec) => ({ op: 'insert', col: 'planes', rec })), b.afiliados.map((rec) => ({ op: 'insert', col: 'afiliados', rec })), b.autorizaciones.map((rec) => ({ op: 'insert', col: 'autorizaciones', rec }))) } })).status, 200);

@@ -120,7 +120,7 @@ Object.assign(process.env, { SALUD_DATA_DIR: DATA, SALUD_DOS_PASOS: '0', SALUD_A
 const mensajeria = require('../server/mensajeria.js');
 let ultimoCodigo = null;
 mensajeria.enviarCodigo = async (x) => { ultimoCodigo = x.codigo; return { modo: 'consola' }; };
-const { server, chat, credenciales, _db } = require('../server/server.js');
+const { server, chat, credenciales, esperarRegistro, _db } = require('../server/server.js');
 let BASE = '';
 async function pedir(cookie, ruta, opts = {}) {
   const headers = Object.assign(opts.sinOrigen ? {} : { Origin: BASE }, opts.headers || {});
@@ -147,7 +147,7 @@ const verificarJwt = (token, secreto) => { const [h, c, f] = token.split('.'); a
 test('servidor: App → triage → sala de espera → el médico atiende con video → indicaciones', async (t) => {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   BASE = `http://127.0.0.1:${server.address().port}`;
-  t.after(() => { chat.cerrar(); credenciales.cerrar(); server.closeAllConnections(); server.close(); fs.rmSync(DATA, { recursive: true, force: true }); });
+  t.after(async () => { chat.cerrar(); credenciales.cerrar(); server.closeAllConnections(); server.close(); await esperarRegistro(); fs.rmSync(DATA, { recursive: true, force: true }); });
   const admin = await ingresar('admin', 'clave-de-prueba-1');
   for (const [u, rol, nombre] of [['med1', 'telemedico', 'Dra. Paula Rinaldi'], ['med2', 'telemedico', 'Dr. Tomás Aguirre'], ['com', 'comercial', 'Atención'], ['rrhh1', 'rrhh', 'RR. HH.']]) {
     assert.equal((await pedir(admin, '/api/usuarios', { json: { usuario: u, password: `clave-${u}-12345`, rol, nombre, email: `${u}@example.com` } })).status, 200);
