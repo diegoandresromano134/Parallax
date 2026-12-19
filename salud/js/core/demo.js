@@ -16,7 +16,7 @@
   'use strict';
 
   /** Versión de los datos de ejemplo: si cambia, la demostración regenera los guardados en el navegador. */
-  const VERSION = 9; // 2: legajos, vacaciones, legales y prestacional · 3: credenciales digitales · 4: firmas de la Dirección médica · 5: expedientes y buzón de Legales · 6: asistente telefónico, autorizaciones y telemedicina · 7: Ventas y Auditoría de Fichas · 8: Clave Fiscal al final, domicilio completo y trazabilidad por nombre · 9: Celius y MyC (antes Celsius y MIC)
+  const VERSION = 10; // 2: legajos, vacaciones, legales y prestacional · 3: credenciales digitales · 4: firmas de la Dirección médica · 5: expedientes y buzón de Legales · 6: asistente telefónico, autorizaciones y telemedicina · 7: Ventas y Auditoría de Fichas · 8: Clave Fiscal al final, domicilio completo y trazabilidad por nombre · 9: Celius y MyC (antes Celsius y MIC) · 10: código de plan MyC-PMO
 
   const { fechas, r2 } = calc;
 
@@ -998,7 +998,7 @@
       'care:hibrido': plan('care', 'G200', 'Care Salud · Génesis Híbrido', 'hibrido', 118000, 'Cartilla Génesis: PMO más prestaciones superadoras. Aportes (RENAS) + diferencia de bolsillo por edad.'),
       'care:directo': plan('care', 'G300', 'Care Salud · Génesis Directo', 'directo', 126000, 'Cartilla Génesis completa, prepago puro (RENEM), 100 % de bolsillo.'),
       'celius:pmo': plan('celius', 'CEL-PMO', 'Celius · PMO', 'pmo', 50000, 'Programa Médico Obligatorio con los aportes de ley (RENAS).'),
-      'myc:pmo': plan('myc', 'MYC-PMO', 'MyC · PMO', 'pmo', 49000, 'Programa Médico Obligatorio con los aportes de ley (RENAS).')
+      'myc:pmo': plan('myc', 'MyC-PMO', 'MyC · PMO', 'pmo', 49000, 'Programa Médico Obligatorio con los aportes de ley (RENAS).')
     };
     const BROKERS = { demo: { id: 'demo-broker', nombre: 'Broker (demo)', usuario: 'broker', rol: 'broker' }, lucas: { id: 'brk-lucas', nombre: 'Lucas Benítez', usuario: 'lbenitez', rol: 'broker' }, vale: { id: 'brk-valeria', nombre: 'Valeria Ortiz', usuario: 'vortiz', rol: 'broker' } };
     const AUD = { manana: { id: 'demo-auditor', nombre: 'Auditoría (demo)', rol: 'auditor' }, tarde: { id: 'demo-aud-tarde', nombre: 'Lic. Romina Sosa', rol: 'auditor' } };

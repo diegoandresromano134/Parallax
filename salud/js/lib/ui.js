@@ -279,7 +279,7 @@
 
   ui.kpi = ({ label, value, hint = '', ic = 'pulse', tone = '', info = '' }) =>
     `<div class="pcard kpi${tone ? ` tone-${tone}` : ''}${info ? ' con-info' : ''}">
-       ${info ? `<button type="button" class="kpi-info" aria-label="Qué significa «${esc(label)}»" aria-expanded="false" data-kpi-info="${esc(info)}">i</button>` : ''}
+       ${info ? `<button type="button" class="kpi-info" aria-label="Qué significa «${esc(label)}»" aria-expanded="${info === ayudaClave ? 'true' : 'false'}" data-kpi-info="${esc(info)}">i</button>` : ''}
        <div class="kpi-label">${icon(ic, 'i-sm')} ${esc(label)}</div>
        <div class="kpi-value">${value}</div>
        ${hint ? `<div class="kpi-hint">${hint}</div>` : ''}
@@ -323,11 +323,14 @@
   root.addEventListener('scroll', () => { if (tip) tip.hidden = true; }, { passive: true, capture: true });
 
   /* ---------- Ayuda «i» de las tarjetas de indicadores ---------- */
-  // Se abre al pasar el mouse o con un clic o toque (también Enter o Espacio). Se cierra con otro clic,
-  // con Escape, al tocar afuera o al desplazar la página. Vive en una región que los lectores de pantalla anuncian.
+  // Se abre al pasar el mouse o con un clic o toque (también Enter o Espacio). La que se abre con un clic queda
+  // fija: se cierra con otro clic, con Escape, al tocar afuera, al pasar el foco a otro control o al desplazar la
+  // página. Vive en una región que los lectores de pantalla anuncian. Si la pantalla se redibuja, sigue a su «i».
   let ayudaRegion = null;
   let ayudaBtn = null;
+  let ayudaClave = null; // el texto abierto: identifica a su «i» aunque la pantalla se vuelva a dibujar
   let ayudaFija = false;
+  let ayudaObs = null;
   function regionAyuda() {
     if (!ayudaRegion && doc.body) {
       ayudaRegion = doc.createElement('div');
@@ -338,28 +341,48 @@
     return ayudaRegion;
   }
   if (doc.body) regionAyuda(); else doc.addEventListener('DOMContentLoaded', regionAyuda);
-  function cerrarAyuda(devolverFoco) {
-    if (!ayudaBtn) return;
-    const b = ayudaBtn;
+  function cerrarAyuda() {
+    if (!ayudaClave) return;
+    if (ayudaBtn) ayudaBtn.setAttribute('aria-expanded', 'false');
     ayudaBtn = null;
+    ayudaClave = null;
     ayudaFija = false;
-    b.setAttribute('aria-expanded', 'false');
+    if (ayudaObs) ayudaObs.disconnect();
     if (ayudaRegion) ayudaRegion.textContent = '';
-    if (devolverFoco && doc.contains(b)) b.focus();
+  }
+  /** La pantalla se volvió a dibujar: la ayuda pasa a la «i» nueva con el mismo texto, o se cierra si ya no está. */
+  function seguirAyuda() {
+    if (!ayudaClave || (ayudaBtn && ayudaBtn.isConnected)) return;
+    const b = Array.from(doc.querySelectorAll('.kpi-info')).find((x) => x.dataset.kpiInfo === ayudaClave);
+    if (!b) { cerrarAyuda(); return; }
+    ayudaBtn = b;
+    b.setAttribute('aria-expanded', 'true');
+    const pop = ayudaRegion && ayudaRegion.querySelector('.kpi-pop');
+    if (pop) ubicarAyuda(b, pop);
   }
   function abrirAyuda(b, fija) {
     const reg = regionAyuda();
     if (!reg) return;
-    if (ayudaBtn && ayudaBtn !== b) ayudaBtn.setAttribute('aria-expanded', 'false');
+    if (b === ayudaBtn) { ayudaFija = ayudaFija || fija; return; } // ya está abierta: solo queda fija (sin anunciarla otra vez)
+    if (ayudaBtn) ayudaBtn.setAttribute('aria-expanded', 'false');
     ayudaBtn = b;
+    ayudaClave = b.dataset.kpiInfo;
     ayudaFija = fija;
     b.setAttribute('aria-expanded', 'true');
     reg.textContent = '';
     const pop = doc.createElement('div');
     pop.className = 'kpi-pop';
-    pop.textContent = b.dataset.kpiInfo;
+    pop.textContent = ayudaClave;
     reg.appendChild(pop);
-    // Debajo del botón, alineada a su borde derecho y siempre dentro de la pantalla (arriba si abajo no entra)
+    ubicarAyuda(b, pop);
+    const vista = doc.getElementById('view');
+    if (vista && root.MutationObserver) {
+      if (!ayudaObs) ayudaObs = new root.MutationObserver(seguirAyuda);
+      ayudaObs.observe(vista, { childList: true, subtree: true });
+    }
+  }
+  // Debajo del botón, alineada a su borde derecho y siempre dentro de la pantalla (arriba si abajo no entra)
+  function ubicarAyuda(b, pop) {
     const r = b.getBoundingClientRect();
     const m = 12;
     const w = pop.offsetWidth;
@@ -374,25 +397,31 @@
     pop.style.setProperty('--flecha', `${Math.min(Math.max(r.left + r.width / 2 - left, 14), w - 14)}px`);
   }
   doc.addEventListener('click', (e) => {
+    seguirAyuda();
     const b = e.target.closest('.kpi-info');
     if (b) {
       e.preventDefault();
-      if (b === ayudaBtn && ayudaFija) cerrarAyuda(false);
+      if (b === ayudaBtn && ayudaFija) cerrarAyuda();
       else abrirAyuda(b, true);
       return;
     }
-    if (ayudaBtn && !e.target.closest('.kpi-pop')) cerrarAyuda(false);
+    if (ayudaClave && !e.target.closest('.kpi-pop')) cerrarAyuda();
   });
   doc.addEventListener('pointerover', (e) => {
-    if (e.pointerType !== 'mouse') return;
+    if (e.pointerType !== 'mouse' || e.target.closest('.kpi-pop')) return; // el mouse sobre la ayuda misma no la cierra
     const b = e.target.closest('.kpi-info');
-    if (b) { if (b !== ayudaBtn) abrirAyuda(b, false); return; }
-    if (ayudaBtn && !ayudaFija) cerrarAyuda(false);
+    if (b) { if (!ayudaFija) abrirAyuda(b, false); return; } // una ayuda fija no se cambia al pasar por otra «i»
+    if (ayudaClave && !ayudaFija) cerrarAyuda();
   });
-  doc.addEventListener('keydown', (e) => { if (e.key === 'Escape' && ayudaBtn) cerrarAyuda(true); });
-  root.addEventListener('scroll', () => cerrarAyuda(false), { passive: true, capture: true });
-  root.addEventListener('resize', () => cerrarAyuda(false));
-  root.addEventListener('hashchange', () => cerrarAyuda(false));
+  // El mouse sale de la página (o del marco que la contiene) directo desde la «i»
+  doc.addEventListener('pointerout', (e) => { if (e.pointerType === 'mouse' && !e.relatedTarget && !ayudaFija) cerrarAyuda(); });
+  root.addEventListener('blur', () => { if (!ayudaFija) cerrarAyuda(); });
+  // El foco pasa a otro control: la ayuda fija se cierra sin mover el foco
+  doc.addEventListener('focusout', (e) => { if (ayudaFija && e.target === ayudaBtn && e.relatedTarget) cerrarAyuda(); });
+  doc.addEventListener('keydown', (e) => { if (e.key === 'Escape') cerrarAyuda(); }); // el foco queda donde estaba
+  root.addEventListener('scroll', cerrarAyuda, { passive: true, capture: true });
+  root.addEventListener('resize', cerrarAyuda);
+  root.addEventListener('hashchange', cerrarAyuda);
 
   SALUD.ui = ui;
 })(window);

@@ -586,7 +586,7 @@
     const t = String(q || '').trim();
     if (!t) return true;
     const d = t.replace(/\D/g, '');
-    if (d.length >= 3 && /^[\d\s.\-/]+$/.test(t)) return [(f.titular || {}).dni, (f.titular || {}).cuit, f.numero].concat((f.familiares || []).map((x) => x.dni)).some((x) => String(x || '').replace(/\D/g, '').includes(d));
+    if (d.length >= 3 && /^[\d\s.\-/]+$/.test(t)) return [(f.titular || {}).dni, (f.titular || {}).cuit, f.numero].concat(extra, (f.familiares || []).map((x) => x.dni)).some((x) => String(x || '').replace(/\D/g, '').includes(d));
     return h.coincide(t, f.numero, nombre(f.titular), (f.titular || {}).dni, (f.titular || {}).cuit, ...extra);
   }
   function tarjetaBroker(f, nueva) {
@@ -634,10 +634,10 @@
   const tituloPropio = (s) => String(s || '').toLowerCase().replace(/(^|[\s'-])(\S)/g, (m, a, b) => a + b.toUpperCase());
   function filaFicha(f) {
     const t = f.titular || {};
-    const lectura = (tipo) => { const d = (f.documentos || []).find((x) => x.tipo === tipo && x.lectura); return d ? d.lectura : {}; };
-    const frente = lectura('dni_frente');
-    const dorso = lectura('dni_dorso');
-    const codem = lectura('codem');
+    const L = V.lecturasDe(f); // solo lo leído en documentos vigentes (no en los reemplazados ni en los borrados)
+    const frente = L.dni_frente || L.dni || {}; // «dni»: frente y dorso en un solo archivo
+    const dorso = L.dni_dorso || L.dni || {};
+    const codem = L.codem || {};
     const cuit = t.cuit || dorso.cuil || codem.cuil || '';
     const plan = datos.all('planes').find((p) => p.id === f.planId);
     const mod = V.MODALIDADES[f.modalidad];
@@ -657,7 +657,7 @@
     const todas = datos.all('fichas').filter((f) => f.estado !== 'borrador');
     const yo = (datos.usuario || {}).id;
     const filas = new Map(todas.map((f) => [f, filaFicha(f)]));
-    const l = todas.filter((f) => GRUPOS[g].es(f) && (!st.unidad || V.unidadDe(f).id === st.unidad) && (!st.turno || f.turno === st.turno) && (!st.mias || (f.asignadaA && f.asignadaA.id === yo)) && (!st.soloDemoradas || (slaDe(f) || {}).vencida) && buscaFicha(st.q, f, f.broker && f.broker.nombre, filas.get(f).titular))
+    const l = todas.filter((f) => GRUPOS[g].es(f) && (!st.unidad || V.unidadDe(f).id === st.unidad) && (!st.turno || f.turno === st.turno) && (!st.mias || (f.asignadaA && f.asignadaA.id === yo)) && (!st.soloDemoradas || (slaDe(f) || {}).vencida) && buscaFicha(st.q, f, f.broker && f.broker.nombre, filas.get(f).titular, filas.get(f).dni, filas.get(f).cuit))
       .sort((a, b) => String(a.estadoDesde || a.enviadaEn || a.creadoEn).localeCompare(String(b.estadoDesde || b.enviadaEn || b.creadoEn)));
     const n = (k) => todas.filter(GRUPOS[k].es).length;
     const dem = todas.filter((f) => (slaDe(f) || {}).vencida).length;
