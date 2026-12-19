@@ -28,6 +28,11 @@
    · QR de ARCA: al cargarlo se envía al afiliado (WhatsApp y email) con el aviso
      de la Clave Fiscal solo si no hubo autogestión.
    · Trazabilidad: cada paso guarda el nombre y apellido de quien lo hizo.
+   · Obra social actual: del padrón RNAS (js/core/rnas.js). El código manda: la
+     sigla y el nombre salen del catálogo; un código que no está, 400.
+   · Medio de pago (solo Génesis): el broker indica la modalidad, nunca datos de
+     tarjeta ni CBU. Con la Ficha Aprobada, Administración envía el enlace seguro
+     (simulado hasta conectar la pasarela de pago) y registra la adhesión.
    · Aprobación: evento «ficha.aprobada» → padrón, credenciales y comisiones.
    · SLA: revisa cada 10 minutos las Fichas demoradas.
    Rutas: ver docs/modulo-comercial.md.
@@ -38,6 +43,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const V = require('../js/core/ventas.js');
+const R = require('../js/core/rnas.js');
 const modelo = require('../js/core/modelo.js');
 const medios = require('../js/core/medios.js');
 const { crearPdf } = require('./pdf.js');
@@ -56,7 +62,7 @@ const ESQUEMAS = {
   dni_frente: S({ dni: str('Número de documento tal como aparece'), apellido: str('Apellido/s'), nombre: str('Nombre/s'), sexo: str('Sexo: F, M o X'), nacionalidad: str('Nacionalidad'), nacimiento: str('Fecha de nacimiento tal como aparece'), vencimiento: str('Fecha de vencimiento tal como aparece o vacío'), ejemplar: str('Letra del ejemplar o vacío') }),
   dni_dorso: S({ cuil: str('CUIL que figura en el dorso, solo dígitos o con guiones'), domicilio: str('Domicilio'), lugar_nacimiento: str('Lugar de nacimiento o vacío') }),
   dni: S({ dni: str('Número de documento, solo dígitos'), apellido: str('Apellido/s'), nombre: str('Nombre/s'), nacimiento: str('Fecha de nacimiento AAAA-MM-DD o vacío') }),
-  codem: S({ cuil: str('CUIL del titular'), nombre: str('Nombre del titular'), obra_social_codigo: str('RNOS'), obra_social_nombre: str('Obra social'), empleador_cuit: str('CUIT del empleador o vacío'), grupo_familiar: { type: 'array', items: S({ nombre: str(''), dni: str(''), cuil: str(''), parentesco: str('') }) } }),
+  codem: S({ cuil: str('CUIL del titular'), nombre: str('Nombre del titular'), obra_social_codigo: str('Código RNAS (ex RNOS) de la obra social, 6 dígitos'), obra_social_nombre: str('Obra social'), empleador_cuit: str('CUIT del empleador o vacío'), grupo_familiar: { type: 'array', items: S({ nombre: str(''), dni: str(''), cuil: str(''), parentesco: str('') }) } }),
   sabana: S({ cuil: str('CUIL del titular'), empleador_cuit: str('CUIT del último empleador'), periodos: { type: 'array', items: S({ periodo: str('AAAA-MM'), remuneracion: { type: 'number' }, aporte_os: { type: 'number', description: 'Aporte a obra social del período' }, contribucion_os: { type: 'number', description: 'Contribución patronal a obra social' } }) } }),
   cdil: S({ cuil: str(''), empleador_cuit: str(''), fecha_alta: str('AAAA-MM-DD o vacío'), situacion: str('Situación laboral informada') }),
   cert_negativa: S({ cuil: str(''), tiene_relacion_laboral: { type: 'boolean', description: 'true si figura relación laboral o beneficio' }, fecha_emision: str('AAAA-MM-DD o vacío') }),
@@ -167,7 +173,18 @@ function crearFichas(o) {
     return { id: String(p.id || '').slice(0, 40) || undefined, nombre: String(p.nombre || '').trim().slice(0, 80), apellido: String(p.apellido || '').trim().slice(0, 80), dni: V.dniNorm(p.dni), nacimiento, edad: V.edadGuardada(nacimiento, hoyAR()), sexo: ['F', 'M', 'X'].includes(p.sexo) ? p.sexo : '', vinculo: V.VINCULOS.includes(p.vinculo) ? p.vinculo : undefined };
   };
   const limpio = (x, n) => String(x == null ? '' : x).replace(/\s+/g, ' ').trim().slice(0, n);
-  function datosDe(b) {
+  /**
+   * Obra social del padrón RNAS: { rnas_tipo, rnas_codigo, rnas_sigla, rnas_nombre } (del catálogo, no del
+   * cliente). Un código que ya no está en el catálogo se acepta solo si la Ficha ya lo tenía guardado.
+   */
+  function obraSocialDe(lab, previa) {
+    const r = R.seleccion(lab);
+    if (!r.error) return r.valor;
+    const pl = (previa && previa.laboral) || {};
+    if (pl.rnas_tipo && pl.rnas_tipo === lab.rnas_tipo && (pl.rnas_codigo || '') === R.codigoRnas(lab.rnas_codigo) && (pl.rnas_tipo === 'rnas' || pl.rnas_sigla === lab.rnas_sigla)) return { rnas_tipo: pl.rnas_tipo, rnas_codigo: pl.rnas_codigo || '', rnas_sigla: pl.rnas_sigla || '', rnas_nombre: pl.rnas_nombre || '' };
+    throw err(400, r.error);
+  }
+  function datosDe(b, previa = null) {
     const t = limpiarPersona(b.titular);
     const bt = b.titular || {};
     const pais = limpio(bt.pais, 60) || V.PAIS_DEFECTO;
@@ -185,10 +202,14 @@ function crearFichas(o) {
     const unidad = V.UNIDADES[V.idUnidad(b.unidad)] ? V.idUnidad(b.unidad) : 'care';
     const modalidades = V.UNIDADES[unidad].modalidades;
     const ddjj = Object.assign(V.limpiarDdjj(b.ddjj, { titular: t, familiares }), { completada: !!(b.ddjj && b.ddjj.completada) });
+    const modalidad = modalidades.includes(b.modalidad) ? b.modalidad : modalidades[0];
+    const os = obraSocialDe(lab, previa);
     return {
-      unidad, modalidad: modalidades.includes(b.modalidad) ? b.modalidad : modalidades[0], planId: String(b.planId || ''), titular: t, familiares,
-      laboral: { cuitEmpleador: String(lab.cuitEmpleador || '').replace(/\D/g, '').slice(0, 11), razonSocialEmpleador: String(lab.razonSocialEmpleador || '').slice(0, 120), aportePerCapita: Math.max(0, Number(lab.aportePerCapita) || 0), obraSocialActual: String(lab.obraSocialActual || '').slice(0, 120) },
-      ddjj, medioPago: String(b.medioPago || '').slice(0, 60), notasBroker: String(b.notasBroker || '').slice(0, 1000)
+      unidad, modalidad, planId: String(b.planId || ''), titular: t, familiares,
+      // El texto libre de antes (obraSocialActual) queda solo en las Fichas viejas que no eligieron del padrón
+      laboral: Object.assign({ cuitEmpleador: String(lab.cuitEmpleador || '').replace(/\D/g, '').slice(0, 11), razonSocialEmpleador: String(lab.razonSocialEmpleador || '').slice(0, 120), aportePerCapita: Math.max(0, Number(lab.aportePerCapita) || 0) }, os, { obraSocialActual: os.rnas_tipo ? '' : String(lab.obraSocialActual || '').slice(0, 120) }),
+      // Solo la modalidad (Génesis): nunca números de tarjeta, códigos de seguridad ni CBU
+      ddjj, modalidadPago: V.limpiarModalidadPago(modalidad, b.modalidadPago), notasBroker: String(b.notasBroker || '').slice(0, 1000)
     };
   }
   // La Clave Fiscal de ARCA ya no viene con los datos de la Ficha: la pide Administración en el Estado 4
@@ -598,7 +619,7 @@ function crearFichas(o) {
       const pdf = crearPdf({
         titulo: 'Formulario de traspaso · opción de cambio', subtitulo: `${V.unidadDe(f).nombre} · Ficha ${f.numero}`,
         bloques: [
-          { kv: [['Titular', `${t.nombre} ${t.apellido}`], ['CUIL', V.formatoCuit(t.cuit)], ['Obra social de origen', (f.laboral || {}).obraSocialActual || '—'], ['Empleador (CUIT)', (f.laboral || {}).cuitEmpleador || '—'], ['Plan', V.planCorto(f)], ['Grupo familiar', V.personasDe(f).length]] },
+          { kv: [['Titular', `${t.nombre} ${t.apellido}`], ['CUIL', V.formatoCuit(t.cuit)], ['Obra social de origen', V.obraSocialDe(f).texto || '—'], ['Empleador (CUIT)', (f.laboral || {}).cuitEmpleador || '—'], ['Plan', V.planCorto(f)], ['Grupo familiar', V.personasDe(f).length]] },
           { p: 'El titular ejerce la opción de cambio ante ARCA y la Superintendencia de Servicios de Salud. Este formulario acredita la Ficha aprobada por Auditoría: el QR permite verificar su validez y su firma.' },
           { qr: url, leyenda: `Verificación: escaneá el QR o entrá a ${url}. Código ${codigo}.` },
           { firma: `${t.nombre} ${t.apellido} · DNI ${t.dni}` }
@@ -606,7 +627,7 @@ function crearFichas(o) {
         pie: `Ficha ${f.numero} · hash ${h.slice(0, 16)}…`
       });
       const d = guardarGenerado(f, 'formulario_traspaso', `Formulario de traspaso ${f.numero}.pdf`, pdf);
-      Object.assign(tr, { qr: url, codigo, formularioId: d.id, obraSocialOrigen: (f.laboral || {}).obraSocialActual || '' });
+      Object.assign(tr, { qr: url, codigo, formularioId: d.id, obraSocialOrigen: V.obraSocialDe(f).texto });
       paso('formulario', 'Formulario con QR generado');
     } else if (b.accion === 'presentado') {
       if (!String(b.numeroTramite || '').trim()) throw err(400, 'Indicá el número de trámite.');
@@ -841,7 +862,7 @@ function crearFichas(o) {
       if (observada && ['unidad'].concat(V.SECCIONES_DATOS).includes(sec) && !V.brokerPuedeCorregir(f, sec)) throw err(409, V.seccionYaNoHabilitada(sec));
       if (!V.brokerEditaDatos(f)) throw err(409, observada ? V.SIN_DATOS_HABILITADOS : 'Una vez enviada, la Ficha no se puede editar: seguila en el tablero.');
       // Observada: de lo que llega solo se toma lo habilitado; el resto (y lo que firmó el afiliado) queda como estaba
-      const d = V.fusionarCorreccion(f, datosDe(b));
+      const d = V.fusionarCorreccion(f, datosDe(b, f));
       if (observada) {
         // El titular no puede quedar sin nombre, ni con un DNI o un CUIL/CUIT que no sirvan
         const pi = V.problemaIdentidadTitular(d.titular);
@@ -1112,6 +1133,24 @@ function crearFichas(o) {
       o.registrar(user, 'Clave Fiscal solicitada al broker', { coleccion: 'fichas', id: f.id, registro: f.numero });
       o.guardar();
       return json(res, 200, { ficha: interna(f) });
+    }
+    // Medio de pago (solo Génesis, con la Ficha Aprobada): enlace seguro al afiliado y adhesión. Simulado: todavía no
+    // hay una pasarela de pago conectada, así que no sale ningún mensaje; queda registrado quién, cuándo y por dónde saldría
+    if (accion === 'enlace-pago') {
+      if (!audita(user)) throw err(403, 'El enlace de pago lo envía Administración.');
+      const r = V.enviarEnlacePago(f, quien(user), { ahora: ahora() });
+      evento(f, user, r.reenvio ? 'Enlace seguro de pago reenviado' : 'Enlace seguro de pago enviado', `${V.modalidadPagoDe(f).nombre} · ${V.canalesTexto(r.canales)} (simulado: sin pasarela de pago conectada)`);
+      o.registrar(user, 'enlace seguro de pago al afiliado', { coleccion: 'fichas', id: f.id, registro: `${f.numero} · ${V.modalidadPagoDe(f).nombre}` });
+      o.guardar();
+      return json(res, 200, { ficha: interna(f), canales: r.canales, mensaje: r.mensaje, simulado: true });
+    }
+    if (accion === 'adhesion-pago') {
+      if (!audita(user)) throw err(403, 'La adhesión del medio de pago la registra Administración.');
+      V.registrarAdhesion(f, quien(user), { ahora: ahora() });
+      evento(f, user, 'Medio de pago adherido', `${V.modalidadPagoDe(f) ? V.modalidadPagoDe(f).nombre : 'Modalidad sin detalle'} (simulado)`);
+      o.registrar(user, 'adhesión del medio de pago', { coleccion: 'fichas', id: f.id, registro: f.numero });
+      o.guardar();
+      return json(res, 200, { ficha: interna(f), simulado: true });
     }
     if (accion === 'traspaso') { if (!audita(user)) throw err(403, 'Solo Administración gestiona el traspaso.'); return json(res, 200, { traspaso: traspaso(f, user, b, base), ficha: interna(f) }); }
     if (accion === 'aprobar') { if (!audita(user)) throw err(403, 'El cierre definitivo es de Administración.'); const r = aprobar(f, user); return json(res, 200, { ficha: interna(r.ficha), evento: r.evento }); }

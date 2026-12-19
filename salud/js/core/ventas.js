@@ -334,13 +334,13 @@
   const permisosSugeridos = (f, motivoId) => normalizarPermisos(f, PERMISOS_SUGERIDOS[motivoId] || []);
   /**
    * Al guardar una Ficha observada, de lo que mandó el broker solo se toma lo habilitado; el resto queda
-   * como estaba. La unidad, el plan y el medio de pago no cambian, y lo que firmó el afiliado se conserva.
+   * como estaba. La unidad, el plan y la modalidad de pago no cambian, y lo que firmó el afiliado se conserva.
    */
   function fusionarCorreccion(f, d) {
     if (!f || f.estado !== 'observada') return d;
     const copia = (x) => JSON.parse(JSON.stringify(x));
     const ok = (s) => brokerPuedeCorregir(f, s);
-    const r = Object.assign({}, d, { unidad: unidadDe(f).id, modalidad: f.modalidad, planId: f.planId, medioPago: f.medioPago || '', notasBroker: f.notasBroker || '' });
+    const r = Object.assign({}, d, { unidad: unidadDe(f).id, modalidad: f.modalidad, planId: f.planId, modalidadPago: f.modalidadPago || '', medioPago: f.medioPago || '', notasBroker: f.notasBroker || '' });
     if (!ok('titular')) r.titular = copia(f.titular || {});
     if (!ok('grupo')) r.familiares = copia(f.familiares || []);
     if (!ok('laboral')) r.laboral = copia(f.laboral || {});
@@ -625,7 +625,7 @@
   /** Partes que se comparan al guardar una Ficha observada (la edad no: sale de la fecha). */
   const sinEdad = (p) => { const x = Object.assign({}, p || {}); delete x.edad; return x; };
   const huellaPartes = (f) => ({
-    datos: F.hashDe({ unidad: idUnidad(f.unidad), modalidad: f.modalidad || '', planId: f.planId || '', titular: sinEdad(f.titular), familiares: (f.familiares || []).map(sinEdad), laboral: f.laboral || {}, medioPago: f.medioPago || '' }),
+    datos: F.hashDe({ unidad: idUnidad(f.unidad), modalidad: f.modalidad || '', planId: f.planId || '', titular: sinEdad(f.titular), familiares: (f.familiares || []).map(sinEdad), laboral: f.laboral || {}, medioPago: f.medioPago || '', modalidadPago: f.modalidadPago || '' }),
     ddjj: F.hashDe({ personas: (f.ddjj || {}).personas || {}, observaciones: (f.ddjj || {}).observaciones || '' }),
     // Una huella por sección, para saber cuáles tocó el broker (la de la DDJJ incluye la confirmación)
     ddjjSeccion: F.hashDe({ personas: (f.ddjj || {}).personas || {}, observaciones: (f.ddjj || {}).observaciones || '', completada: !!(f.ddjj || {}).completada }),
@@ -746,7 +746,7 @@
   }
   const ESTADOS_ARCA = { no_solicitada: 'Sin pedir', solicitada: 'Pedida al broker', cargada: 'Recibida', finalizada: 'QR enviado' };
   /** «WhatsApp y email»: los canales por los que salió un aviso, como se leen. */
-  const canalesTexto = (cs) => (cs || []).map((c) => ({ whatsapp: 'WhatsApp', email: 'email', sms: 'SMS' }[c] || c)).join(' y ');
+  const canalesTexto = (cs) => { const l = (cs || []).map((c) => ({ whatsapp: 'WhatsApp', email: 'email', sms: 'SMS', app: 'la App' }[c] || c)); return l.length > 2 ? `${l.slice(0, -1).join(', ')} y ${l[l.length - 1]}` : l.join(' y '); };
   /**
    * Administración le pide la Clave Fiscal al broker. Recién en el Estado 4, después de la aprobación
    * del Médico Auditor (o del override). Si ya había una clave (por ejemplo, no funcionó), se destruye:
@@ -968,6 +968,133 @@
     return { anterior: ant.monto, monto: n };
   }
 
+  /* ---------- Obra social actual (padrón RNAS) ---------- */
+  /**
+   * La obra social que declaró el broker en «Datos laborales», normalizada con el padrón RNAS (buscador:
+   * js/core/rnas.js): { tipo, codigo, sigla, nombre, texto, corto }. `tipo`: 'rnas' (con código de 6
+   * dígitos), 'fuera' (provincial o de régimen propio, sin código RNAS), 'particular' (sin obra social),
+   * 'texto' (Ficha anterior al buscador: texto libre) o '' (sin cargar).
+   */
+  function obraSocialDe(f) {
+    const l = (f && f.laboral) || {};
+    const r = (tipo, codigo, sigla, nombre, texto, corto) => ({ tipo, codigo, sigla, nombre, texto, corto });
+    if (l.rnas_tipo === 'particular') return r('particular', '', '', '', 'Sin obra social / Particular', 'Particular');
+    if (l.rnas_tipo === 'rnas' && /^\d{6}$/.test(String(l.rnas_codigo || ''))) {
+      const n = l.rnas_nombre || '';
+      return r('rnas', l.rnas_codigo, l.rnas_sigla || '', n, l.rnas_sigla ? `${l.rnas_codigo} · ${l.rnas_sigla} — ${n}` : `${l.rnas_codigo} — ${n}`, l.rnas_sigla || n || l.rnas_codigo);
+    }
+    if (l.rnas_tipo === 'fuera' && l.rnas_sigla) return r('fuera', '', l.rnas_sigla, l.rnas_nombre || '', `${l.rnas_sigla} — ${l.rnas_nombre || ''} (sin código RNAS)`, l.rnas_sigla);
+    const vieja = String(l.obraSocialActual || '').trim();
+    return vieja ? r('texto', '', '', vieja, vieja, vieja) : r('', '', '', '', '', '');
+  }
+  /**
+   * '' si sirve para el plan. Los planes con traspaso de aportes (Plan Único, Génesis Híbrido y PMO de Celius
+   * y MyC) exigen la obra social de origen del padrón RNAS; en el Génesis Directo es opcional (también
+   * «Sin obra social / Particular»).
+   */
+  function problemaObraSocial(f) {
+    const m = modalidadDe(f);
+    if (!m.aportes) return '';
+    const os = obraSocialDe(f);
+    if (os.tipo === 'rnas') return '';
+    const plan = m.id === 'pmo' ? `PMO de ${unidadDe(f).nombre}` : m.corto;
+    const enCarga = !f.estado || f.estado === 'borrador';
+    if (os.tipo === 'fuera') return `${os.sigla} no está inscripta en el RNAS: con esa obra social no se pueden traspasar aportes al ${plan}.${enCarga && unidadDe(f).id === 'care' ? ' Revisá la obra social del titular o pasá la Ficha al Génesis Directo (100 % de bolsillo).' : ' Revisá la obra social actual del titular.'}`;
+    if (os.tipo === 'particular') return `El ${plan} traspasa aportes: «Sin obra social / Particular» corresponde solo al Génesis Directo. Elegí la obra social actual del titular en el padrón RNAS.`;
+    return 'Elegí la obra social actual del titular en el padrón RNAS (buscala por código, sigla o nombre).';
+  }
+
+  /* ---------- Medio de pago de la cuota (solo Génesis) ---------- */
+  /**
+   * Modalidad que eligió el afiliado para la cuota de bolsillo (Génesis Híbrido y Génesis Directo). El broker
+   * SOLO indica la modalidad: nunca carga números de tarjeta, códigos de seguridad ni CBU. Recién con la
+   * Ficha Aprobada el afiliado recibe un enlace seguro para adherir su medio de pago o descargar su cupón.
+   * `padron`: cómo queda en el padrón de afiliados; `accion`: lo que hace el afiliado con el enlace.
+   */
+  const MODALIDADES_PAGO = [
+    { id: 'debito_credito', nombre: 'Débito automático — Tarjeta de Crédito', padron: 'Tarjeta de crédito', accion: 'adherir tu tarjeta de crédito al débito automático' },
+    { id: 'debito_debito', nombre: 'Débito automático — Tarjeta de Débito', padron: 'Tarjeta de débito', accion: 'adherir tu tarjeta de débito al débito automático' },
+    { id: 'debito_cbu', nombre: 'Débito automático — CBU / Cuenta Bancaria', padron: 'Débito automático', accion: 'adherir tu cuenta bancaria al débito automático' },
+    { id: 'mercado_pago', nombre: 'Mercado Pago', padron: 'Mercado Pago', accion: 'vincular tu cuenta de Mercado Pago' },
+    { id: 'cupon', nombre: 'Rapipago / Pago Fácil (cupón / código de pago)', padron: 'Efectivo', accion: 'descargar tu cupón o código de pago (Rapipago / Pago Fácil)' },
+    { id: 'transferencia', nombre: 'Transferencia bancaria', padron: 'Transferencia', accion: 'ver los datos para pagar por transferencia bancaria' }
+  ];
+  const AVISO_SIN_CUOTA = 'Plan cubierto 100% por aportes de ley (sin cuota de bolsillo)';
+  const NOTA_PAGO_SEGURO = 'Por seguridad, el broker solo indica la modalidad. Recién cuando la ficha queda Aprobada, el afiliado recibe un enlace seguro (por mail/WhatsApp o en la App) para adherir su medio de pago o descargar su cupón.';
+  /** ¿Tiene cuota de bolsillo? Solo los Génesis (Híbrido y Directo); el Plan Único y los PMO, no. */
+  const pagaCuota = (f) => !!modalidadDe(f).bolsillo;
+  const modalidadPagoPorId = (id) => MODALIDADES_PAGO.find((x) => x.id === id) || null;
+  const modalidadPagoDe = (f) => (pagaCuota(f) ? modalidadPagoPorId(f && f.modalidadPago) : null);
+  /** Lo que se guarda: el código de la modalidad (en los planes sin cuota, vacío). */
+  const limpiarModalidadPago = (modalidad, valor) => ((MODALIDADES[modalidad] || {}).bolsillo && modalidadPagoPorId(valor) ? valor : '');
+  /** Para mostrar: la modalidad; en los planes por aportes, el aviso; en una Ficha anterior al cambio, lo que se cargó. */
+  function textoModalidadPago(f) {
+    if (!pagaCuota(f)) return AVISO_SIN_CUOTA;
+    const mp = modalidadPagoDe(f);
+    if (mp) return mp.nombre;
+    return f && f.medioPago ? `${f.medioPago} (Ficha anterior: sin la modalidad detallada)` : '';
+  }
+  const PASOS_ADHESION = ['Pendiente de aprobación', 'Enlace seguro enviado', 'Medio de pago adherido'];
+  const TEXTO_ADHESION = { pendiente_aprobacion: 'Pendiente de aprobación', listo_para_enviar: 'Ficha aprobada: falta enviar el enlace seguro', enlace_enviado: 'Enlace seguro enviado', adherido: 'Medio de pago adherido', no_corresponde: 'No corresponde: la Ficha no se aprobó' };
+  /**
+   * Adhesión del medio de pago (solo Génesis): «Pendiente de aprobación» → «Enlace seguro enviado» →
+   * «Medio de pago adherido». El enlace se envía recién con la Ficha Aprobada; no se mezcla con la Clave
+   * Fiscal de ARCA (Estado 4), que ya terminó.
+   */
+  function adhesionPago(f) {
+    if (!pagaCuota(f)) return { corresponde: false, estado: 'no_corresponde', texto: AVISO_SIN_CUOTA, modalidad: null, pasos: [], puedeEnviar: false, puedeAdherir: false };
+    const a = (f && f.adhesionPago) || {};
+    const aprobada = f.estado === 'aprobada';
+    const cerrada = !aprobada && !!(ESTADOS[f.estado] || {}).final;
+    const mp = modalidadPagoDe(f);
+    const estado = a.adheridoEn ? 'adherido' : a.enviadoEn ? 'enlace_enviado' : cerrada ? 'no_corresponde' : aprobada ? 'listo_para_enviar' : 'pendiente_aprobacion';
+    const paso = (i, hecho, actual, detalle = '') => ({ nombre: PASOS_ADHESION[i], estado: hecho ? 'hecho' : actual ? 'actual' : 'pendiente', detalle });
+    return {
+      corresponde: true, estado, texto: TEXTO_ADHESION[estado], modalidad: mp,
+      enviado: a.enviadoEn ? { en: a.enviadoEn, por: a.enviadoPor || null, canales: a.canales || [], envios: a.envios || 1, simulado: !!a.simulado } : null,
+      adherido: a.adheridoEn ? { en: a.adheridoEn, por: a.adheridoPor || null, simulado: !!a.simulado } : null,
+      puedeEnviar: aprobada && !!mp && !a.adheridoEn,
+      puedeAdherir: aprobada && !!a.enviadoEn && !a.adheridoEn,
+      pasos: cerrada ? [] : [paso(0, aprobada, !aprobada, aprobada ? 'Ficha aprobada' : 'Se habilita con el cierre definitivo'), paso(1, !!a.enviadoEn, aprobada && !a.enviadoEn), paso(2, !!a.adheridoEn, !!a.enviadoEn && !a.adheridoEn)]
+    };
+  }
+  /** Lo que recibe el afiliado (WhatsApp, email o la App). Nunca le pide los datos de la tarjeta ni el CBU por mensaje. */
+  function mensajeEnlacePago(f, { link = '[enlace seguro]', empresa } = {}) {
+    const mp = modalidadPagoDe(f);
+    const t = (f && f.titular) || {};
+    const emp = empresa || unidadDe(f).nombre;
+    return {
+      asunto: `Tu medio de pago · ${emp}`,
+      texto: `Hola, ${t.nombre || ''}. Tu afiliación a ${emp} fue aprobada. Para ${mp ? mp.accion : 'elegir tu medio de pago'}, entrá a este enlace seguro: ${link} (también lo tenés en la App). Nunca te vamos a pedir los datos de tu tarjeta ni tu CBU por WhatsApp, por teléfono ni por email.`
+    };
+  }
+  /**
+   * «Enviar enlace seguro» (Administración, con la Ficha Aprobada). Por ahora es una simulación: queda
+   * registrado quién y cuándo, y por qué canales saldría; todavía no hay una pasarela de pago conectada.
+   */
+  function enviarEnlacePago(f, quien, { ahora = new Date().toISOString(), empresa } = {}) {
+    if (!pagaCuota(f)) throw falla(409, `${AVISO_SIN_CUOTA}: no hay medio de pago para adherir.`);
+    if (f.estado !== 'aprobada') throw falla(409, 'El enlace seguro se envía recién cuando la Ficha está Aprobada.');
+    const mp = modalidadPagoDe(f);
+    if (!mp) throw falla(409, 'La Ficha no tiene la modalidad de pago elegida por el afiliado.');
+    const a = f.adhesionPago = f.adhesionPago || {};
+    if (a.adheridoEn) throw falla(409, 'El afiliado ya adhirió su medio de pago.');
+    const t = f.titular || {};
+    const canales = [t.celular ? 'whatsapp' : '', t.email ? 'email' : '', 'app'].filter(Boolean);
+    const reenvio = !!a.enviadoEn;
+    Object.assign(a, { modalidad: mp.id, enviadoEn: ahora, enviadoPor: quienDe(quien), canales, envios: (a.envios || 0) + 1, simulado: true });
+    return { reenvio, canales, mensaje: mensajeEnlacePago(f, { empresa }) };
+  }
+  /** «El afiliado adhirió su medio de pago» (simulado hasta conectar la pasarela, que lo va a avisar sola). */
+  function registrarAdhesion(f, quien, { ahora = new Date().toISOString() } = {}) {
+    if (!pagaCuota(f)) throw falla(409, `${AVISO_SIN_CUOTA}: no hay medio de pago para adherir.`);
+    const a = f.adhesionPago || {};
+    if (f.estado !== 'aprobada' || !a.enviadoEn) throw falla(409, 'Primero hay que enviar el enlace seguro al afiliado (con la Ficha Aprobada).');
+    if (a.adheridoEn) throw falla(409, 'El medio de pago ya está adherido.');
+    Object.assign(a, { adheridoEn: ahora, adheridoPor: quienDe(quien) });
+    return a;
+  }
+
   /* ---------- Validaciones de la Ficha ---------- */
   /**
    * Problemas que impiden enviarla a Auditoría, con la parte de la Ficha a la que tocan:
@@ -998,6 +1125,8 @@
     if (!String(t.celular || '').trim() && !String(t.email || '').trim()) add('titular', 'Cargá el celular o el email del titular: por ahí le llegan el contrato, la DDJJ y el QR de ARCA.');
     if (String(t.email || '').trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(t.email).trim())) add('titular', 'El email del titular no es válido.');
     if (!f.planId) add('unidad', 'Elegí el plan.');
+    // Génesis: la modalidad de pago que eligió el afiliado (solo la modalidad: nada de tarjetas ni CBU)
+    if (pagaCuota(f) && !modalidadPagoDe(f)) p.push({ parte: 'unidad', texto: 'Indicá la modalidad de pago elegida por el afiliado para la cuota.', falta: 'indicar la modalidad de pago de la cuota' });
     const vistos = new Map([[dniNorm(t.dni), 'el titular']]);
     (f.familiares || []).forEach((x, i) => {
       const quien = `del familiar ${i + 1}${x.nombre ? ` (${x.nombre})` : ''}`;
@@ -1015,6 +1144,9 @@
       // Plan Único y PMO: el aporte per cápita tiene que alcanzar el mínimo vigente
       const pa = problemaAporteMinimo(db, f);
       if (pa) add('laboral', pa);
+      // La obra social de origen, del padrón RNAS (de ahí salen los aportes)
+      const po = problemaObraSocial(f);
+      if (po) p.push({ parte: 'laboral', texto: po, falta: 'elegir la obra social actual del padrón RNAS' });
     }
     // La Clave Fiscal de ARCA ya no se pide en la carga: la pide Administración en el Estado 4
     estadoDdjj(f, { d: f.ddjj || {} }).faltan.forEach((x) => add('ddjj', `DDJJ: ${x}`));
@@ -1063,7 +1195,7 @@
       case 'borrador': {
         const p = problemasEnvio(db || {}, f, hoy || fechas.hoy()).filter((x) => x.parte !== 'siempre');
         const dato = p.find((x) => PARTE_FALTA[x.parte]);
-        if (dato) return `Falta ${PARTE_FALTA[dato.parte]}`;
+        if (dato) return `Falta ${dato.falta || PARTE_FALTA[dato.parte]}`;
         const docs = faltaSubir(f);
         if (docs) return docs;
         if (problemasEnvio(db || {}, f, hoy || fechas.hoy()).some((x) => x.parte === 'siempre')) return 'No se puede enviar: consultá con Auditoría';
@@ -1156,7 +1288,15 @@
       if (codem) {
         if (codem.cuil && dig(codem.cuil) !== dig(t.cuit)) add('critica', 'CODEM_CUIL', `El CUIL del CODEM (${codem.cuil}) no es el del titular.`, 'CODEM');
         if (codem.empleador_cuit && lab.cuitEmpleador && dig(codem.empleador_cuit) !== dig(lab.cuitEmpleador)) add('alerta', 'EMPLEADOR', `El empleador del CODEM (${codem.empleador_cuit}) no es el declarado (${lab.cuitEmpleador}).`, 'CODEM');
-        if (codem.obra_social_nombre && lab.obraSocialActual && !norm(codem.obra_social_nombre).includes(norm(lab.obraSocialActual).slice(0, 8))) add('alerta', 'OBRA_SOCIAL', `El CODEM dice obra social «${codem.obra_social_nombre}» y se declaró «${lab.obraSocialActual}».`, 'CODEM');
+        const os = obraSocialDe(f);
+        const codCodem = dig(codem.obra_social_codigo);
+        const leida = `${codCodem ? `${codCodem.padStart(6, '0')} ` : ''}${codem.obra_social_nombre ? `«${codem.obra_social_nombre}»` : ''}`.trim();
+        if (os.tipo === 'rnas' && codCodem.length >= 4 && codCodem.length <= 6) {
+          if (codCodem.padStart(6, '0') !== os.codigo) add('alerta', 'OBRA_SOCIAL', `El CODEM dice obra social ${leida} y se declaró ${os.texto}.`, 'CODEM');
+        } else if (codem.obra_social_nombre && os.texto) {
+          const l = norm(codem.obra_social_nombre);
+          if (![os.sigla, os.nombre].filter(Boolean).map(norm).some((d) => l.includes(d.slice(0, 8)) || d.includes(l.slice(0, 8)))) add('alerta', 'OBRA_SOCIAL', `El CODEM dice obra social ${leida} y se declaró ${os.texto}.`, 'CODEM');
+        }
         const enCodem = new Set((codem.grupo_familiar || []).map((x) => dniNorm(x.dni || dniDeCuit(x.cuil))));
         const sinCodem = (f.familiares || []).map((x) => dniNorm(x.dni)).filter((d) => d && !enCodem.has(d));
         if ((codem.grupo_familiar || []).length && sinCodem.length) add('alerta', 'GRUPO', `Familiares declarados que no figuran en el CODEM: ${sinCodem.join(', ')}.`, 'CODEM');
@@ -1366,6 +1506,10 @@
     // Cierre definitivo
     if (f.aprobadaEn) add({ id: 'cierre', etapa: '4. Cierre definitivo', texto: `Cierre definitivo aprobado por: ${nombrePor(f.aprobadaPor)}`, nombre: nombrePor(f.aprobadaPor), detalle: 'Alta en el padrón, credenciales y comisión', en: f.aprobadaEn, hash: f.hashCierre || '', hashTipo: f.hashCierre ? 'Ficha cerrada' : '', tono: 'verde' });
     else if (abierta) add({ id: 'cierre', etapa: '4. Cierre definitivo', texto: 'Falta el OK final de Administración (cierre definitivo)', pendiente: true });
+    // Medio de pago de la cuota (Génesis): enlace seguro y adhesión, con quién los hizo
+    const ap = pagaCuota(f) ? f.adhesionPago || {} : {};
+    if (ap.enviadoEn) add({ id: 'pago-enlace', etapa: 'Medio de pago', texto: `Enlace seguro de pago enviado por: ${nombrePor(ap.enviadoPor)}`, nombre: nombrePor(ap.enviadoPor), detalle: `${(modalidadPagoDe(f) || {}).nombre || 'Modalidad sin detalle'} · ${canalesTexto(ap.canales)}${ap.simulado ? ' (simulado)' : ''}`, en: ap.enviadoEn, tono: 'azul' });
+    if (ap.adheridoEn) add({ id: 'pago-adhesion', etapa: 'Medio de pago', texto: 'Medio de pago adherido por el afiliado', nombre: nombrePor(ap.adheridoPor), detalle: `${ap.simulado ? 'Simulado' : 'Registrado'} por: ${nombrePor(ap.adheridoPor)}`, en: ap.adheridoEn, tono: 'verde' });
     // Observaciones, rechazo, desistimiento y firmas reiniciadas
     tr.forEach((t, i) => {
       if (t.a === 'observada') add({ id: `obs-${i}`, etapa: 'Observada', texto: `Observada por: ${nombrePor(t.por)}`, nombre: nombrePor(t.por), detalle: t.detalle || '', en: t.en, tono: 'amarillo' });
@@ -1388,10 +1532,10 @@
     return {
       id, numero: `AF-${String(max + 1).padStart(6, '0')}`, nombre: t.nombre, apellido: t.apellido, sexo: t.sexo || '', dni: dniNorm(t.dni), cuit: dig(t.cuit), nacimiento: t.nacimiento || '', nacionalidad: t.nacionalidad || '',
       telefono: t.celular || t.telefono || '', email: t.email || '', domicilio: t.domicilio || '', localidad: t.localidad || '', provincia: t.provincia || '', codigoPostal: t.codigoPostal || '', pais: t.pais || PAIS_DEFECTO, planId: f.planId, alta: hoy, baja: '', motivoBaja: '', estado: 'activo',
-      medioPago: modalidadDe(f).bolsillo ? (f.medioPago || 'Débito automático') : 'Aportes', bonificacion: 0, cuotaFija: 0, capitas: 0,
+      medioPago: modalidadDe(f).bolsillo ? ((modalidadPagoDe(f) || {}).padron || f.medioPago || 'Débito automático') : 'Aportes', bonificacion: 0, cuotaFija: 0, capitas: 0,
       integrantes: (f.familiares || []).map((x, k) => ({ id: `${id}-m${k}`, nombre: nombreDe(x), vinculo: x.vinculo, dni: dniNorm(x.dni), nacimiento: x.nacimiento || '', edad: edadDe(x, hoy) })),
       unidad: unidadDe(f).id, modalidad: f.modalidad, registro: modalidadDe(f).registro, aportePerCapita: num((f.laboral || {}).aportePerCapita), cuitEmpleador: dig((f.laboral || {}).cuitEmpleador), fichaId: f.id, origen: 'ficha',
-      vendedorId: f.broker ? f.broker.id : null, obraSocialOrigen: modalidadDe(f).aportes ? ((f.laboral || {}).obraSocialActual || 'Derivación de aportes') : 'Sin derivación de aportes',
+      vendedorId: f.broker ? f.broker.id : null, obraSocialOrigen: modalidadDe(f).aportes ? (obraSocialDe(f).corto || 'Derivación de aportes') : 'Sin derivación de aportes',
       empresa: unidadDe(f).nombre, notas: `Alta por la Ficha ${f.numero}.`, creadoEn: new Date().toISOString()
     };
   }
@@ -1413,6 +1557,7 @@
     quienDe, avisoBroker, transicion, observar, reenviar, rechazar, brokerEditaDatos, SECCIONES_CORREGIBLES, SECCIONES_DATOS, arcaIniciada, observacionPosMedica, SIN_DATOS_POS_MEDICA, partesCambiadas, seccionYaNoHabilitada, opcionesCorreccion, normalizarPermisos, permisosObservacion, brokerPuedeCorregir, brokerCorrigeDocs, textoPermisos, textoCorrecciones, SIN_DATOS_HABILITADOS, SIN_DOC_HABILITADO, problemaIdentidadTitular, PERMISOS_SUGERIDOS, permisosSugeridos, fusionarCorreccion, habilitarCorrecciones, huellaPartes, marcarCorreccion, destinoReenvio, anularFirmas, MOTIVOS_OVERRIDE, validarOverride,
     SLA_HORAS, sla, demoradas, validarClaveArca, usaArca, estadoArca, ESTADOS_ARCA, solicitarClave, cargarClave, mensajeQrArca,
     estadoDdjj, ddjjVigente, diferenciasDdjj, limpiarDdjj, cruceDni, fechaLeida, lecturasDe, recalcular,
+    obraSocialDe, problemaObraSocial, MODALIDADES_PAGO, AVISO_SIN_CUOTA, NOTA_PAGO_SEGURO, pagaCuota, modalidadPagoPorId, modalidadPagoDe, limpiarModalidadPago, textoModalidadPago, PASOS_ADHESION, adhesionPago, mensajeEnlacePago, enviarEnlacePago, registrarAdhesion,
     APORTE_MINIMO_PMO, APORTE_MINIMO_PISO, MODALIDADES_PMO, esPmo, ROLES_APORTE_MINIMO, ajustaAporteMinimo, aporteMinimoPmo, nombrePmo, problemaAporteMinimo, leerPesos, validarAporteMinimo, fijarAporteMinimo,
     problemasEnvio, validarEnvio, ETAPAS, etapaDe, queFalta, faltaSubir, minuscula, checklistIngreso, GUION_TELEFONICA, canalesTexto, patologiasDeclaradas, preDictamen, DOC_VERSION, documentoFicha, hashFicha, textoFirma, hashEslabon, hashEvidencia, firmasDe, eslabon, verificarCadena,
     trazabilidad, afiliadoDesde, comisionDe, pesos

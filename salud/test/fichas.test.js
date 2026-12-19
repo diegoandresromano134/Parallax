@@ -652,7 +652,7 @@ test('datos de ejemplo: todas las Fichas tienen titular, DNI, CUIT, unidad, plan
     assert.ok(V.ESTADOS[f.estado], `${f.numero}: estado ${f.estado}`);
   });
   assert.ok(estados.size >= 10, 'cubre los estados del circuito');
-  assert.ok(!JSON.stringify(db.planes.concat(db.fichas)).match(/celsius|"mic"|MIC|Celsius/), 'sin los nombres anteriores');
+  assert.ok(!JSON.stringify(db.planes.concat(db.fichas)).match(/celsius|"mic"|\bMIC\b|Celsius/), 'sin los nombres anteriores (MIC como palabra: «GASTRONÓMICO» no cuenta)');
 });
 
 test('Fichas firmadas con el documento anterior (v2): siguen verificando al pedir, cargar y destruir la Clave Fiscal', () => {
@@ -740,7 +740,7 @@ function fichaCarga(o = {}) {
   const familiares = o.familiares || [{ id: 'fam1', nombre: 'Juan', apellido: 'Fernández', dni: '50123456', nacimiento: nac(8), vinculo: 'Hijo/a' }];
   const personas = { titular: { respuestas: respuestas(o.siTitular || {}) } };
   familiares.forEach((x) => { personas[x.id] = { respuestas: respuestas() }; });
-  const base = { unidad: 'care', modalidad: 'hibrido', planId: 'ph', laboral: { cuitEmpleador: cuit('30', '71234567'), aportePerCapita: 40000, obraSocialActual: 'OSDE' } };
+  const base = { unidad: 'care', modalidad: 'hibrido', planId: 'ph', modalidadPago: 'debito_credito', laboral: { cuitEmpleador: cuit('30', '71234567'), aportePerCapita: 40000, obraSocialActual: 'OSDE' } };
   const r = Object.assign(base, o, { titular, familiares, ddjj: { completada: true, personas } });
   delete r.siTitular;
   return r;
@@ -820,7 +820,7 @@ test('servidor: Híbrido de punta a punta con override y Clave Fiscal tardía, D
   assert.equal((await pedir(bro1, `/api/fichas/previos/${pf.data.previo.id}`)).data.previo.estadoLectura, 'sin_ia', 'sin IA configurada, lo dice (no queda «leyendo»)');
   assert.match((await pedir(bro2, '/api/fichas', { json: fichaCarga({ titular: { dni: '31222333', cuit: cuit('20', '31222333') }, previos: [pf.data.previo.id] }) })).data.error, /ya no está disponible/, 'nadie adjunta archivos de otro broker');
   // Alta: edad calculada (la tipeada no cuenta), sin Clave Fiscal (un cliente viejo que la manda se ignora) y el DNI adjunto
-  const c = await pedir(bro1, '/api/fichas', { json: fichaCarga({ siTitular: { cardio: 'Hipertensión controlada' }, titular: { edad: 40 }, arca: { autogestion: false, clave: 'ClaveFiscal2026' }, previos: [pf.data.previo.id, pd.data.previo.id] }) });
+  const c = await pedir(bro1, '/api/fichas', { json: fichaCarga({ siTitular: { cardio: 'Hipertensión controlada' }, titular: { edad: 40 }, arca: { autogestion: false, clave: 'ClaveFiscal2026' }, previos: [pf.data.previo.id, pd.data.previo.id], tarjeta: { numero: '4111111111111111', cvv: '123' }, cbu: '0170099220000067797370' }) });
   assert.equal(c.status, 201, JSON.stringify(c.data));
   const id = c.data.ficha.id;
   assert.equal(c.data.ficha.numero, 'FI-000001');
@@ -832,6 +832,14 @@ test('servidor: Híbrido de punta a punta con override y Clave Fiscal tardía, D
   assert.deepEqual([interna.titular.provincia, interna.titular.codigoPostal, interna.titular.pais], ['Ciudad Autónoma de Buenos Aires', 'C1406GLN', 'Argentina'], 'País «Argentina» por defecto');
   assert.equal(interna.arca, undefined, 'la Clave Fiscal no se pide en la carga');
   assert.ok(!JSON.stringify(_db()).includes('ClaveFiscal2026'));
+  // Medio de pago: solo la modalidad (ni tarjeta, ni código de seguridad, ni CBU); obra social: la del padrón RNAS
+  assert.ok(!/4111111111111111|0170099220000067797370/.test(JSON.stringify(_db())), 'el broker solo indica la modalidad: ni tarjeta ni CBU se guardan');
+  assert.equal(interna.modalidadPago, 'debito_credito');
+  assert.deepEqual([interna.laboral.rnas_tipo, interna.laboral.rnas_codigo, interna.laboral.rnas_sigla], ['rnas', '400800', 'OSDE'], 'el texto «OSDE» de un cliente anterior se normaliza al padrón');
+  const osMala = await pedir(bro1, `/api/fichas/${id}`, { method: 'PUT', json: fichaCarga({ laboral: { cuitEmpleador: cuit('30', '71234567'), aportePerCapita: 40000, rnas_tipo: 'rnas', rnas_codigo: '999999' } }) });
+  assert.deepEqual([osMala.status, /no está en el padrón RNAS/.test(osMala.data.error)], [400, true], 'un código que no está en el padrón no se acepta');
+  assert.equal(_db().fichas[0].laboral.rnas_codigo, '400800', 'y no se guardó nada');
+  assert.equal((await pedir(aud, `/api/fichas/${id}/enlace-pago`, { json: {} })).status, 409, 'el enlace de pago, recién con la Ficha Aprobada');
   assert.equal(V.estadoArca(c.data.ficha), 'no_solicitada', 'el bloque de la Clave Fiscal todavía no se muestra');
   assert.equal((await pedir(com, '/api/fichas', { json: fichaCarga() })).status, 403, 'Comercial ve el embudo pero no carga Fichas');
   const sinDocs = await pedir(bro1, `/api/fichas/${id}/enviar`, { json: {} });
@@ -1102,6 +1110,21 @@ test('servidor: Híbrido de punta a punta con override y Clave Fiscal tardía, D
   assert.equal(fila(traz, 'cierre').texto, 'Cierre definitivo aprobado por: Auditora Mañana');
   assert.equal(fila(traz, 'cierre').hash, _db().fichas[0].hashCierre);
   assert.ok(traz.filter((x) => !x.pendiente && x.id !== 'clave-purga').every((x) => x.en && x.nombre), 'cada paso con nombre y fecha');
+  // Medio de pago (Génesis): con la Ficha Aprobada, Administración envía el enlace seguro (simulado); no toca ARCA
+  const arcaAntes = JSON.stringify(_db().fichas[0].arca);
+  assert.equal((await pedir(bro1, `/api/fichas/${id}/enlace-pago`, { json: {} })).status, 403, 'el broker no lo envía');
+  assert.equal((await pedir(aud, `/api/fichas/${id}/adhesion-pago`, { json: {} })).status, 409, 'primero el enlace');
+  const ep = await pedir(aud, `/api/fichas/${id}/enlace-pago`, { json: {} });
+  assert.equal(ep.status, 200, JSON.stringify(ep.data));
+  assert.deepEqual([ep.data.simulado, ep.data.canales, V.adhesionPago(ep.data.ficha).estado], [true, ['whatsapp', 'email', 'app'], 'enlace_enviado']);
+  assert.match(ep.data.mensaje.texto, /Nunca te vamos a pedir los datos de tu tarjeta ni tu CBU/);
+  assert.equal(JSON.stringify(_db().fichas[0].arca), arcaAntes, 'no toca la Clave Fiscal ni el QR de ARCA');
+  assert.equal(V.adhesionPago((await pedir(aud, `/api/fichas/${id}/adhesion-pago`, { json: {} })).data.ficha).estado, 'adherido');
+  assert.equal((await pedir(aud, `/api/fichas/${id}/enlace-pago`, { json: {} })).status, 409, 'ya adherido');
+  const trazPago = (await pedir(aud, `/api/fichas/${id}`)).data.trazabilidad;
+  assert.equal(fila(trazPago, 'pago-enlace').texto, 'Enlace seguro de pago enviado por: Auditora Mañana');
+  const pagoBroker = (await pedir(bro1, '/api/datos')).data.fichas.find((x) => x.id === id);
+  assert.deepEqual([V.adhesionPago(pagoBroker).estado, JSON.stringify(pagoBroker.adhesionPago).includes('Auditora')], ['adherido', false], 'el broker ve el paso, no quién del equipo');
 
   // 10. Rechazada (rojo): motivo del catálogo; el CUIT y los DNI del grupo pasan a la lista negra, para siempre
   const otra = fichaCarga({ modalidad: 'directo', planId: 'pd', titular: { nombre: 'Pedro', apellido: 'Falso', dni: '28999888', cuit: cuit('20', '28999888'), nacimiento: nac(40), email: 'p@example.com', celular: '' }, familiares: [{ id: 'fam1', nombre: 'Ana', apellido: 'Falso', dni: '41222333', nacimiento: nac(38), vinculo: 'Cónyuge' }], laboral: {} });
@@ -1210,6 +1233,7 @@ test('servidor: Híbrido de punta a punta con override y Clave Fiscal tardía, D
   assert.equal((await pedir(aud, `/api/fichas/${id4}/firmar`, { json: { pin: '246810' } })).data.ficha.estado, 'firma_medico');
   assert.equal((await pedir(med, `/api/fichas/${id4}/firmar`, { json: { pin: '135790', dictamen: 'apto' } })).data.ficha.estado, 'por_aprobar', 'el QR ya salió: sigue al cierre');
   assert.equal((await pedir(aud, `/api/fichas/${id4}/aprobar`, { json: {} })).data.ficha.estado, 'aprobada');
+  assert.match((await pedir(aud, `/api/fichas/${id4}/enlace-pago`, { json: {} })).data.error, /Plan cubierto 100% por aportes de ley \(sin cuota de bolsillo\)/, 'el Plan Único no tiene medio de pago');
   const traz4 = (await pedir(aud, `/api/fichas/${id4}`)).data.trazabilidad;
   assert.equal(fila(traz4, 'telefonica').texto, 'Videollamada aportada por el broker (Broker Uno)');
   assert.match(fila(traz4, 'telefonica').detalle, /^Auditada por: Auditora Mañana/);

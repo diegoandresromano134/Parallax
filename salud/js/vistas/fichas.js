@@ -32,6 +32,7 @@
   const { ui, icon } = SALUD;
   const { datos, h } = SALUD;
   const V = SALUD.ventas;
+  const R = SALUD.rnas;
   const esc = h.esc;
   const svc = () => SALUD.fichasServicio;
   const M = () => SALUD.modelo;
@@ -264,12 +265,13 @@
   const vacia = () => ({
     unidad: 'care', modalidad: 'hibrido', planId: '',
     titular: { nombre: '', apellido: '', dni: '', cuit: '', nacimiento: '', edad: '', nacionalidad: 'Argentina', sexo: '', email: '', celular: '', domicilio: '', localidad: '', provincia: '', codigoPostal: '', pais: V.PAIS_DEFECTO },
-    familiares: [], laboral: { cuitEmpleador: '', razonSocialEmpleador: '', aportePerCapita: '', obraSocialActual: '' },
-    ddjj: { completada: false, observaciones: '', personas: { titular: { respuestas: {} } } }, medioPago: 'Débito automático'
+    familiares: [], laboral: { cuitEmpleador: '', razonSocialEmpleador: '', aportePerCapita: '', rnas_tipo: '', rnas_codigo: '', rnas_sigla: '', rnas_nombre: '', obraSocialActual: '' },
+    ddjj: { completada: false, observaciones: '', personas: { titular: { respuestas: {} } } }, modalidadPago: ''
   });
+  const CAMPOS_LABORAL = ['cuitEmpleador', 'razonSocialEmpleador', 'aportePerCapita', 'rnas_tipo', 'rnas_codigo', 'rnas_sigla', 'rnas_nombre', 'obraSocialActual'];
   /** Lo editable de una Ficha guardada (sin la DDJJ firmada ni la Clave Fiscal). La edad siempre sale de la fecha de nacimiento. */
   function copia(f) {
-    const x = JSON.parse(JSON.stringify({ unidad: V.unidadDe(f).id, modalidad: f.modalidad, planId: f.planId, titular: f.titular || {}, familiares: f.familiares || [], laboral: f.laboral || {}, ddjj: f.ddjj || {}, medioPago: f.medioPago || '' }));
+    const x = JSON.parse(JSON.stringify({ unidad: V.unidadDe(f).id, modalidad: f.modalidad, planId: f.planId, titular: f.titular || {}, familiares: f.familiares || [], laboral: f.laboral || {}, ddjj: f.ddjj || {}, modalidadPago: f.modalidadPago || '' }));
     delete x.ddjj.afiliado;
     x.ddjj.personas = x.ddjj.personas || {};
     const t = x.titular;
@@ -277,7 +279,12 @@
     if (!t.pais) t.pais = V.PAIS_DEFECTO;
     t.edad = V.edadGuardada(t.nacimiento, h.hoy());
     x.familiares.forEach((p) => { p.nacimiento = p.nacimiento || ''; p.edad = V.edadGuardada(p.nacimiento, h.hoy()); });
-    ['cuitEmpleador', 'razonSocialEmpleador', 'aportePerCapita', 'obraSocialActual'].forEach((k) => { if (x.laboral[k] == null) x.laboral[k] = ''; });
+    CAMPOS_LABORAL.forEach((k) => { if (x.laboral[k] == null) x.laboral[k] = ''; });
+    // Ficha anterior con la obra social en texto libre: si coincide con el padrón, ya aparece elegida (así se guarda)
+    if (!x.laboral.rnas_tipo && x.laboral.obraSocialActual) {
+      const r = R.seleccion({ obraSocialActual: x.laboral.obraSocialActual });
+      if (r.valor && r.valor.rnas_tipo) Object.assign(x.laboral, r.valor, { obraSocialActual: '' });
+    }
     return x;
   }
   const idCampo = (ruta) => `fi-${ruta.replace(/\./g, '-')}`;
@@ -344,15 +351,35 @@
     const eleccion = ed ? `
       <div class="fi-unidades" role="radiogroup" aria-label="Unidad de negocio">${Object.values(V.UNIDADES).map((u) => `<label class="fi-unidad${e.unidad === u.id ? ' is-on' : ''}"><input type="radio" name="fi-unidad" value="${u.id}" data-change="unidad"${e.unidad === u.id ? ' checked' : ''}><strong>${esc(u.nombre)}</strong><small>${u.modalidades.map((x) => esc(x === 'pmo' ? 'Contrato PMO' : V.MODALIDADES[x].corto)).join(' · ')}</small></label>`).join('')}</div>
       <div class="fi-modalidades${un.modalidades.length === 1 ? ' is-una' : ''}" role="radiogroup" aria-label="Plan de ${esc(un.nombre)}">${un.modalidades.map((id) => V.MODALIDADES[id]).map((x) => `<label class="fi-modalidad${e.modalidad === x.id ? ' is-on' : ''}"><input type="radio" name="fi-mod" value="${x.id}" data-change="modalidad"${e.modalidad === x.id ? ' checked' : ''}><strong>${esc(x.id === 'pmo' ? `Contrato PMO · ${un.nombre}` : x.corto)}</strong><span>${esc(x.descripcion)}</span><small>${esc(x.registro)} · ${[x.llamada ? 'Auditoría telefónica' : 'Sin llamada', x.contrato ? 'Contrato y DDJJ' : 'Sin contrato comercial', x.traspaso ? 'QR de ARCA' : 'Sin QR'].join(' · ')}</small>${V.MODALIDADES_PMO.includes(x.id) ? `<em class="fi-minimo-pmo">Aporte mínimo: ${V.pesos(V.aporteMinimoPmo(datos.db).monto)} por cápita</em>` : ''}</label>`).join('')}</div>
-      <div class="grid grid-2 mt">${campo(st, 'planId', 'Plan', { opciones: [{ value: '', label: planes.length ? 'Elegí el plan' : 'No hay planes cargados para esta opción' }].concat(planes.map((p) => ({ value: p.id, label: p.nombre }))) })}${m.bolsillo ? campo(st, 'medioPago', 'Medio de pago de la cuota', { opciones: ['Débito automático', 'Tarjeta de crédito', 'Transferencia'] }) : ''}</div>`
-      : `<dl class="fi-eleccion"><div><dt>Unidad de negocio</dt><dd>${esc(un.nombre)}</dd></div><div><dt>Plan</dt><dd>${esc(m.id === 'pmo' ? `Contrato PMO · ${un.nombre}` : m.corto)}<span class="sub-line">${esc(m.registro)} · ${plan ? esc(plan.nombre) : '<span class="neg">sin plan elegido</span>'}</span></dd></div>${m.bolsillo ? `<div><dt>Medio de pago</dt><dd>${esc(e.medioPago || '—')}</dd></div>` : ''}</dl>`;
+      <div class="grid grid-2 mt">${campo(st, 'planId', 'Plan', { opciones: [{ value: '', label: planes.length ? 'Elegí el plan' : 'No hay planes cargados para esta opción' }].concat(planes.map((p) => ({ value: p.id, label: p.nombre }))) })}</div>`
+      : `<dl class="fi-eleccion"><div><dt>Unidad de negocio</dt><dd>${esc(un.nombre)}</dd></div><div><dt>Plan</dt><dd>${esc(m.id === 'pmo' ? `Contrato PMO · ${un.nombre}` : m.corto)}<span class="sub-line">${esc(m.registro)} · ${plan ? esc(plan.nombre) : '<span class="neg">sin plan elegido</span>'}</span></dd></div></dl>`;
     return seccion(st, f, 'unidad', { n, ic: 'shield', cuerpo: `${eleccion}
       <p class="fi-recorrido">${icon('arrow-right', 'i-sm')} <span><strong>Recorrido:</strong> 1. Revisión administrativa → 2. ${esc(V.nombreEnrutamiento(e))} → 3. Auditoría médica / Gerencia → 4. ${m.traspaso ? 'Clave Fiscal (la pide Administración), QR de ARCA y cierre' : 'Cierre (sin QR de ARCA)'}<br><strong>Contrato:</strong> ${pl ? esc(pl.titulo) : 'sin contrato comercial (solo aportes)'}</span></p>
       <div class="fi-cotizacion">${cot.detalle.map((d) => `<div><span>${esc(d.vinculo)} · ${esc(d.nombre || '—')}${d.edad != null && d.edad !== '' ? ` · ${d.edad} años` : ''}</span><strong>${plata(d.precio)}</strong></div>`).join('')}
         <div class="fi-cot-total"><span>Valor del plan (${cap(cot.capitas)})</span><strong>${plata(cot.precio)}</strong></div>
         ${m.aportes ? `<div><span>Aportes de ley (RENAS)</span><strong>− ${plata(cot.aportes)}</strong></div>` : ''}
         <div class="fi-cot-bolsillo"><span>Cuota de bolsillo</span><strong>${plata(cot.bolsillo)}</strong></div>
-        ${cot.avisos.map((a) => `<p class="small muted fi-linea">${icon('info', 'i-sm')} ${esc(a)}</p>`).join('')}</div>` });
+        ${cot.avisos.map((a) => `<p class="small muted fi-linea">${icon('info', 'i-sm')} ${esc(a)}</p>`).join('')}</div>
+      ${bloquePago(st, f, !ed)}` });
+  }
+  /**
+   * «Medio de pago de la cuota». Plan Único de Care Salud y PMO de Celius y MyC: sin cuota (todo con aportes).
+   * Génesis Híbrido y Directo: el broker indica solo la modalidad que eligió el afiliado (obligatoria). Nunca
+   * números de tarjeta, códigos de seguridad ni CBU: el afiliado adhiere su medio de pago con un enlace seguro
+   * recién cuando la Ficha queda Aprobada.
+   */
+  function bloquePago(st, f, ro) {
+    const e = st.edit;
+    const titulo = `<h3 class="fi-subtitulo">${icon('wallet', 'i-sm')} Medio de pago de la cuota</h3>`;
+    if (!V.pagaCuota(e)) return `<div class="fi-pago">${titulo}<p class="fi-pago-aviso">${icon('check-circle', 'i-sm')} <span>${esc(V.AVISO_SIN_CUOTA)}</span></p></div>`;
+    const mp = V.modalidadPagoPorId(e.modalidadPago);
+    const etiqueta = 'Modalidad de pago elegida por el afiliado';
+    // Ficha anterior: tenía un medio de pago suelto, sin la modalidad detallada
+    const anterior = !mp && f && f.medioPago ? `Ficha anterior: «${f.medioPago}», sin la modalidad detallada.` : '';
+    const control = ro
+      ? `<div class="field is-ro"><span class="label">${esc(etiqueta)}</span><span class="fi-valor${mp ? '' : ' is-vacio'}">${mp ? esc(mp.nombre) : '<span class="neg">Sin indicar: es obligatoria para enviarla</span>'}</span>${anterior ? `<span class="hint">${esc(anterior)}</span>` : ''}</div>`
+      : campo(st, 'modalidadPago', etiqueta, { opciones: [{ value: '', label: 'Elegí la modalidad' }].concat(V.MODALIDADES_PAGO.map((x) => ({ value: x.id, label: x.nombre }))), attrs: 'required aria-required="true"', ayuda: mp ? '' : esc(['Obligatoria en los planes Génesis.', anterior].filter(Boolean).join(' ')) });
+    return `<div class="fi-pago">${titulo}<div class="grid grid-2">${control}</div><p class="fi-pago-nota">${icon('lock', 'i-sm')} <span>${esc(V.NOTA_PAGO_SEGURO)}</span></p></div>`;
   }
   function seccionTitular(st, f, n) {
     const t = st.edit.titular;
@@ -407,11 +434,46 @@
     else if (care && f && f.estado === 'borrador' && !st.seccion) salida = `<div class="fi-alerta-botones"><button class="btn btn-sm" type="button" data-action="seccion-editar" data-s="unidad">${icon('edit', 'i-sm')} Cambiar el plan</button></div>`;
     return `${regla}<div class="fi-alerta is-rojo fi-alerta-minimo" role="alert">${icon('alert', 'i-sm')}<div><strong>No alcanza el aporte mínimo exigido.</strong> ${esc(problema)}${salida}</div></div>`;
   }
+  /** La obra social elegida, como se muestra: «[Código RNAS] · [Sigla] — [Nombre completo]». */
+  function textoOs(os) {
+    if (os.tipo === 'particular') return `<strong>${esc(os.texto)}</strong>`;
+    if (os.tipo === 'fuera') return `<strong>${esc(os.sigla || os.nombre)}</strong>${os.sigla ? ` — ${esc(os.nombre)}` : ''} <span class="fi-chip is-amarillo">sin código RNAS</span>`;
+    if (os.tipo === 'texto') return `${esc(os.texto)} <span class="fi-chip is-amarillo">texto de una Ficha anterior</span>`;
+    return `<span class="mono">${esc(os.codigo)}</span>${os.sigla ? ` · <strong>${esc(os.sigla)}</strong>` : ''} — ${esc(os.nombre)}`;
+  }
+  /** Los resultados del buscador (hasta 8), con el mismo formato. */
+  function opcionesOs(lista, activa, aportes) {
+    return lista.map((e, i) => `<li role="option" id="fi-os-op-${i}" class="fi-os-op${i === activa ? ' is-activa' : ''}" aria-selected="${i === activa}" data-i="${i}">${e.tipo === 'rnas'
+      ? `<span class="mono">${esc(e.codigo)}</span>${e.sigla ? ` · <strong>${esc(e.sigla)}</strong>` : ''} — ${esc(e.nombre)}`
+      : `<strong>${esc(e.sigla)}</strong> — ${esc(e.nombre)} <span class="fi-chip is-amarillo">${aportes ? 'sin código RNAS: no traspasa aportes' : 'sin código RNAS'}</span>`}</li>`).join('');
+  }
+  /**
+   * «Obra social actual»: buscador del padrón RNAS (por código, sigla o cualquier palabra del nombre, sin
+   * distinguir mayúsculas ni tildes). Se guarda normalizada (rnas_codigo, rnas_sigla y rnas_nombre, del
+   * catálogo). Obligatoria con traspaso de aportes; en el Génesis Directo, opcional y con «Sin obra social / Particular».
+   */
+  function campoObraSocial(st, f, { ro, requerida }) {
+    const os = V.obraSocialDe(st.edit);
+    const etiqueta = `Obra social actual (padrón RNAS)${requerida ? '' : ' · opcional'}`;
+    const problema = os.tipo ? V.problemaObraSocial(virtual(st, f)) : '';
+    if (ro) {
+      return `<div class="field is-ro fi-ancho"><span class="label">${esc(etiqueta)}</span><span class="fi-valor${os.tipo ? '' : ' is-vacio'}">${os.tipo ? textoOs(os) : requerida ? '<span class="neg">Sin elegir: es obligatoria para enviarla</span>' : '—'}</span>${problema ? `<span class="hint neg">${esc(problema)}</span>` : ''}</div>`;
+    }
+    const buscando = !os.tipo || !!st.osBuscando;
+    const ayuda = problema || (!buscando ? '' : st.osBuscando && os.tipo ? 'Elegí otra del padrón, o tocá Escape para dejar la que estaba.' : requerida ? 'Obligatoria: de esta obra social salen los aportes que se traspasan.' : 'Opcional en el Génesis Directo.');
+    const buscador = `<div class="fi-os-combo"><input class="input" id="fi-os-q" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="fi-os-lista" aria-labelledby="fi-os-label" aria-describedby="fi-os-ayuda" autocomplete="off" spellcheck="false" placeholder="Código RNAS, sigla o nombre (ej.: 126205, OSECAC, comercio)" value="${esc(st.osQ || '')}"${requerida ? ' aria-required="true"' : ''}><ul class="fi-os-lista" id="fi-os-lista" role="listbox" aria-labelledby="fi-os-label" hidden></ul><span class="sr-only" id="fi-os-estado" aria-live="polite"></span></div>${requerida || os.tipo === 'particular' ? '' : `<div class="fi-os-rapida"><button class="btn btn-xs" type="button" data-action="os-particular">${icon('user', 'i-sm')} Sin obra social / Particular</button></div>`}`;
+    const elegida = `<div class="fi-os-elegida${problema ? ' is-mal' : ''}"><span class="fi-os-texto">${textoOs(os)}</span><span class="fi-os-botones"><button class="btn btn-xs" type="button" id="fi-os-cambiar" data-action="os-cambiar">${icon('search', 'i-sm')} Cambiar</button>${requerida ? '' : `<button class="btn btn-xs btn-ghost" type="button" data-action="os-quitar">${icon('x', 'i-sm')} Quitar</button>`}</span></div>`;
+    return `<div class="field fi-ancho fi-os"><span class="label" id="fi-os-label">${esc(etiqueta)}</span>${buscando ? buscador : elegida}<span class="hint${problema ? ' neg' : ''}" id="fi-os-ayuda">${esc(ayuda)}</span></div>`;
+  }
   function seccionLaboral(st, f, n) {
     const l = st.edit.laboral;
     const ro = !editable(st, f, 'laboral');
+    const m = V.modalidadDe(st.edit);
     const mal = !!(l.cuitEmpleador && !V.cuitValido(l.cuitEmpleador));
-    return seccion(st, f, 'laboral', { n, ic: 'briefcase', cuerpo: `${avisoAporteMinimo(st, f)}<div class="grid grid-2">${campo(st, 'laboral.cuitEmpleador', 'CUIT del empleador', { ro, inputmode: 'numeric', mostrar: (v) => V.formatoCuit(v) || v || '', ayuda: mal ? 'El CUIT no es válido.' : '', mal })}${campo(st, 'laboral.razonSocialEmpleador', 'Razón social del empleador', { ro })}${campo(st, 'laboral.aportePerCapita', 'Aporte per cápita ($)', { ro, tipo: 'number', mostrar: (v) => (v === '' || v == null ? '' : plata(v)), ayuda: ro ? '' : 'Por integrante. Auditoría lo cruza con la sábana de aportes.' })}${campo(st, 'laboral.obraSocialActual', 'Obra social actual', { ro })}</div>` });
+    const os = campoObraSocial(st, f, { ro, requerida: m.aportes });
+    // Génesis Directo: sin traspaso de aportes, solo la obra social actual (opcional)
+    if (!m.aportes) return seccion(st, f, 'laboral', { n, ic: 'briefcase', cuerpo: `<p class="small muted fi-linea">${icon('info', 'i-sm')} <span>En el ${esc(m.corto)} no hay traspaso de aportes: no se piden el empleador ni el aporte, y la obra social actual es opcional.</span></p><div class="grid grid-2">${os}</div>` });
+    return seccion(st, f, 'laboral', { n, ic: 'briefcase', cuerpo: `${avisoAporteMinimo(st, f)}<div class="grid grid-2">${campo(st, 'laboral.cuitEmpleador', 'CUIT del empleador', { ro, inputmode: 'numeric', mostrar: (v) => V.formatoCuit(v) || v || '', ayuda: mal ? 'El CUIT no es válido.' : '', mal })}${campo(st, 'laboral.razonSocialEmpleador', 'Razón social del empleador', { ro })}${campo(st, 'laboral.aportePerCapita', 'Aporte per cápita ($)', { ro, tipo: 'number', mostrar: (v) => (v === '' || v == null ? '' : plata(v)), ayuda: ro ? '' : 'Por integrante. Auditoría lo cruza con la sábana de aportes.' })}${os}</div>` });
   }
   function seccionGrupo(st, f, n) {
     const fam = st.edit.familiares;
@@ -520,7 +582,7 @@
     const nU = sec();
     const nT = sec();
     const nD = sec();
-    const nL = m.aportes ? sec() : 0;
+    const nL = sec();
     const nG = sec();
     const nJ = sec();
     const nDoc = sec();
@@ -534,7 +596,7 @@
       ${seccionUnidad(st, f, nU)}
       ${seccionTitular(st, f, nT)}
       ${seccionDni(st, f, nD)}
-      ${m.aportes ? seccionLaboral(st, f, nL) : ''}
+      ${seccionLaboral(st, f, nL)}
       ${seccionGrupo(st, f, nG)}
       ${seccionDdjj(st, f, nJ)}
       ${seccionDocs(st, f, nDoc, nD)}
@@ -555,6 +617,7 @@
     const pl = V.plantillaContrato(f, datos.db);
     const t = f.titular || {};
     const lab = f.laboral || {};
+    const os = V.obraSocialDe(f);
     const fam = f.familiares || [];
     const hoy = h.hoy();
     // La edad sale de la fecha de nacimiento (las Fichas viejas sin fecha muestran la que se guardó)
@@ -566,7 +629,9 @@
       <dt>Domicilio</dt><dd>${esc(V.domicilioTexto(t) || '—')}</dd>
       <dt>Contacto</dt><dd>${esc([t.celular, t.email].filter(Boolean).join(' · ') || '—')}</dd>
       <dt>Grupo familiar</dt><dd>${cap(1 + fam.length)}${fam.map((x) => `<span class="sub-line">${esc(x.vinculo)}: ${esc(nombre(x))} · DNI ${esc(x.dni || '—')}${x.nacimiento ? ` · nació el ${esc(h.fecha(x.nacimiento))}` : ''}${edadP(x) === '' ? '' : ` · ${esc(edadTexto(edadP(x)))}`}</span>`).join('')}</dd>
-      ${m.aportes ? `<dt>Laborales</dt><dd>Empleador ${esc(V.formatoCuit(lab.cuitEmpleador) || '—')}${lab.razonSocialEmpleador ? ` · ${esc(lab.razonSocialEmpleador)}` : ''}<span class="sub-line">Aporte per cápita ${plata(lab.aportePerCapita)}${lab.obraSocialActual ? ` · viene de ${esc(lab.obraSocialActual)}` : ''}</span></dd>` : ''}
+      ${m.aportes ? `<dt>Laborales</dt><dd>Empleador ${esc(V.formatoCuit(lab.cuitEmpleador) || '—')}${lab.razonSocialEmpleador ? ` · ${esc(lab.razonSocialEmpleador)}` : ''}<span class="sub-line">Aporte per cápita ${plata(lab.aportePerCapita)}</span></dd>` : ''}
+      <dt>Obra social actual</dt><dd>${os.tipo ? esc(os.texto) : m.aportes ? '<span class="neg">Sin elegir</span>' : 'Sin indicar (opcional en el Génesis Directo)'}</dd>
+      <dt>Medio de pago</dt><dd>${V.pagaCuota(f) ? `${esc((V.modalidadPagoDe(f) || {}).nombre || V.textoModalidadPago(f) || 'Sin indicar')}<span class="sub-line">${esc(V.adhesionPago(f).texto)}</span>` : esc(V.AVISO_SIN_CUOTA)}</dd>
       <dt>Cotización</dt><dd>${plata(cot.precio)}${m.aportes ? ` − aportes ${plata(cot.aportes)}` : ''} = <strong>${plata(cot.bolsillo)}</strong> de bolsillo</dd>
       ${V.usaArca(f) ? `<dt>Clave Fiscal (ARCA)</dt><dd>${arcaTexto(f, interno)}</dd>` : ''}</dl>` });
   }
@@ -1012,6 +1077,26 @@
     const corto = (x) => (x ? `${x.slice(0, 10)}…${x.slice(-6)}` : '');
     return h.tarjeta({ titulo: 'Trazabilidad del legajo', ic: 'user-check', sub: 'Cada paso con el nombre y apellido de quien lo hizo, la fecha, la hora y el hash.', cuerpo: `<ol class="fi-traza">${filas.map((x) => `<li class="is-${esc(x.tono || 'gris')}${x.pendiente ? ' is-pendiente' : ''}"><span class="fi-traza-etapa">${esc(x.etapa)}</span><strong class="fi-traza-texto">${esc(x.texto)}</strong>${x.detalle ? `<span class="sub-line">${esc(x.detalle)}</span>` : ''}${x.en ? `<span class="sub-line">${icon('clock', 'i-sm')} ${fechaHora(x.en)}</span>` : ''}${x.hash ? `<span class="sub-line mono" title="${esc(x.hash)}">${esc(x.hashTipo || 'Hash')}: ${esc(corto(x.hash))}</span>` : ''}</li>`).join('')}</ol>` });
   }
+  /**
+   * Medio de pago de la cuota (solo Génesis): la modalidad que eligió el afiliado y la adhesión
+   * («Pendiente de aprobación» → «Enlace seguro enviado» → «Medio de pago adherido»). El enlace sale recién
+   * con la Ficha Aprobada y no se mezcla con la Clave Fiscal ni el QR de ARCA. Simulado: no hay pasarela conectada.
+   */
+  function tarjetaPago(f) {
+    if (!V.pagaCuota(f)) return '';
+    const ad = V.adhesionPago(f);
+    const mp = ad.modalidad;
+    const IC = { hecho: 'check-circle', actual: 'clock', pendiente: 'dots' };
+    const pasos = ad.pasos.length ? `<ol class="fi-pago-pasos">${ad.pasos.map((p) => `<li class="is-${p.estado}">${icon(IC[p.estado], 'i-sm')}<span>${esc(p.nombre)}${p.detalle ? `<small>${esc(p.detalle)}</small>` : ''}</span></li>`).join('')}</ol>` : '';
+    const env = ad.enviado ? `<p class="small fi-linea">${icon('send', 'i-sm')} <span>Enlace seguro enviado por <strong>${esc((ad.enviado.por || {}).nombre || '—')}</strong> el ${fechaHora(ad.enviado.en)} · ${esc(V.canalesTexto(ad.enviado.canales))}${ad.enviado.envios > 1 ? ` · ${ad.enviado.envios} envíos` : ''}${ad.enviado.simulado ? ' (simulado)' : ''}</span></p>` : '';
+    const adh = ad.adherido ? `<p class="small fi-linea">${icon('check-circle', 'i-sm')} <span>Medio de pago adherido · registrado por <strong>${esc((ad.adherido.por || {}).nombre || '—')}</strong> el ${fechaHora(ad.adherido.en)}${ad.adherido.simulado ? ' (simulado)' : ''}</span></p>` : '';
+    const botones = audita() && ad.estado !== 'no_corresponde' && !ad.adherido ? `<div class="fi-acciones mt-sm">
+        <button class="btn btn-sm${ad.enviado ? '' : ' btn-primary'}" data-action="pago-enlace"${ad.puedeEnviar ? '' : ' disabled'}>${icon('send', 'i-sm')} ${ad.enviado ? 'Reenviar el enlace seguro (simulado)' : 'Enviar enlace seguro al afiliado (simulado)'}</button>
+        ${ad.enviado ? `<button class="btn btn-sm btn-primary" data-action="pago-adhesion"${ad.puedeAdherir ? '' : ' disabled'}>${icon('check', 'i-sm')} Simular la adhesión del afiliado</button>` : ''}
+      </div>${ad.puedeEnviar ? '' : `<p class="small muted fi-linea">${icon('lock', 'i-sm')} <span>${mp ? 'El botón se habilita cuando la Ficha llega a «Aprobada».' : 'Falta la modalidad de pago elegida por el afiliado.'}</span></p>`}` : '';
+    return h.tarjeta({ titulo: 'Medio de pago de la cuota', ic: 'wallet', sub: 'Solo la modalidad: acá nunca se cargan números de tarjeta, códigos de seguridad ni CBU.', cuerpo: `<dl class="kv"><dt>Modalidad elegida por el afiliado</dt><dd>${mp ? esc(mp.nombre) : `<span class="neg">${esc(V.textoModalidadPago(f) || 'Sin indicar')}</span>`}</dd><dt>Adhesión</dt><dd><strong>${esc(ad.texto)}</strong></dd></dl>${pasos}${env}${adh}${botones}
+      <p class="small muted mt-sm">Simulado: todavía no hay una pasarela de pago conectada, así que no sale ningún mensaje. Queda registrado quién lo envió, cuándo y por qué canales saldría.</p>` });
+  }
   function fichaInterna(st, f) {
     const s = slaDe(f);
     return `${volver('Bandeja')}
@@ -1019,7 +1104,7 @@
       ${s && (s.vencida || s.porVencer) ? `<div class="fi-alerta is-${s.vencida ? 'rojo' : 'amarillo'} mb">${icon('clock-alert', 'i-sm')}<div><strong>${s.vencida ? 'Demorada' : 'Por vencer'}:</strong> ${horasTxt(s.transcurridas)} en «${esc(V.etapaDe(f).nombre)}» · ${esc(estadoDe(f.estado).nombre)} (plazo ${s.horas} h). Responsable: ${esc(s.responsable)}.</div></div>` : ''}
       ${stepper(f)}
       <div class="fi-columnas">
-        <div class="grid">${acciones(st, f)}${tarjetaPreDictamen(f)}${tarjetaDdjj(f)}${tarjetaDatos(f, { interno: true })}</div>
+        <div class="grid">${acciones(st, f)}${f.estado === 'aprobada' ? tarjetaPago(f) : ''}${tarjetaPreDictamen(f)}${tarjetaDdjj(f)}${tarjetaDatos(f, { interno: true })}${f.estado === 'aprobada' ? '' : tarjetaPago(f)}</div>
         <div class="grid">${trazabilidadCard(f)}${cadenaFirmas(st, f)}${h.tarjeta({ titulo: 'DNI del titular', ic: 'id-card', sub: 'Tocá el DNI para girarlo.', cuerpo: `${visorDni(st, f, null)}${tablaCruce(cruceVivo(null, f), { broker: false })}` })}
           ${documentos(st, f, { interno: true, titulo: 'Legajo y documentación', subir: (t) => subeInterno(f, t) })}
           ${registroAuditoria(f)}${historial(f)}</div>
@@ -1197,6 +1282,64 @@
   let escuchando = false;
   let sondeo = null;
   let sondeoPrevios = null;
+  /**
+   * Buscador de la obra social (combobox): filtra mientras se escribe, sin repintar la pantalla. Flechas para
+   * moverse, Enter para elegir, Escape para cerrar (o para dejar la que estaba). El mouse elige con un clic.
+   */
+  function engancharObraSocial(ctx) {
+    const st = ctx.state;
+    const inp = document.getElementById('fi-os-q');
+    const lista = document.getElementById('fi-os-lista');
+    const estado = document.getElementById('fi-os-estado');
+    if (!inp || !lista || !st.edit) return;
+    const aportes = V.modalidadDe(st.edit).aportes;
+    let res = [];
+    let activa = -1;
+    const cerrar = () => { lista.hidden = true; inp.setAttribute('aria-expanded', 'false'); inp.removeAttribute('aria-activedescendant'); activa = -1; };
+    const pintarLista = () => {
+      const q = inp.value.trim();
+      res = q ? R.buscar(q, { limite: 8 }) : [];
+      if (activa >= res.length) activa = res.length - 1;
+      lista.innerHTML = opcionesOs(res, activa, aportes);
+      lista.hidden = !res.length;
+      inp.setAttribute('aria-expanded', String(res.length > 0));
+      if (activa >= 0) inp.setAttribute('aria-activedescendant', `fi-os-op-${activa}`); else inp.removeAttribute('aria-activedescendant');
+      if (estado) estado.textContent = !q ? '' : res.length ? `${res.length} ${res.length === 1 ? 'resultado' : 'resultados'}: elegí con las flechas y Enter.` : 'No está en el padrón cargado: probá con el código RNAS, la sigla u otra palabra del nombre.';
+      const vacio = lista.parentNode.querySelector('.fi-os-sin');
+      if (vacio) vacio.remove();
+      if (q && !res.length) lista.insertAdjacentHTML('afterend', `<p class="fi-os-sin small">${icon('search', 'i-sm')} <span>No está en el padrón cargado. Probá con el código RNAS (6 números), la sigla u otra palabra del nombre.</span></p>`);
+    };
+    const elegir = (e) => {
+      if (!e) return;
+      Object.assign(st.edit.laboral, { rnas_tipo: e.tipo, rnas_codigo: e.codigo || '', rnas_sigla: e.sigla || '', rnas_nombre: e.nombre || '', obraSocialActual: '' });
+      Object.assign(st, { osQ: '', osBuscando: false, foco: 'fi-os-cambiar' });
+      ctx.render();
+    };
+    inp.addEventListener('input', () => { st.osQ = inp.value; activa = -1; pintarLista(); });
+    inp.addEventListener('focus', () => { if (inp.value.trim()) pintarLista(); });
+    inp.addEventListener('keydown', (ev) => {
+      if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+        ev.preventDefault();
+        if (lista.hidden) pintarLista();
+        if (!res.length) return;
+        activa = ev.key === 'ArrowDown' ? (activa + 1) % res.length : (activa <= 0 ? res.length - 1 : activa - 1);
+        pintarLista();
+        const op = document.getElementById(`fi-os-op-${activa}`);
+        if (op) op.scrollIntoView({ block: 'nearest' });
+      } else if (ev.key === 'Enter') {
+        if (!res.length) return;
+        ev.preventDefault();
+        elegir(res[activa >= 0 ? activa : 0]);
+      } else if (ev.key === 'Escape') {
+        if (!lista.hidden) { ev.preventDefault(); ev.stopPropagation(); cerrar(); } else if (st.osBuscando && V.obraSocialDe(st.edit).tipo) { ev.preventDefault(); ev.stopPropagation(); Object.assign(st, { osBuscando: false, osQ: '', foco: 'fi-os-cambiar' }); ctx.render(); }
+      }
+    });
+    // Un toque en el celular puede sacar el foco antes del clic: se cierra un rato después
+    inp.addEventListener('blur', () => { setTimeout(() => { if (document.activeElement !== inp) cerrar(); }, 200); });
+    lista.addEventListener('mousedown', (ev) => ev.preventDefault());
+    lista.addEventListener('click', (ev) => { const li = ev.target.closest('[data-i]'); if (li) elegir(res[Number(li.dataset.i)]); });
+    if (document.activeElement === inp && inp.value.trim()) pintarLista();
+  }
   function escuchar(ctx) {
     ctxVivo = ctx;
     if (escuchando) return;
@@ -1250,7 +1393,7 @@
     const sub = ctx.sub || '';
     // La Clave Fiscal escrita y sin enviar no queda en memoria al salir de esa Ficha
     if (st.claveDe && st.claveDe !== sub) Object.assign(st, { claveDe: null, claveArca: '', arcaAuto: false, verClave: false });
-    const reset = (formDe, edit) => { descartarPrevios(st); Object.assign(st, { formDe, edit, seccion: null, quitar: [], previos: [], bloqueo: '', ddjjPersona: 'titular', guardando: false }); };
+    const reset = (formDe, edit) => { descartarPrevios(st); Object.assign(st, { formDe, edit, seccion: null, quitar: [], previos: [], bloqueo: '', ddjjPersona: 'titular', guardando: false, osQ: '', osBuscando: false }); };
     if (sub === 'nueva') {
       if (st.formDe !== 'nueva' || !st.edit) reset('nueva', vacia());
       autoPlan(st.edit);
@@ -1317,6 +1460,7 @@
       escuchar(ctx);
       const f = ctx.sub && !TABS.includes(ctx.sub) ? fichaPorId(ctx.sub) : null;
       if (f) cargarFotos(ctx, f);
+      engancharObraSocial(ctx);
       if (st.foco) { const x = document.getElementById(st.foco); st.foco = null; if (x) x.focus(); }
       // Con el servidor, la lectura del DNI es asíncrona: se consulta hasta que termina (lo guardado y lo que está en espera)
       if (esBroker()) sondearPrevios(ctx);
@@ -1360,15 +1504,15 @@
         const f = fichaPorId(ctx.sub);
         const s = el.dataset.s;
         if (!f || st.seccion || !seccionEditable(f, s)) return;
-        Object.assign(st, { seccion: s, edit: copia(f), quitar: [], previos: [], bloqueo: '' });
-        st.foco = { titular: idCampo('titular.nombre'), laboral: idCampo('laboral.cuitEmpleador'), grupo: (f.familiares || []).length ? idCampo('familiares.0.nombre') : '', unidad: idCampo('planId') }[s] || '';
+        Object.assign(st, { seccion: s, edit: copia(f), quitar: [], previos: [], bloqueo: '', osQ: '', osBuscando: false });
+        st.foco = { titular: idCampo('titular.nombre'), laboral: V.modalidadDe(f).aportes ? idCampo('laboral.cuitEmpleador') : (V.obraSocialDe(st.edit).tipo ? 'fi-os-cambiar' : 'fi-os-q'), grupo: (f.familiares || []).length ? idCampo('familiares.0.nombre') : '', unidad: idCampo('planId') }[s] || '';
         ctx.render();
       },
       'seccion-cancelar': (el, e, ctx) => {
         const st = ctx.state;
         const f = fichaPorId(ctx.sub);
         descartarPrevios(st);
-        Object.assign(st, { seccion: null, quitar: [], bloqueo: '', edit: f ? copia(f) : st.edit });
+        Object.assign(st, { seccion: null, quitar: [], bloqueo: '', edit: f ? copia(f) : st.edit, osQ: '', osBuscando: false });
         ctx.render();
       },
       'seccion-guardar': (el, e, ctx) => guardarSeccion(ctx),
@@ -1379,6 +1523,22 @@
         if (!st.edit || (f && st.seccion !== 'unidad') || !V.UNIDADES[V.idUnidad(st.edit.unidad)].modalidades.includes(el.dataset.m)) return;
         Object.assign(st.edit, { modalidad: el.dataset.m, planId: '' });
         autoPlan(st.edit);
+        ctx.render();
+      },
+      // Obra social: «Cambiar» abre el buscador (Escape deja la que estaba); en el Génesis Directo, también «Quitar» y «Particular»
+      'os-cambiar': (el, e, ctx) => { if (!ctx.state.edit) return; Object.assign(ctx.state, { osBuscando: true, osQ: '', foco: 'fi-os-q' }); ctx.render(); },
+      'os-quitar': (el, e, ctx) => {
+        const st = ctx.state;
+        if (!st.edit) return;
+        Object.assign(st.edit.laboral, { rnas_tipo: '', rnas_codigo: '', rnas_sigla: '', rnas_nombre: '', obraSocialActual: '' });
+        Object.assign(st, { osBuscando: false, osQ: '', foco: 'fi-os-q' });
+        ctx.render();
+      },
+      'os-particular': (el, e, ctx) => {
+        const st = ctx.state;
+        if (!st.edit || V.modalidadDe(st.edit).aportes) return;
+        Object.assign(st.edit.laboral, { rnas_tipo: 'particular', rnas_codigo: '', rnas_sigla: '', rnas_nombre: '', obraSocialActual: '' });
+        Object.assign(st, { osBuscando: false, osQ: '', foco: 'fi-os-cambiar' });
         ctx.render();
       },
       'ir-dni': () => { const x = document.getElementById('fi-sec-dni'); if (x) x.scrollIntoView({ behavior: 'smooth', block: 'start' }); },
@@ -1444,6 +1604,18 @@
       },
       /* Interno */
       tomar: (el, e, ctx) => accion(ctx, 'tomar', {}, 'La tomaste.'),
+      // Medio de pago (solo Génesis, con la Ficha Aprobada): enlace seguro al afiliado y adhesión, simulados
+      'pago-enlace': async (el, e, ctx) => {
+        const f = fichaPorId(ctx.sub);
+        if (!f) return undefined;
+        const ad = V.adhesionPago(f);
+        if (!ad.puedeEnviar) return undefined;
+        const m = V.mensajeEnlacePago(f);
+        const canales = V.canalesTexto([f.titular && f.titular.celular ? 'whatsapp' : '', f.titular && f.titular.email ? 'email' : '', 'app'].filter(Boolean));
+        if (!(await ui.confirm({ title: ad.enviado ? 'Reenviar el enlace seguro' : 'Enviar el enlace seguro', message: `${esc(`Simulado: todavía no hay una pasarela de pago conectada, así que no sale ningún mensaje. Saldría por ${canales}:`)}<br><br>«${esc(m.texto)}»`, confirmLabel: ad.enviado ? 'Reenviar' : 'Enviar' }))) return undefined;
+        return accion(ctx, 'enlace-pago', {}, `Enlace seguro ${ad.enviado ? 'reenviado' : 'enviado'} al afiliado (simulado) por ${canales}.`);
+      },
+      'pago-adhesion': (el, e, ctx) => accion(ctx, 'adhesion-pago', {}, 'Medio de pago adherido (simulado).'),
       predictamen: (el, e, ctx) => accion(ctx, 'predictamen', {}, 'Pre-dictamen actualizado.'),
       'ingreso-aprobar': (el, e, ctx) => { const ck = Object.assign({}, ctx.state.ck); delete ck.id; return accion(ctx, 'fase1', { resultado: 'aprobar', checklist: ck }, `Revisión administrativa aprobada: «Documentación aprobada por: ${yoNombre()}».`); },
       observar: (el, e, ctx) => modalMotivo(ctx, 'observada'),
@@ -1812,7 +1984,7 @@
       return undefined;
     }
     const g = fichaPorId(f.id) || f;
-    Object.assign(st, { seccion: null, previos: [], quitar: [], guardando: false, bloqueo: '', edit: copia(g) });
+    Object.assign(st, { seccion: null, previos: [], quitar: [], guardando: false, bloqueo: '', edit: copia(g), osQ: '', osBuscando: false });
     ui.toast('Cambios guardados.');
     ctx.render();
     return undefined;

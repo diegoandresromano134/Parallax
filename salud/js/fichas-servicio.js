@@ -12,6 +12,9 @@
      navegador, con las mismas reglas y el mismo orden de pasos. Las firmas son
      HMAC «de demostración», la Clave Fiscal se cifra con AES-256-GCM del
      navegador (WebCrypto) y el aviso del bot llega por el chat de la demostración.
+   · La obra social de origen sale del padrón RNAS (SALUD.rnas, con el catálogo
+     aparte) y del medio de pago se guarda solo la modalidad (Génesis): el enlace
+     seguro al afiliado está simulado, sin pasarela de pago conectada.
    ========================================================================== */
 (function (root) {
   'use strict';
@@ -19,6 +22,7 @@
   const SALUD = root.SALUD;
   const { datos } = SALUD;
   const V = SALUD.ventas;
+  const R = SALUD.rnas;
   const C = SALUD.credenciales;
   const N = SALUD.normativa;
   const modelo = SALUD.modelo;
@@ -143,7 +147,18 @@
     const nacimiento = V.fechaIsoValida(p.nacimiento) ? p.nacimiento : '';
     return { nombre: String(p.nombre || '').trim().slice(0, 80), apellido: String(p.apellido || '').trim().slice(0, 80), dni: V.dniNorm(p.dni), nacimiento, edad: V.edadGuardada(nacimiento, hoy()), sexo: ['F', 'M', 'X'].includes(p.sexo) ? p.sexo : '' };
   };
-  function datosDe(b) {
+  /**
+   * Obra social del padrón RNAS: { rnas_tipo, rnas_codigo, rnas_sigla, rnas_nombre } (del catálogo, no del
+   * formulario). Un código que ya no está en el catálogo se acepta solo si la Ficha ya lo tenía guardado.
+   */
+  function obraSocialDe(lab, previa) {
+    const r = R.seleccion(lab);
+    if (!r.error) return r.valor;
+    const pl = (previa && previa.laboral) || {};
+    if (pl.rnas_tipo && pl.rnas_tipo === lab.rnas_tipo && (pl.rnas_codigo || '') === R.codigoRnas(lab.rnas_codigo) && (pl.rnas_tipo === 'rnas' || pl.rnas_sigla === lab.rnas_sigla)) return { rnas_tipo: pl.rnas_tipo, rnas_codigo: pl.rnas_codigo || '', rnas_sigla: pl.rnas_sigla || '', rnas_nombre: pl.rnas_nombre || '' };
+    throw falla(r.error, 400);
+  }
+  function datosDe(b, previa = null) {
     const bt = b.titular || {};
     const pais = limpio(bt.pais, 60) || V.PAIS_DEFECTO;
     const provincia = limpio(bt.provincia, 80);
@@ -159,10 +174,14 @@
     const unidad = V.UNIDADES[V.idUnidad(b.unidad)] ? V.idUnidad(b.unidad) : 'care';
     const mods = V.UNIDADES[unidad].modalidades;
     const ddjj = Object.assign(V.limpiarDdjj(b.ddjj, { titular: t, familiares }), { completada: !!(b.ddjj && b.ddjj.completada) });
+    const modalidad = mods.includes(b.modalidad) ? b.modalidad : mods[0];
+    const os = obraSocialDe(lab, previa);
     return {
-      unidad, modalidad: mods.includes(b.modalidad) ? b.modalidad : mods[0], planId: String(b.planId || ''), titular: t, familiares,
-      laboral: { cuitEmpleador: String(lab.cuitEmpleador || '').replace(/\D/g, '').slice(0, 11), razonSocialEmpleador: String(lab.razonSocialEmpleador || '').slice(0, 120), aportePerCapita: Math.max(0, Number(lab.aportePerCapita) || 0), obraSocialActual: String(lab.obraSocialActual || '').slice(0, 120) },
-      ddjj, medioPago: String(b.medioPago || '').slice(0, 60), notasBroker: String(b.notasBroker || '').slice(0, 1000)
+      unidad, modalidad, planId: String(b.planId || ''), titular: t, familiares,
+      // El texto libre de antes (obraSocialActual) queda solo en las Fichas viejas que no eligieron del padrón
+      laboral: Object.assign({ cuitEmpleador: String(lab.cuitEmpleador || '').replace(/\D/g, '').slice(0, 11), razonSocialEmpleador: String(lab.razonSocialEmpleador || '').slice(0, 120), aportePerCapita: Math.max(0, Number(lab.aportePerCapita) || 0) }, os, { obraSocialActual: os.rnas_tipo ? '' : String(lab.obraSocialActual || '').slice(0, 120) }),
+      // Solo la modalidad (Génesis): nunca números de tarjeta, códigos de seguridad ni CBU
+      ddjj, modalidadPago: V.limpiarModalidadPago(modalidad, b.modalidadPago), notasBroker: String(b.notasBroker || '').slice(0, 1000)
     };
   }
 
@@ -210,7 +229,7 @@
     const F = SALUD.calculos.fechas;
     if (tipo === 'dni_frente') return { dni: Number(V.dniNorm(t.dni) || 0).toLocaleString('es-AR'), apellido: String(t.apellido || '').toUpperCase(), nombre: String(t.nombre || '').toUpperCase(), sexo: t.sexo || '', nacionalidad: String(t.nacionalidad || '').toUpperCase(), nacimiento: fechaAR(t.nacimiento), vencimiento: fechaAR(F.sumarDias(hoy(), 900)), ejemplar: 'B' };
     if (tipo === 'dni_dorso') return { cuil: V.formatoCuit(t.cuit), domicilio: [t.domicilio, t.localidad, t.provincia].filter(Boolean).join(', '), lugar_nacimiento: '' };
-    if (tipo === 'codem') return { cuil: t.cuit, nombre: `${t.nombre} ${t.apellido}`, obra_social_codigo: '', obra_social_nombre: lab.obraSocialActual, empleador_cuit: lab.cuitEmpleador, grupo_familiar: (f.familiares || []).map((x) => ({ nombre: x.nombre, dni: x.dni, cuil: '', parentesco: x.vinculo })) };
+    if (tipo === 'codem') return { cuil: t.cuit, nombre: `${t.nombre} ${t.apellido}`, obra_social_codigo: lab.rnas_codigo || '', obra_social_nombre: lab.rnas_nombre || lab.rnas_sigla || lab.obraSocialActual || '', empleador_cuit: lab.cuitEmpleador, grupo_familiar: (f.familiares || []).map((x) => ({ nombre: x.nombre, dni: x.dni, cuil: '', parentesco: x.vinculo })) };
     if (tipo === 'sabana') return { cuil: t.cuit, empleador_cuit: lab.cuitEmpleador, periodos: [1, 2, 3, 4, 5, 6].map((k) => ({ periodo: F.sumarMeses(F.periodo(hoy()), -k), remuneracion: 0, aporte_os: (lab.aportePerCapita * cap) * 0.4, contribucion_os: (lab.aportePerCapita * cap) * 0.6 })) };
     if (tipo === 'ddjj') return { firmada: true, patologias: V.patologiasDeclaradas(f).map((x) => x.que.split(':')[0]) };
     if (tipo === 'cdil') return { cuil: t.cuit, empleador_cuit: lab.cuitEmpleador, fecha_alta: '', situacion: 'Relación de dependencia' };
@@ -345,7 +364,7 @@
       if (observada && ['unidad'].concat(V.SECCIONES_DATOS).includes(sec) && !V.brokerPuedeCorregir(f, sec)) throw falla(V.seccionYaNoHabilitada(sec), 409);
       if (!V.brokerEditaDatos(f)) throw falla(observada ? V.SIN_DATOS_HABILITADOS : 'Una vez enviada, la Ficha no se puede editar: seguila en el tablero.', 409);
       // Observada: de lo que llega solo se toma lo habilitado; el resto (y lo que firmó el afiliado) queda como estaba
-      const d = V.fusionarCorreccion(f, datosDe(b));
+      const d = V.fusionarCorreccion(f, datosDe(b, f));
       if (observada) {
         const pi = V.problemaIdentidadTitular(d.titular);
         if (pi) throw falla(pi, 400);
@@ -658,6 +677,17 @@
         if (r.habiaClave) evento(f, 'Clave Fiscal destruida', 'Se volvió a pedir: la anterior se borró.', true);
         evento(f, 'Clave Fiscal solicitada', f.arca.comentario || 'Completala en la Ficha: la Clave Fiscal de ARCA o la autogestión del afiliado.');
         avisar(r.aviso);
+      } else if (accion === 'enlace-pago') {
+        // Medio de pago (solo Génesis, con la Ficha Aprobada): enlace seguro al afiliado. Simulado: no hay pasarela conectada
+        if (!audita()) throw falla('El enlace de pago lo envía Administración.', 403);
+        const r = V.enviarEnlacePago(f, quien(), { ahora: ahora() });
+        evento(f, r.reenvio ? 'Enlace seguro de pago reenviado' : 'Enlace seguro de pago enviado', `${V.modalidadPagoDe(f).nombre} · ${V.canalesTexto(r.canales)} (simulado: sin pasarela de pago conectada)`);
+        return listo({ ficha: f, canales: r.canales, mensaje: r.mensaje, simulado: true });
+      } else if (accion === 'adhesion-pago') {
+        if (!audita()) throw falla('La adhesión del medio de pago la registra Administración.', 403);
+        V.registrarAdhesion(f, quien(), { ahora: ahora() });
+        evento(f, 'Medio de pago adherido', `${V.modalidadPagoDe(f) ? V.modalidadPagoDe(f).nombre : 'Modalidad sin detalle'} (simulado)`);
+        return listo({ ficha: f, simulado: true });
       } else if (accion === 'aprobar') {
         if (!audita()) throw falla('El cierre definitivo es de Administración.', 403);
         exigir(f, ['por_aprobar'], 'La Ficha todavía no completó todas las etapas.');

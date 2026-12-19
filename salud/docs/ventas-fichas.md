@@ -25,7 +25,7 @@ Además, la [sección 5](#5-ia-pre-dictamen-con-vision-y-consulta-normativa-rag)
 | Comisiones de brokers (Finanzas) | `js/vistas/comisiones.js` |
 | Firma pública del afiliado (celular) | `firma.html`, `js/firma-afiliado.js`, `css/firma.css` |
 | Servicio del panel (servidor o demostración) | `js/fichas-servicio.js` |
-| Pruebas | `test/fichas.test.js`, `test/medios.test.js` |
+| Pruebas | `test/fichas.test.js`, `test/medios.test.js`, `test/rnas-pago.test.js` |
 
 **Roles.**
 - **Broker**: carga y sigue solo sus Fichas. No ve el pre-dictamen, las notas internas, la grabación de la auditoría, la evidencia de la firma ni la Lista Negra.
@@ -294,10 +294,10 @@ const exigir = (f, estados, msg) => {
 |---|---|---|---|
 | `POST /api/fichas` | broker, admin | — | Lista Negra, límite de 60 por hora. Adjunta los archivos en espera (`previos`) |
 | `POST /api/fichas/previos?tipo=` | broker, admin | — | Las mismas reglas que un documento. Quedan a nombre de quien los subió, el DNI se lee enseguida y vencen a las 24 h |
-| `PUT /:id` | el broker dueño | `borrador`, `observada` (solo las secciones que habilitó Auditoría al observar) | Lista Negra. En una observada, la unidad, el plan y el medio de pago no cambian y el titular no puede quedar sin nombre, DNI ni CUIL válidos. Con `seccion` (la que el broker estaba editando): si Auditoría ya no la tiene habilitada, no se guarda (409) y el broker ve el aviso. **Después de enviar no se edita** (409). Detalle en [Módulo Comercial §2.2](modulo-comercial.md#22-máquina-de-estados-condicional) |
+| `PUT /:id` | el broker dueño | `borrador`, `observada` (solo las secciones que habilitó Auditoría al observar) | Lista Negra. En una observada, la unidad, el plan y el medio de pago no cambian y el titular no puede quedar sin nombre, DNI ni CUIL válidos. La obra social se elige del padrón RNAS: un código que no está responde 400. Del medio de pago se guarda solo la modalidad, nunca datos de tarjeta ni CBU. Con `seccion` (la que el broker estaba editando): si Auditoría ya no la tiene habilitada, no se guarda (409) y el broker ve el aviso. **Después de enviar no se edita** (409). Detalle en [Módulo Comercial §2.2](modulo-comercial.md#22-máquina-de-estados-condicional) |
 | `POST /:id/previos` | el broker dueño | `borrador`, `observada` (solo lo habilitado) | Adjunta los archivos en espera y quita los marcados (solo en carga y nunca lo del legajo) |
 | `POST /:id/documentos?tipo=` | broker dueño / Auditoría | broker: `borrador`, y en `observada` solo los documentos que habilitó Auditoría al observar. Auditoría: hasta `auditoria_telefonica`, y en `traspaso` o `clave_fiscal` solo la constancia. El DNI de los familiares (diferido, para la credencial) lo suma en cualquier etapa, también con la Ficha aprobada; no en una rechazada o desistida. El QR, en `traspaso` con la Clave Fiscal recibida | La videollamada del broker, **solo video** (se mira el contenedor). La grabación de la auditoría, audio o video. Hasta 600 MB los videos y audios; PDF o foto, hasta 25 MB. sha256 mientras llega |
-| `POST /:id/enviar` | broker dueño | `borrador`, `observada` | `validarEnvio()`: datos, domicilio completo, CUIT (dígito verificador y que contenga el DNI), fecha de nacimiento de cada integrante, DDJJ, documentación obligatoria y **Lista Negra**. Asigna el turno (mañana 7–14 h, tarde 14–21 h) y la auditora con menos carga |
+| `POST /:id/enviar` | broker dueño | `borrador`, `observada` | `validarEnvio()`: datos, domicilio completo, CUIT (dígito verificador y que contenga el DNI), fecha de nacimiento de cada integrante, obra social del padrón RNAS (planes con traspaso), modalidad de pago (Génesis), DDJJ, documentación obligatoria y **Lista Negra**. Asigna el turno (mañana 7–14 h, tarde 14–21 h) y la auditora con menos carga |
 | `POST /:id/tomar` | Auditoría | `enviada`, `en_auditoria` | — |
 | `POST /:id/fase1` `{resultado, checklist}` | Auditoría | `enviada`, `en_auditoria` (y el heredado `auditoria_medica`) | `aprobar`: sin faltantes, todo el control tildado (`checklistIngreso`) y sin `LISTA_NEGRA`. Guarda quién aprobó los papeles y la huella de la Ficha. También `observar` |
 | `POST /:id/telefonica` | Auditoría | `auditoria_telefonica` | Guion de 6 puntos con la grabación de la auditora, o la videollamada que aportó el broker (`origen: 'broker'`). Si no es conforme, pasa a `observada` |
@@ -309,6 +309,7 @@ const exigir = (f, estados, msg) => {
 | `POST /:id/clave-fiscal` | el broker dueño | `clave_fiscal` | Que Administración la haya pedido. La clave (8 a 64 caracteres, letras y números) se cifra con AES-256-GCM, o se informa la autogestión |
 | `POST /:id/traspaso` `{accion}` | Auditoría | `traspaso` | `generar` (formulario con QR), `presentado` (n.º de trámite), `aprobado`, `rechazado` (vuelve a `observada`) |
 | `POST /:id/aprobar` | Auditoría | `por_aprobar` | Lista Negra, **cadena de firmas válida** y, si el plan tiene traspaso, el QR de ARCA enviado |
+| `POST /:id/enlace-pago`, `/:id/adhesion-pago` | Auditoría | `aprobada` | Solo Génesis, con la modalidad elegida. Simulado: no hay pasarela de pago conectada; queda quién, cuándo y por qué canales saldría |
 | `POST /:id/observar` `{motivoId, comentario, permisos}` | Auditoría, Médico Auditor | cualquiera abierto | Motivo del catálogo, sin texto libre. `permisos`: lo que el broker puede corregir (secciones de datos, el DNI del titular y documentos). Después de la aprobación médica, o si ya empezó la gestión de ARCA (también cuando la Ficha vuelve a firmarse), solo documentos |
 | `POST /:id/permisos` `{permisos}` | Auditoría, Médico Auditor | `observada` | «Cambiar lo que puede corregir»: con las mismas reglas, y queda quién y cuándo |
 | `GET /api/fichas/aporte-minimo` | quien ve Ventas (también el broker) | — | El monto vigente del aporte mínimo PMO. Al broker le llega solo el monto; al resto, también quién lo cambió, cuándo y el historial |
@@ -573,7 +574,7 @@ Cada documento con lectura (DNI, CODEM, sábana, CDIL, certificación negativa y
 | `DDJJ_DIFERENCIA` | crítica | La DDJJ firmada menciona patologías no declaradas en la Ficha |
 | `APORTES` | alerta | **"La sábana no coincide con los aportes declarados"**: promedio de los últimos 3 meses (aporte + contribución) por cápita, con un margen de ±15 % |
 | `SABANA_HUECOS`, `SABANA_EMPLEADOR` | alerta | 2 o más meses sin aportes en los últimos 6; empleador distinto |
-| `EMPLEADOR`, `OBRA_SOCIAL`, `GRUPO` | alerta | El CODEM no coincide en empleador u obra social, o un familiar no figura |
+| `EMPLEADOR`, `OBRA_SOCIAL`, `GRUPO` | alerta | El CODEM no coincide en empleador u obra social (por código RNAS si el CODEM lo trae; si no, por nombre), o un familiar no figura |
 | `NEGATIVA` | alerta | La certificación negativa dice "sin relación laboral" y la modalidad requiere aportes |
 | `DUPLICADA`, `YA_AFILIADO` | alerta | Otra Ficha abierta con los mismos datos; ya es afiliado activo |
 | `NOMBRE_TITULAR`, `NACIMIENTO`, `EDAD`, `DDJJ_SIN_FIRMA`, `DOC_FALTANTE` | alerta | Diferencias menores y faltantes |

@@ -333,6 +333,8 @@
       x.arca = { estado, autogestion: !!a.autogestion, tieneClave: !!a.tieneClave, solicitadaEn: a.solicitadaEn || '', comentario: a.comentario || '', cargadaEn: a.cargadaEn || '', qrEnviadoEn: a.qr && a.qr.enviadoEn ? a.qr.enviadoEn : '' };
     }
     if (x.traspaso) x.traspaso = { estado: x.traspaso.estado || '' };
+    // Medio de pago: en qué paso va la adhesión, sin quién del equipo lo hizo
+    if (x.adhesionPago) x.adhesionPago = { enviadoEn: x.adhesionPago.enviadoEn || '', adheridoEn: x.adhesionPago.adheridoEn || '', canales: (x.adhesionPago.canales || []).slice(), simulado: !!x.adhesionPago.simulado };
     x.documentos = (x.documentos || []).filter((d) => !DOC_INTERNO_FICHA(d)).map((d) => {
       const y = Object.assign({}, d);
       delete y.lectura; delete y.marcas; delete y.errorLectura; delete y.auditadoPor; delete y.lecturaDemo; delete y.leidoConIA;

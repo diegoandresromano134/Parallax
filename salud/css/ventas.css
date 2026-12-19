@@ -538,3 +538,42 @@
   .fi-portal .fi-tarjeta { padding: 16px; }
   .fi-permisos-grupo .checks { grid-template-columns: 1fr; }
 }
+
+/* ==========================================================================
+   Medio de pago de la cuota (en los Génesis, solo la modalidad) y obra social del padrón RNAS
+   ========================================================================== */
+.fi-pago-aviso { display: flex; gap: 8px; align-items: flex-start; margin: 0; padding: 10px 12px; border-radius: 12px; font-size: 14px; line-height: 1.45; color: var(--text); background: color-mix(in srgb, var(--cyan) 8%, transparent); border: 1px solid color-mix(in srgb, var(--cyan) 35%, transparent); }
+.fi-pago-aviso > .i { color: var(--cyan); flex: none; margin-top: 2px; }
+.fi-pago-nota { display: flex; gap: 8px; align-items: flex-start; margin: 10px 0 0; font-size: 13px; line-height: 1.45; color: var(--text-2); }
+.fi-pago-nota > .i { color: var(--violet); flex: none; margin-top: 2px; }
+.fi-pago-pasos { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
+.fi-pago-pasos li { display: flex; gap: 8px; align-items: flex-start; font-size: 13.5px; line-height: 1.4; color: var(--text-2); }
+.fi-pago-pasos li > .i { flex: none; margin-top: 1px; }
+.fi-pago-pasos li small { display: block; font-size: 12px; font-weight: 400; color: var(--text-2); }
+.fi-pago-pasos li.is-hecho { color: var(--text); }
+.fi-pago-pasos li.is-hecho > .i { color: var(--cyan); }
+.fi-pago-pasos li.is-actual { color: var(--text); font-weight: 600; }
+.fi-pago-pasos li.is-actual > .i { color: var(--amber); }
+.fi-pago-pasos li.is-pendiente > .i { color: var(--faint); }
+.fi-os-combo { display: grid; gap: 6px; }
+/* La lista va dentro de la tarjeta (no flotando): nunca queda cortada, tampoco en el celular */
+.fi-os-lista { list-style: none; margin: 0; padding: 4px; max-height: 300px; overflow-y: auto; border-radius: 12px; border: 1px solid var(--border-2); background: var(--bg-2); }
+.fi-os-op { padding: 9px 10px; border-radius: 8px; font-size: 14px; line-height: 1.4; color: var(--text); cursor: pointer; overflow-wrap: anywhere; }
+.fi-os-op:hover, .fi-os-op.is-activa { background: color-mix(in srgb, var(--cyan) 14%, transparent); }
+.fi-os-op.is-activa { outline: 1px solid color-mix(in srgb, var(--cyan) 55%, transparent); }
+.fi-os-op .mono, .fi-os-texto .mono { color: var(--cyan); font-variant-numeric: tabular-nums; }
+.fi-os-op .fi-chip, .fi-os-texto .fi-chip { margin-left: 4px; vertical-align: 1px; }
+.fi-os-sin { display: flex; gap: 6px; align-items: flex-start; margin: 0; color: var(--text-2); }
+.fi-os-sin > .i { flex: none; margin-top: 2px; }
+.fi-os-rapida { margin-top: 8px; }
+.fi-os-elegida { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; padding: 10px 12px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--cyan) 40%, transparent); background: color-mix(in srgb, var(--cyan) 7%, transparent); }
+.fi-os-elegida.is-mal { border-color: color-mix(in srgb, var(--magenta) 55%, transparent); background: color-mix(in srgb, var(--magenta) 7%, transparent); }
+.fi-os-texto { flex: 1 1 260px; min-width: 0; font-size: 14px; line-height: 1.45; color: var(--text); overflow-wrap: anywhere; }
+.fi-os-botones { display: flex; flex-wrap: wrap; gap: 6px; flex: none; }
+.fi-portal .fi-os-op, .fi-portal .fi-os-texto { font-size: 15px; }
+.fi-portal .fi-pago-aviso { font-size: 14.5px; }
+.fi-portal .fi-pago-nota { font-size: 13.5px; color: var(--text); }
+@media (max-width: 560px) {
+  .fi-os-botones { width: 100%; }
+  .fi-os-botones .btn { flex: 1; justify-content: center; }
+}

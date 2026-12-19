@@ -7,16 +7,16 @@
    semilla → mismos datos). Todos los nombres son inventados.
    ========================================================================== */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./modelo.js'), require('./calculos.js'), require('./prestacional.js'), require('./credenciales.js'), require('./firmas.js'), require('./juridico.js'), require('./voz.js'), require('./atencion.js'), require('./ventas.js'), require('./normativa.js'));
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./modelo.js'), require('./calculos.js'), require('./prestacional.js'), require('./credenciales.js'), require('./firmas.js'), require('./juridico.js'), require('./voz.js'), require('./atencion.js'), require('./ventas.js'), require('./normativa.js'), require('./rnas.js'));
   else {
     root.SALUD = root.SALUD || {};
-    root.SALUD.demo = factory(root.SALUD.modelo, root.SALUD.calculos, root.SALUD.prestacional, root.SALUD.credenciales, root.SALUD.firmas, root.SALUD.juridico, root.SALUD.voz, root.SALUD.atencion, root.SALUD.ventas, root.SALUD.normativa);
+    root.SALUD.demo = factory(root.SALUD.modelo, root.SALUD.calculos, root.SALUD.prestacional, root.SALUD.credenciales, root.SALUD.firmas, root.SALUD.juridico, root.SALUD.voz, root.SALUD.atencion, root.SALUD.ventas, root.SALUD.normativa, root.SALUD.rnas);
   }
-})(typeof self !== 'undefined' ? self : this, function (modelo, calc, prest, cred, firmas, juridico, voz, atencion, ventas, normativa) {
+})(typeof self !== 'undefined' ? self : this, function (modelo, calc, prest, cred, firmas, juridico, voz, atencion, ventas, normativa, rnas) {
   'use strict';
 
   /** Versión de los datos de ejemplo: si cambia, la demostración regenera los guardados en el navegador. */
-  const VERSION = 12; // 2: legajos, vacaciones, legales y prestacional · 3: credenciales digitales · 4: firmas de la Dirección médica · 5: expedientes y buzón de Legales · 6: asistente telefónico, autorizaciones y telemedicina · 7: Ventas y Auditoría de Fichas · 8: Clave Fiscal al final, domicilio completo y trazabilidad por nombre · 9: Celius y MyC (antes Celsius y MIC) · 10: código de plan MyC-PMO · 11: correcciones que habilita Auditoría al observar y aporte mínimo PMO · 12: etapas con nombre claro, broker y auditora con nombre y apellido
+  const VERSION = 13; // 2: legajos, vacaciones, legales y prestacional · 3: credenciales digitales · 4: firmas de la Dirección médica · 5: expedientes y buzón de Legales · 6: asistente telefónico, autorizaciones y telemedicina · 7: Ventas y Auditoría de Fichas · 8: Clave Fiscal al final, domicilio completo y trazabilidad por nombre · 9: Celius y MyC (antes Celsius y MIC) · 10: código de plan MyC-PMO · 11: correcciones que habilita Auditoría al observar y aporte mínimo PMO · 12: etapas con nombre claro, broker y auditora con nombre y apellido · 13: obra social del padrón RNAS y modalidad de pago de la cuota
 
   const { fechas, r2 } = calc;
 
@@ -1020,6 +1020,17 @@
     const ddmmaaaa = (s) => (s ? `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)}` : '');
     /** DDJJ Sí/No de todo el grupo: todo «No» salvo lo indicado en `si` ({ clave: { pregunta: detalle } }). */
     const respuestas = (si = {}) => { const r = {}; ventas.PREGUNTAS_DDJJ.forEach((q) => { r[q.id] = si[q.id] ? { si: true, detalle: si[q.id] } : { si: false, detalle: '' }; }); return { respuestas: r }; };
+    /** Obra social de origen tal como la guarda el formulario: del catálogo RNAS («particular»: sin obra social). */
+    const obraSocial = (codigo) => {
+      if (codigo === 'particular') return { rnas_tipo: 'particular', rnas_codigo: '', rnas_sigla: '', rnas_nombre: '', obraSocialActual: '' };
+      const e = rnas.porCodigo(codigo);
+      if (!e) throw new Error(`La obra social ${codigo} no está en el catálogo RNAS`);
+      return { rnas_tipo: 'rnas', rnas_codigo: e.codigo, rnas_sigla: e.sigla || '', rnas_nombre: e.nombre, obraSocialActual: '' };
+    };
+    // Variadas: Comercio, OSDE, UOM, Gastronómicos, Mecánicos, Rurales, Construcción, Petroleros, OSDEPYM, Bancarios, Sanidad, UPCN
+    const OS_APORTES = ['126205', '400800', '112103', '108803', '111902', '119302', '105408', '115300', '401704', '126304', '106500', '125707'];
+    const OS_DIRECTO = ['particular', '400800', 'particular', '401704'];
+    const PAGOS = ['debito_credito', 'mercado_pago', 'debito_cbu', 'cupon', 'debito_debito', 'transferencia'];
     function nueva(o) {
       n += 1;
       const m = o.modalidad;
@@ -1029,10 +1040,12 @@
         id: id('fic'), numero: `FI-${String(n).padStart(6, '0')}`, estado: 'borrador', unidad, modalidad: m, planId: PLANES[`${unidad}:${m}`].id, broker: { id: o.broker.id, nombre: o.broker.nombre, usuario: o.broker.usuario },
         titular: Object.assign(T, { cuit: cuit(T.sexo === 'M' ? '20' : '27', T.dni), edad: fechas.edad(T.nacimiento, hoy), email: `${T.nombre.toLowerCase()}.${T.apellido.toLowerCase().replace(/[^a-z]/g, '')}@example.com` }),
         familiares: (o.familiares || []).map((x, i) => Object.assign({ id: `fam${i + 1}`, edad: fechas.edad(x.nacimiento, hoy) }, x)),
-        laboral: V.MODALIDADES[m].aportes ? Object.assign({ cuitEmpleador: cuit('30', 71000000 + n * 1234), razonSocialEmpleador: o.empleador || 'Servicios Integrales SA', aportePerCapita: 42000, obraSocialActual: 'OSECAC' }, o.laboral || {}) : { cuitEmpleador: '', razonSocialEmpleador: '', aportePerCapita: 0, obraSocialActual: '' },
+        laboral: V.MODALIDADES[m].aportes ? Object.assign({ cuitEmpleador: cuit('30', 71000000 + n * 1234), razonSocialEmpleador: o.empleador || 'Servicios Integrales SA', aportePerCapita: 42000 }, obraSocial(o.os || OS_APORTES[n % OS_APORTES.length]), o.laboral || {}) : Object.assign({ cuitEmpleador: '', razonSocialEmpleador: '', aportePerCapita: 0 }, obraSocial(o.os || OS_DIRECTO[n % OS_DIRECTO.length])),
         arca: V.usaArca({ modalidad: m }) ? { estado: 'no_solicitada', autogestion: false, avisarCambioClave: true, tieneClave: false, clave: null } : null,
         ddjj: { completada: true, personas: { titular: respuestas((o.si || {}).titular) }, observaciones: '' },
-        medioPago: 'Débito automático', documentos: [], historial: [], historialInterno: [], transiciones: [], creadoEn: iso(o.horas + 30), estadoDesde: iso(o.horas + 30)
+        // Génesis: solo la modalidad que eligió el afiliado (nunca tarjeta ni CBU); en los planes sin cuota, vacía
+        modalidadPago: V.MODALIDADES[m].bolsillo ? (o.pago || PAGOS[n % PAGOS.length]) : '',
+        documentos: [], historial: [], historialInterno: [], transiciones: [], creadoEn: iso(o.horas + 30), estadoDesde: iso(o.horas + 30)
       };
       f.familiares.forEach((x) => { f.ddjj.personas[x.id] = respuestas((o.si || {})[x.id]); });
       f.historial.push({ en: f.creadoEn, por: f.broker.nombre, accion: 'Ficha creada', detalle: '' });
@@ -1046,7 +1059,7 @@
       if (V.MODALIDADES[m].aportes) {
         const cap = 1 + f.familiares.length;
         const ap = (o.aporteReal || f.laboral.aportePerCapita) * cap;
-        lectura(f, 'codem', { cuil: t.cuit, nombre: `${t.nombre} ${t.apellido}`, obra_social_codigo: '126205', obra_social_nombre: 'OSECAC', empleador_cuit: f.laboral.cuitEmpleador, grupo_familiar: f.familiares.map((x) => ({ nombre: `${x.nombre} ${x.apellido}`, dni: x.dni, cuil: '', parentesco: x.vinculo })) });
+        lectura(f, 'codem', { cuil: t.cuit, nombre: `${t.nombre} ${t.apellido}`, obra_social_codigo: f.laboral.rnas_codigo, obra_social_nombre: f.laboral.rnas_nombre.toUpperCase(), empleador_cuit: f.laboral.cuitEmpleador, grupo_familiar: f.familiares.map((x) => ({ nombre: `${x.nombre} ${x.apellido}`, dni: x.dni, cuil: '', parentesco: x.vinculo })) });
         lectura(f, 'cdil', { cuil: t.cuit, empleador_cuit: f.laboral.cuitEmpleador, fecha_alta: fechas.sumarDias(hoy, -900), situacion: 'Relación de dependencia' });
         lectura(f, 'cert_negativa', { cuil: t.cuit, tiene_relacion_laboral: true, fecha_emision: fechas.sumarDias(hoy, -6) });
         lectura(f, 'sabana', { cuil: t.cuit, empleador_cuit: f.laboral.cuitEmpleador, periodos: [1, 2, 3, 4, 5, 6].map((k) => ({ periodo: fechas.sumarMeses(fechas.periodo(hoy), -k), remuneracion: Math.round(ap / 0.09), aporte_os: Math.round(ap * 0.33), contribucion_os: Math.round(ap * 0.67) })) });
@@ -1145,6 +1158,15 @@
       f.triggers = { eventoId: ev.id, entregas: ev.entregas.map((x) => ({ destino: x.destino, estado: x.estado, resultado: x.resultado })) };
       f.historial.push({ en: iso(h), por: ADM.nombre, accion: 'Cierre definitivo', detalle: 'Alta en el padrón, credenciales y comisión' });
     };
+    /** Medio de pago (solo Génesis, con la Ficha Aprobada): enlace seguro y adhesión, simulados como en el panel. */
+    const enlacePago = (f, h) => {
+      const r = V.enviarEnlacePago(f, ADM, { ahora: iso(h) });
+      f.historial.push({ en: iso(h), por: ADM.nombre, accion: 'Enlace seguro de pago enviado', detalle: `${V.modalidadPagoDe(f).nombre} · ${V.canalesTexto(r.canales)} (simulado: sin pasarela de pago conectada)` });
+    };
+    const adhesionPago = (f, h) => {
+      V.registrarAdhesion(f, ADM, { ahora: iso(h) });
+      f.historial.push({ en: iso(h), por: ADM.nombre, accion: 'Medio de pago adherido', detalle: `${V.modalidadPagoDe(f).nombre} (simulado)` });
+    };
     const P = (nombre, apellido, dni, edad, sexo = 'F') => ({ nombre, apellido, dni: String(dni), nacimiento: nac(edad), sexo });
     const hijo = (nombre, apellido, dni, edad) => ({ nombre, apellido, dni: String(dni), nacimiento: nac(edad), vinculo: 'Hijo/a' });
     const conyuge = (nombre, apellido, dni, edad) => ({ nombre, apellido, dni: String(dni), nacimiento: nac(edad), vinculo: 'Cónyuge' });
@@ -1182,7 +1204,7 @@
     // 15. Cierre definitivo pendiente · Híbrido aprobado por override del Administrador Principal, QR enviado con el aviso de la Clave Fiscal
     add((() => { const x = nueva({ modalidad: 'hibrido', broker: B.vale, horas: 220, titular: P('Laura', 'Vega', 33123987, 38), familiares: [hijo('Emma', 'Vega', 52345678, 9)] }); enviar(x, 218); ingreso(x, 200); telefonica(x, 180); firmar(x, 'afiliado', 160); firmar(x, 'auditora', 150); firmar(x, 'override', 140, { motivo: V.MOTIVOS_OVERRIDE[0], comentario: 'Sábado: el Médico Auditor no está de guardia.' }); pedirClave(x, 100); cargarClave(x, 60); qrArca(x, 20); return x; })());
     // 16 a 18. Aprobadas: alta en el padrón, credenciales y comisión
-    add((() => { const x = nueva({ modalidad: 'directo', broker: B.demo, horas: 300, titular: P('Tomás', 'Navarro', 36444555, 33, 'M') }); enviar(x, 298); ingreso(x, 280); firmarHasta(x, 250); aprobar(x, 240); return x; })());
+    add((() => { const x = nueva({ modalidad: 'directo', broker: B.demo, horas: 300, titular: P('Tomás', 'Navarro', 36444555, 33, 'M') }); enviar(x, 298); ingreso(x, 280); firmarHasta(x, 250); aprobar(x, 240); enlacePago(x, 236); adhesionPago(x, 200); return x; })());
     add((() => { const x = nueva({ modalidad: 'hibrido', broker: B.lucas, horas: 400, titular: P('Carolina', 'Benítez', 31987321, 42), familiares: [conyuge('Pablo', 'Benítez', 30876543, 44)] }); enviar(x, 398); ingreso(x, 380); telefonica(x, 360); firmarHasta(x, 330); pedirClave(x, 320); cargarClave(x, 312, { autogestion: true }); qrArca(x, 300); aprobar(x, 290); return x; })());
     add((() => { const x = nueva({ unidad: 'celius', modalidad: 'pmo', broker: B.demo, horas: 350, titular: P('Andrea', 'Sosa', 30222999, 46) }); enviar(x, 348); ingreso(x, 330); telefonica(x, 320); firmarHasta(x, 300); pedirClave(x, 292); cargarClave(x, 286); qrArca(x, 280); aprobar(x, 270); return x; })());
     // 19. Rechazada: DNI adulterado → lista negra del CUIT del titular y de los DNI de todo el grupo
@@ -1209,6 +1231,8 @@
       x.historial.push({ en: iso(220), por: AUD.tarde.nombre, accion: 'Rechazada', detalle: 'Lista negra' });
       return x;
     })());
+    // 24. Génesis Directo aprobado: el enlace seguro para adherir el medio de pago ya salió (falta que el afiliado lo use)
+    add((() => { const x = nueva({ modalidad: 'directo', broker: B.vale, horas: 180, titular: P('Sofía', 'Delgado', 38654321, 30), os: '126205', pago: 'mercado_pago' }); enviar(x, 178); ingreso(x, 160); firmarHasta(x, 130); aprobar(x, 120); enlacePago(x, 100); return x; })());
     db.fichas.forEach((x) => V.recalcular(db, x, hoy));
 
     // Base normativa inicial
