@@ -1052,7 +1052,17 @@ test('servidor: Híbrido de punta a punta con override y Clave Fiscal tardía, D
   assert.deepEqual(ap.data.evento.entregas.filter((x) => x.destino.startsWith('interno:')).map((x) => `${x.destino}:${x.estado}`), ['interno:padron:ok', 'interno:credenciales:ok', 'interno:comisiones:ok']);
   const afi = _db().afiliados.find((a) => a.fichaId === id);
   assert.ok(afi && afi.estado === 'activo' && afi.integrantes.length === 1 && afi.modalidad === 'hibrido' && afi.unidad === 'care');
-  assert.ok(_db().credenciales.filter((x) => x.afiliadoId === afi.id).length >= 2, 'credenciales del titular y del hijo');
+  // Génesis Híbrido: la credencial espera QR + contrato + 1.ª cuota. Sin la cuota, el alta queda pendiente
+  assert.equal(_db().credenciales.filter((x) => x.afiliadoId === afi.id).length, 0, 'sin la 1.ª cuota todavía no hay credenciales');
+  assert.equal(ap.data.evento.entregas.find((x) => x.destino === 'interno:credenciales').resultado.falta, 'Esperando acreditación de 1.ª cuota');
+  assert.equal((await pedir(aud, `/api/credenciales/altas/${afi.id}/cuota`, { json: {} })).status, 403, 'Auditoría comercial no opera Credenciales');
+  const cuota = await pedir(admin, `/api/credenciales/altas/${afi.id}/cuota`, { json: { medio: 'Mercado Pago', referencia: 'MP-0001' } });
+  assert.equal(cuota.status, 200, JSON.stringify(cuota.data));
+  assert.equal(cuota.data.activada, true, 'con la 1.ª cuota confirmada se activa el alta');
+  const credsAfi = _db().credenciales.filter((x) => x.afiliadoId === afi.id);
+  assert.ok(credsAfi.length >= 2, 'credenciales del titular y del hijo');
+  assert.equal(credsAfi.find((x) => x.miembroId === afi.id).tipo, 'definitiva', 'el titular queda activo definitivo');
+  assert.ok(credsAfi.some((x) => x.miembroId !== afi.id && x.tipo === 'provisoria' && x.provisoria.dias === 15), 'el hijo, provisoria por 15 días (le falta el DNI)');
   const com1 = _db().comisiones.find((x) => x.fichaId === id);
   assert.equal(com1.monto, 8000 * 2 + 0.8 * 80000, 'Híbrido: $ 8.000 por cápita + 80 % de la primera cuota de bolsillo');
   for (let i = 0; i < 40 && !recibidos.length; i++) await new Promise((r) => setTimeout(r, 50));

@@ -157,6 +157,8 @@
     const items = ventas.map((v) => ({ v, e: calc.estadoVenta(datos.db, v, h.hoy(), idx) }));
     const deuda = util.sum(items.filter((x) => x.e.estado === 'vencido'), (x) => x.e.saldo);
     const puede = datos.escribe('afiliados');
+    /** Sección «Credenciales» del legajo: tildes de alta/baja por integrante (solo quien ve el módulo de Credenciales). */
+    const verCred = !!(SALUD.credAltaUI && SALUD.modelo.veCredenciales(datos.rol));
     ui.modal({
       title: convenio(a) || `${a.apellido}, ${a.nombre}`,
       sub: `${esc(a.numero)} · ${esc(h.nombre.plan(a.planId))} · ${c.capitas} ${c.capitas === 1 ? 'cápita' : 'cápitas'} · afiliado hace ${esc(ant.texto)}`,
@@ -171,10 +173,11 @@
         </div>
         <dl class="kv mt"><dt>Contacto</dt><dd>${esc([a.telefono, a.email].filter(Boolean).join(' · ') || '—')}</dd><dt>Domicilio</dt><dd>${esc([a.domicilio, a.localidad].filter(Boolean).join(', ') || '—')}</dd><dt>Medio de pago</dt><dd>${esc(a.medioPago || '—')}</dd>${padronInfo(a)}<dt>Asesor</dt><dd>${esc(h.nombre.persona(a.vendedorId) || '—')}</dd>${a.notas ? `<dt>Notas</dt><dd>${esc(a.notas)}</dd>` : ''}</dl>
         ${c.detalle && !a.cuotaFija ? `<h3 class="ficha-title mt">${icon('users', 'i-sm')} Grupo y cuota por integrante</h3><ul class="mini-list">${c.detalle.map((x) => `<li><span>${esc(x.nombre)} · ${esc(x.vinculo || '')}${x.edad != null ? ` · ${x.edad} años` : ''}</span><span class="money">${h.$$(x.precio)}</span></li>`).join('')}</ul>` : ''}
+        ${verCred ? `<h3 class="ficha-title mt">${icon('id-card', 'i-sm')} Credenciales</h3>${SALUD.credAltaUI.seccionLegajo(a, { attr: 'data-maction', historial: 10 })}` : ''}
         ${fin ? `<h3 class="ficha-title mt">${icon('receipt', 'i-sm')} Cuenta corriente</h3>${ui.table({ cols: [{ label: 'Período', cell: (x) => esc(h.mes(calc.periodoDe(x.v))) }, { label: 'Concepto', primary: true, cell: (x) => esc(x.v.concepto) }, { label: 'Vence', cell: (x) => h.fecha(x.v.vencimiento) }, { label: 'Total', cls: 'num', cell: (x) => h.plata(x.v.total) }, { label: 'Saldo', cls: 'num', cell: (x) => h.plata(x.e.saldo) }, { label: 'Estado', cell: (x) => h.estado(x.e, 'venta') }], rows: items.slice(0, 18), empty: 'Sin comprobantes.' })}` : ''}
         ${h.adjuntos({ entidad: 'afiliado', id })}
         <div class="row mt">${puede ? `<button class="btn btn-sm" data-maction="editar">${icon('edit', 'i-sm')} Editar</button>${a.estado !== 'baja' ? `<button class="btn btn-sm btn-danger" data-maction="baja">${icon('logout', 'i-sm')} Dar de baja</button>` : ''}` : ''}</div>`,
-      onAction: {
+      onAction: Object.assign({}, verCred ? SALUD.credAltaUI.acciones(() => ficha(id)) : {}, {
         editar: () => SALUD.forms.afiliado(id),
         baja: () => ui.modal({
           title: 'Baja del afiliado', size: 'narrow',
@@ -182,7 +185,7 @@
           submitLabel: 'Registrar baja', danger: true,
           onSubmit(v) { const motivo = bloqueoLegal(a, { estado: 'baja' }); if (motivo) { ui.toast(motivo, 'warn'); return false; } datos.update('afiliados', id, { estado: 'baja', baja: v.baja, motivoBaja: v.motivoBaja }); ui.toast('Baja registrada.'); return undefined; }
         })
-      }
+      })
     });
   }
 

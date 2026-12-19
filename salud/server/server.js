@@ -49,6 +49,7 @@ const { crearNormativa } = require('./normativa.js');
 const { crearPadron } = require('./padron.js');
 const whatsappFichas = require('./whatsapp.js');
 const juridicoCore = require('../js/core/juridico.js');
+const credAlta = require('../js/core/credenciales-alta.js');
 
 const APP = path.resolve(__dirname, '..');           // carpeta de la aplicación
 const PORT = Number(process.env.PORT) || 3100;
@@ -151,7 +152,8 @@ function verifyPassword(password, user) {
 const publicUser = (u) => u && {
   id: u.id, usuario: u.usuario, rol: u.rol, nombre: u.nombre || '', area: u.area || '', turno: u.turno || '', email: u.email || '', celular: u.celular || '',
   canalPreferido: u.canalPreferido || null, emailVerificado: !!u.emailVerificado, celularVerificado: !!u.celularVerificado,
-  dosPasos: DOS_PASOS && !!(u.email || u.celular), activo: u.activo !== false, ultimoIngreso: u.ultimoIngreso || null, creadoEn: u.creadoEn || null
+  dosPasos: DOS_PASOS && !!(u.email || u.celular), activo: u.activo !== false, ultimoIngreso: u.ultimoIngreso || null, creadoEn: u.creadoEn || null,
+  permisos: { credenciales: !!(u.permisos && u.permisos.credenciales) }
 };
 const uid = (p) => `${p}_${Date.now().toString(36)}${crypto.randomBytes(4).toString('hex')}`;
 
@@ -356,6 +358,9 @@ const credenciales = crearCredenciales({
   limitado: limited,
   mensajeria,
   uid,
+  // Papeles del grupo familiar que llegan por el enlace seguro o por carga manual
+  guardarArchivo: (buf, meta) => guardarArchivo(buf, meta),
+  urlLocal: `http://localhost:${PORT}`,
   http: { json, fail, readBody, readJsonBody, SECURITY_HEADERS }
 });
 
@@ -408,7 +413,7 @@ const urlPublica = (req) => process.env.SALUD_URL_PUBLICA || `${String(req.heade
 /* ---------- Archivos estáticos ---------- */
 // Solo se publican las páginas y sus estilos, scripts e imágenes; nunca datos, servidor, pruebas ni dependencias.
 const PUBLICOS = [
-  /^\/(index|panel|firma)\.html$/,
+  /^\/(index|panel|firma|papeles)\.html$/,
   /^\/(css|js|img)\/[\w./-]+$/
 ];
 function serveStatic(req, res, pathname) {
@@ -665,8 +670,8 @@ async function handleApi(req, res, url) {
     await atencion.apiApp(req, res, url, p.slice('app/v1/'.length), credenciales.sesionApp(req));
     return undefined;
   }
-  if (p.startsWith('app/') || p.startsWith('validacion/') || p.startsWith('webhooks/')) {
-    if (await credenciales.apiPublica(req, res, url, p, ip)) return undefined;
+  if (p.startsWith('app/') || p.startsWith('validacion/') || p.startsWith('webhooks/') || p.startsWith('papeles-afiliado/')) {
+    if (await credenciales.apiPublica(req, res, url, p, ip, urlPublica(req))) return undefined;
   }
   if (p === 'legales/buzon' && await juridico.apiPublica(req, res, url, p)) return undefined;
   if (p.startsWith('voz/') && await voz.apiPublica(req, res, url, p)) return undefined;
@@ -708,7 +713,10 @@ async function handleApi(req, res, url) {
       escribe: comercial && rol.escritura && !(rol.lectura || []).includes('comercial'),
       valida: rol.escritura && (comercial || modelo.puede(user.rol, 'prestacional')),
       admin: user.rol === 'admin',
-      prestacionalEscribe: modelo.puedeEscribir(user.rol, 'prestadores')
+      prestacionalEscribe: modelo.puedeEscribir(user.rol, 'prestadores'),
+      // Altas, papeles, tilde manual y bajas: Dirección o un usuario con el permiso explícito de Credenciales
+      opera: modelo.operaCredenciales(user),
+      base: urlPublica(req)
     });
   }
 
@@ -740,6 +748,9 @@ async function handleApi(req, res, url) {
       const ids = new Set([].concat((db.expedientes || []).map((e) => e.partes && e.partes.afiliadoId), (db.notificacionesLegales || []).map((n) => n.afiliadoId)).filter(Boolean));
       v.afiliados = v.afiliados.map((a) => { if (!ids.has(a.id)) return a; const e = juridicoCore.estadoAfiliado(db, a.id); return e.nivel === 'ninguno' ? a : Object.assign({}, a, { estadoLegal: { nivel: e.nivel, motivo: juridicoCore.motivoPublico(e) } }); });
     }
+    // Padrón General con la cobertura de cada persona para quien no ve Afiliados (Prestacional y Telemedicina)
+    const padronCob = credAlta.padronParaRol(db, rol.modulos, calcFechas.hoy());
+    if (padronCob) v.padronCobertura = padronCob;
     return json(res, 200, v);
   }
 
@@ -975,6 +986,8 @@ async function handleApi(req, res, url) {
     const canalPreferido = b.canalPreferido === 'sms' && celular ? 'sms' : b.canalPreferido === 'email' && email ? 'email' : email ? 'email' : celular ? 'sms' : null;
     const rolAntes = u.rol;
     Object.assign(u, { usuario, rol: b.rol, nombre: String(b.nombre || '').slice(0, 120), area: String(b.area || '').replace(/\s+/g, ' ').trim().slice(0, 60), turno: ['manana', 'tarde'].includes(b.turno) ? b.turno : '', email, celular, canalPreferido, activo: b.activo !== false });
+    // Permiso explícito de Credenciales (altas, papeles, tilde manual): solo tiene efecto en roles que escriben Comercial
+    if (b.permisos && typeof b.permisos === 'object') u.permisos = Object.assign({}, u.permisos || {}, { credenciales: b.permisos.credenciales === true });
     if (b.password) Object.assign(u, hashPassword(b.password));
     // Un cambio de rol corta la sesión y el chat: si no, seguiría viendo las pantallas (y los canales) del rol anterior
     if ((u.activo === false || b.password || (!nuevo && rolAntes !== u.rol)) && u.id !== user.id) { sessions.forEach((s, k) => { if (s.userId === u.id) sessions.delete(k); }); chat.desconectarUsuario(u.id); }

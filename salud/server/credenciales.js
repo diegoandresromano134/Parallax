@@ -25,6 +25,7 @@ const crypto = require('crypto');
 const C = require('../js/core/credenciales.js');
 const { fechas } = require('../js/core/calculos.js');
 const whatsapp = require('./whatsapp.js');
+const { crearAltas } = require('./credenciales-alta.js');
 
 const readJson = (file, fallback) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return fallback; } };
 function writeJsonAtomic(file, data) {
@@ -48,6 +49,8 @@ const MAX_VALIDACIONES = 20000;
  * @param {object} o.mensajeria server/mensajeria.js
  * @param {(prefijo) => string} o.uid
  * @param {object} o.http { json, fail, readBody, readJsonBody, SECURITY_HEADERS }
+ * @param {(buf, meta) => object} [o.guardarArchivo] guarda un archivo en documentos (papeles del enlace seguro)
+ * @param {string} [o.urlLocal] dirección del servidor para los enlaces si no hay SALUD_URL_PUBLICA
  */
 function crearCredenciales(o) {
   const DIR = o.dir;
@@ -93,6 +96,14 @@ function crearCredenciales(o) {
     L('tokensCredencial').forEach((t) => { if (set.has(t.credencialId) && t.estado === 'vigente') Object.assign(t, { estado: 'anulado', motivo }); });
   }
   function recortar(col, max) { const l = L(col); if (l.length > max) l.splice(0, l.length - max); }
+
+  /* ---------- Altas por plan, provisorias, robot de avisos y enlace seguro (server/credenciales-alta.js) ---------- */
+  const altas = crearAltas({
+    db: o.db, aplicar: o.aplicar, guardar: o.guardar, registrar: o.registrar, limitado: o.limitado, uid: o.uid,
+    cfg, empresa, intentar: (aviso, msg) => intentar(aviso, msg), anularTokens: (ids, motivo) => anularTokens(ids, motivo),
+    guardarArchivo: o.guardarArchivo || (() => { throw err(503, 'El servidor no tiene dónde guardar archivos.'); }), urlLocal: o.urlLocal || '',
+    http: { json, fail, readBody, readJsonBody }
+  });
 
   /* ---------- Emisión ---------- */
   function emitir(user, afiliadoIds) {
@@ -141,7 +152,7 @@ function crearCredenciales(o) {
       L('validacionesCredencial').push(registro);
       recortar('validacionesCredencial', MAX_VALIDACIONES);
       o.guardar();
-      return { valida, motivo, metodo: registro.metodo, fecha: registro.fecha, afiliado: mostrar && cred ? C.datosPrestador(db, cred, h) : null };
+      return { valida, motivo, metodo: registro.metodo, fecha: registro.fecha, afiliado: mostrar && cred ? C.datosPrestador(db, cred, h) : null, cobertura: !valida && cred ? C.coberturaBloqueada(db, cred, h) : null };
     };
     let cred;
     let qr = null;
@@ -155,7 +166,7 @@ function crearCredenciales(o) {
     }
     if (!cred) return terminar(false, 'No existe una credencial con ese número.', null, false);
     const estado = C.estadoEfectivo(db, cred, h);
-    if (!C.valida(estado)) return terminar(false, `Credencial ${C.etiqueta(estado).toLowerCase()}: no habilita prestaciones.`, cred, false);
+    if (!C.valida(estado)) return terminar(false, C.motivoNoValida(estado), cred, false);
     if (qr) {
       const paso = await C.verificarTotp(secretoQR(cred), qr.codigo, { pasoSeg: cfg().qrSegundos, ventana: 1, hmac, pasoIndicado: qr.paso });
       if (paso == null) return terminar(false, 'El QR venció o no es válido: pedile al afiliado que lo muestre de nuevo.', cred, false);
@@ -212,10 +223,10 @@ function crearCredenciales(o) {
       Object.assign(aviso, { estado: 'error', detalle: String(e.message).slice(0, 300) });
     }
   }
-  /** Reintenta hasta 3 veces los avisos que fallaron (con al menos 1 hora entre intentos). */
+  /** Reintenta hasta 3 veces los avisos de vencimiento que fallaron (con al menos 1 hora entre intentos). Los del robot los reintenta su barrido. */
   async function reintentar() {
     const ahora = Date.now();
-    const pendientes = L('avisosCredencial').filter((a) => a.estado === 'error' && a.intentos < 3 && a._destino && (!a.ultimoIntento || ahora - Date.parse(a.ultimoIntento) > 3600000));
+    const pendientes = L('avisosCredencial').filter((a) => !a.robot && a.estado === 'error' && a.intentos < 3 && a._destino && (!a.ultimoIntento || ahora - Date.parse(a.ultimoIntento) > 3600000));
     for (const a of pendientes) {
       const t = titular(a.afiliadoId);
       if (!t) continue;
@@ -251,10 +262,14 @@ function crearCredenciales(o) {
     return revisando;
   }
   let reloj = null;
-  /** Programa la revisión: a los 10 s de arrancar y después cada SALUD_CREDENCIALES_REVISION_MIN (60). */
+  /**
+   * Programa la revisión: a los 10 s de arrancar y después cada SALUD_CREDENCIALES_REVISION_MIN (60).
+   * Después de los vencimientos corre el barrido del robot (altas, provisorias del día 15 y avisos).
+   */
   function programar() {
     const min = Math.max(5, Number(process.env.SALUD_CREDENCIALES_REVISION_MIN) || 60);
-    const correr = () => revisarVencimientos({ motivo: 'programada' }).catch((e) => console.error('[credenciales] revisión:', e.message));
+    const correr = () => revisarVencimientos({ motivo: 'programada' }).catch((e) => console.error('[credenciales] revisión:', e.message))
+      .then(() => altas.barrido({ motivo: 'programada' })).catch((e) => console.error('[credenciales] barrido del robot:', e.message));
     setTimeout(correr, 10000).unref();
     reloj = setInterval(correr, min * 60000);
     reloj.unref();
@@ -357,7 +372,9 @@ function crearCredenciales(o) {
      Rutas públicas: /api/app/v1, /api/validacion/v1, /api/webhooks/whatsapp
      (no usan la sesión del panel). Devuelve false si la ruta no es de acá.
      ==================================================================== */
-  async function apiPublica(req, res, url, ruta, ip) {
+  async function apiPublica(req, res, url, ruta, ip, base = '') {
+    // Enlace seguro de papeles del grupo familiar (sin usuario ni clave: valida con el DNI del titular)
+    if (ruta.startsWith('papeles-afiliado/')) return altas.apiPublica(req, res, url, ruta, ip, base);
     if (ruta.startsWith('app/') || ruta.startsWith('validacion/')) {
       cors(req, res);
       if (req.method === 'OPTIONS') { res.writeHead(204, SECURITY_HEADERS); res.end(); return true; }
@@ -532,6 +549,8 @@ function crearCredenciales(o) {
 
     // Desde acá: módulo Comercial
     exigir(comercial, 'Las credenciales son del módulo Comercial.');
+    // Altas, papeles, tilde manual y bajas del padrón (Dirección o permiso explícito de Credenciales)
+    if (await altas.apiPanel(req, res, url, ruta, user, permisos)) return;
     if (ruta === 'emitir' && req.method === 'POST') {
       exigir(escribe, 'Tu usuario es de solo lectura.');
       const b = await readJsonBody(req, 256 * 1024);
@@ -597,7 +616,11 @@ function crearCredenciales(o) {
 
   function cerrar() { if (reloj) clearInterval(reloj); }
 
-  return { apiPublica, apiPanel, programar, revisarVencimientos, validar, generarToken, qrActual, emitir, renovar, crearSolicitud, cerrar, sesionApp, cors, clavePublica: () => FIRMA.publicaPem, _secretoQR: secretoQR };
+  return {
+    apiPublica, apiPanel, programar, revisarVencimientos, validar, generarToken, qrActual, emitir, renovar, crearSolicitud, cerrar, sesionApp, cors,
+    clavePublica: () => FIRMA.publicaPem, _secretoQR: secretoQR,
+    altaDesdeFicha: altas.altaDesdeFicha, barrido: altas.barrido, _altas: altas
+  };
 }
 
 module.exports = { crearCredenciales };

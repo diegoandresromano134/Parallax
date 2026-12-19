@@ -5,7 +5,11 @@
      grupo familiar (cónyuge, hijos…). Los convenios corporativos por cápita
      no son personas y no llevan credencial.
    · Estado efectivo de cada credencial: activa, por vencer, vencida,
-     suspendida (afiliado suspendido), baja o anulada.
+     suspendida (afiliado suspendido), baja o anulada. Con el circuito de
+     altas (js/core/credenciales-alta.js) suma: provisoria (15 días corridos
+     para que el familiar presente sus papeles), suspendida por documentación
+     vencida y baja manual. El alta o la baja manual (tilde del legajo) mandan
+     sobre las reglas automáticas.
    · Emisión, revisión diaria de vencimientos (qué vence y a quién avisar) y
      renovación por validación: una credencial vencida NO se renueva sola;
      se reactiva cuando el afiliado valida y actualiza sus datos.
@@ -50,10 +54,25 @@
     suspendida: { etiqueta: 'Suspendida', valida: false, tono: 'magenta' },
     baja: { etiqueta: 'Dada de baja', valida: false, tono: 'neutral' },
     anulada: { etiqueta: 'Anulada', valida: false, tono: 'neutral' },
-    sin_emitir: { etiqueta: 'Sin emitir', valida: false, tono: 'outline' }
+    sin_emitir: { etiqueta: 'Sin emitir', valida: false, tono: 'outline' },
+    // Circuito de altas: el familiar con papeles pendientes recibe una provisoria por 15 días corridos
+    provisoria: { etiqueta: 'Provisoria', valida: true, tono: 'amber' },
+    suspendida_doc: { etiqueta: 'Suspendida por documentación vencida', valida: false, tono: 'magenta' },
+    baja_manual: { etiqueta: 'Baja manual', valida: false, tono: 'magenta' }
   };
   const valida = (estado) => !!(ESTADOS[estado] || {}).valida;
   const etiqueta = (estado) => (ESTADOS[estado] || ESTADOS.sin_emitir).etiqueta;
+  /** Lo que lee el prestador cuando la credencial no habilita prestaciones. */
+  const NO_HABILITA = {
+    vencida: 'Credencial vencida: no habilita prestaciones.',
+    suspendida: 'Credencial suspendida: no habilita prestaciones.',
+    suspendida_doc: 'Credencial provisoria suspendida por documentación vencida: no habilita prestaciones hasta que se validen los papeles.',
+    baja_manual: 'Credencial dada de baja en forma manual: no habilita prestaciones.',
+    baja: 'Credencial dada de baja: no habilita prestaciones.',
+    anulada: 'Credencial anulada: no habilita prestaciones.',
+    sin_emitir: 'La credencial no está emitida: no habilita prestaciones.'
+  };
+  const motivoNoValida = (estado) => NO_HABILITA[estado] || `Credencial ${etiqueta(estado).toLowerCase()}: no habilita prestaciones.`;
 
   /* ---------- Padrón y grupo familiar ---------- */
   /** Persona del padrón (no un convenio corporativo por cápita). */
@@ -90,16 +109,53 @@
   /** ¿El integrante sigue en el grupo familiar? */
   const sigueEnGrupo = (afiliado, miembroId) => miembros(afiliado).some((m) => m.miembroId === miembroId);
 
-  /** Estado real de la credencial, combinando la credencial, el afiliado y la fecha. */
+  /** ¿La baja del padrón es posterior al alta manual? Entonces manda la baja (la última novedad gana). */
+  const bajaPosterior = (a, man) => a.estado === 'baja' && String((a.bajaPadron && a.bajaPadron.en) || a.baja || '') > String((man && man.en) || '');
+  /** Días corridos que le quedan a una provisoria (0 el día que se suspende). */
+  const diasProvisoria = (cred, hoy = fechas.hoy()) => (cred && cred.provisoria && cred.provisoria.vence ? Math.max(0, fechas.dias(hoy, cred.provisoria.vence)) : null);
+  /** ¿Es una provisoria que todavía no pasó a definitiva? */
+  const esProvisoria = (cred) => !!cred && cred.tipo === 'provisoria' && !!cred.provisoria && !cred.provisoria.definitivaEn;
+
+  /**
+   * Estado real de la credencial, combinando la credencial, el afiliado y la fecha.
+   * Orden: la baja manual manda sobre todo; el alta manual («Habilitación manual») manda sobre las reglas
+   * automáticas (provisoria vencida, baja del padrón anterior, vencimiento); después, la baja ejecutada,
+   * el padrón, el vencimiento y, para las provisorias, los 15 días corridos.
+   */
   function estadoEfectivo(db, cred, hoy = fechas.hoy()) {
     if (!cred) return 'sin_emitir';
     if (cred.estado === 'anulada') return 'anulada';
+    const man = cred.manual || null;
+    if (man && man.estado === 'baja') return 'baja_manual';
     const a = titularDe(db, cred.afiliadoId);
-    if (!a || a.estado === 'baja' || !sigueEnGrupo(a, cred.miembroId)) return 'baja';
+    if (!a || !sigueEnGrupo(a, cred.miembroId)) return 'baja';
+    if (man && man.estado === 'alta' && !bajaPosterior(a, man)) return 'activa';
+    if (cred.estado === 'baja' || a.estado === 'baja') return 'baja';
     if (a.estado === 'suspendido') return 'suspendida';
     if (cred.estado === 'vencida' || cred.vencimiento < hoy) return 'vencida';
+    if (esProvisoria(cred)) return hoy >= cred.provisoria.vence ? 'suspendida_doc' : 'provisoria';
     if (fechas.dias(hoy, cred.vencimiento) <= config(db).avisoPrevioDias) return 'por_vencer';
     return 'activa';
+  }
+  /** ¿La habilitó alguien a mano (y sigue así)? Para la etiqueta discreta «Habilitación manual». */
+  const habilitacionManual = (db, cred, hoy = fechas.hoy()) => !!(cred && cred.manual && cred.manual.estado === 'alta') && estadoEfectivo(db, cred, hoy) === 'activa';
+
+  /**
+   * Cobertura de una persona para el Padrón General (Prestaciones, Telemedicina y Liquidaciones):
+   * verde «Activo definitivo» (con «Habilitación manual» si corresponde), ámbar «Provisorio (X días
+   * restantes)» o rojo (suspendido por documentación, baja manual, baja): bloqueado y sin token.
+   */
+  function coberturaDe(db, cred, hoy = fechas.hoy()) {
+    const e = estadoEfectivo(db, cred, hoy);
+    const manual = habilitacionManual(db, cred, hoy);
+    if (e === 'activa' || e === 'por_vencer') return { clave: 'definitivo', texto: 'Activo definitivo', tono: 'verde', habilitado: true, manual, detalle: manual ? 'Habilitación manual' : '' };
+    if (e === 'provisoria') { const d = diasProvisoria(cred, hoy); return { clave: 'provisorio', texto: `Provisorio (${d} ${d === 1 ? 'día restante' : 'días restantes'})`, tono: 'ambar', habilitado: true, manual: false, dias: d, detalle: '' }; }
+    if (e === 'suspendida_doc') return { clave: 'suspendido', texto: 'Suspendido — falta documentación', tono: 'rojo', habilitado: false, manual: false, detalle: '' };
+    if (e === 'baja_manual') return { clave: 'baja_manual', texto: 'Baja manual', tono: 'rojo', habilitado: false, manual: true, detalle: '' };
+    if (e === 'baja' || e === 'anulada') return { clave: 'baja', texto: 'Baja', tono: 'rojo', habilitado: false, manual: false, detalle: '' };
+    if (e === 'suspendida') return { clave: 'suspendido', texto: 'Suspendido', tono: 'rojo', habilitado: false, manual: false, detalle: 'Afiliado suspendido en el padrón' };
+    if (e === 'vencida') return { clave: 'vencida', texto: 'Credencial vencida', tono: 'rojo', habilitado: false, manual: false, detalle: 'Se reactiva al validar los datos' };
+    return { clave: 'sin_credencial', texto: 'Sin credencial emitida', tono: 'gris', habilitado: false, manual: false, detalle: '' };
   }
 
   /** Datos de cada tarjeta del grupo familiar, en orden, para el carrusel y para la App. */
@@ -121,7 +177,10 @@
         obraSocialOrigen: (m.datos && m.datos.obraSocialOrigen) || afiliado.obraSocialOrigen || 'Sin derivación de aportes',
         vencimiento: c ? c.vencimiento : '',
         version: c ? c.version : 0,
-        estado: estadoEfectivo(db, c, hoy)
+        estado: estadoEfectivo(db, c, hoy),
+        // Circuito de altas: cuenta regresiva de la provisoria y el alta o la baja manual (para las pantallas)
+        provisoria: esProvisoria(c) ? { desde: c.provisoria.desde, vence: c.provisoria.vence, dias: diasProvisoria(c, hoy) } : null,
+        manual: c && c.manual ? { estado: c.manual.estado, en: c.manual.en, por: c.manual.por || '', motivo: c.manual.motivo || '' } : null
       };
     });
   }
@@ -130,9 +189,9 @@
   function padron(db, hoy = fechas.hoy()) {
     return L(db, 'afiliados').filter((a) => esPersona(a) && (a.estado === 'activo' || credencialesDe(db, a.id).length)).map((a) => {
       const t = tarjetas(db, a, hoy);
-      const peor = ['vencida', 'suspendida', 'por_vencer', 'sin_emitir', 'activa', 'baja', 'anulada'].find((e) => t.some((x) => x.estado === e)) || 'sin_emitir';
+      const peor = ['vencida', 'suspendida_doc', 'suspendida', 'baja_manual', 'por_vencer', 'provisoria', 'sin_emitir', 'activa', 'baja', 'anulada'].find((e) => t.some((x) => x.estado === e)) || 'sin_emitir';
       const proximo = t.map((x) => x.vencimiento).filter(Boolean).sort()[0] || '';
-      return { afiliado: a, tarjetas: t, estado: a.estado !== 'activo' && peor !== 'sin_emitir' ? (a.estado === 'suspendido' ? 'suspendida' : 'baja') : peor, vencimiento: proximo, sinEmitir: a.estado === 'activo' ? t.filter((x) => x.estado === 'sin_emitir').length : 0 };
+      return { afiliado: a, tarjetas: t, estado: a.estado !== 'activo' && peor !== 'sin_emitir' && !t.some((x) => valida(x.estado)) ? (a.estado === 'suspendido' ? 'suspendida' : 'baja') : peor, vencimiento: proximo, sinEmitir: a.estado === 'activo' && !gestionadaPorAlta(db, a.id) ? t.filter((x) => x.estado === 'sin_emitir').length : 0 };
     });
   }
 
@@ -141,19 +200,34 @@
    * Emite las credenciales que faltan para los afiliados activos (todos o los indicados).
    * @returns {{ops: object[], emitidas: number}}
    */
+  /**
+   * Los afiliados que entraron por una Ficha tienen su circuito de altas (colección altasCredencial):
+   * sus credenciales las emiten las reglas de cada plan (y las provisorias de la familia), no «Emitir».
+   */
+  const gestionadaPorAlta = (db, afiliadoId) => L(db, 'altasCredencial').some((x) => x.afiliadoId === afiliadoId);
+  /**
+   * Credenciales nuevas para los integrantes indicados de un grupo (los que ya tienen, no se tocan).
+   * extra(m) agrega campos a cada credencial (por ejemplo, tipo 'provisoria' y sus 15 días).
+   */
+  function opsEmitirMiembros(db, a, { hoy = fechas.hoy(), nuevoId, usuario = 'sistema', miembroIds = null, extra = null, vencimiento = null } = {}) {
+    const ops = [];
+    const vence = vencimiento || vencimientoDesde(db, hoy);
+    // Sufijos ya usados por el grupo (también los de credenciales anuladas: un número no se reutiliza)
+    const usados = new Set(credencialesDe(db, a.id).map((c) => Number(String(c.numero).split('/')[1])).filter((n) => Number.isFinite(n)));
+    const libre = () => { let n = 1; while (usados.has(n)) n += 1; return n; };
+    miembros(a).forEach((m) => {
+      if (miembroIds && !miembroIds.includes(m.miembroId)) return;
+      if (credencialDe(db, a.id, m.miembroId)) return;
+      const sufijo = m.titular && !usados.has(0) ? 0 : libre();
+      usados.add(sufijo);
+      ops.push({ op: 'insert', col: 'credenciales', rec: Object.assign({ id: nuevoId('cre'), afiliadoId: a.id, miembroId: m.miembroId, numero: numeroCredencial(a, sufijo), version: 1, estado: 'activa', emitidaEn: hoy, vencimiento: vence, vencidaEn: null, avisoPrevioEn: null, avisoVencidaEn: null, renovaciones: [], creadoPor: usuario, creadoEn: new Date().toISOString() }, extra ? extra(m) || {} : {}) });
+    });
+    return ops;
+  }
   function opsEmitir(db, { hoy = fechas.hoy(), afiliadoIds = null, nuevoId, usuario = 'sistema' } = {}) {
     const ops = [];
-    const vencimiento = vencimientoDesde(db, hoy);
-    L(db, 'afiliados').filter((a) => esPersona(a) && a.estado === 'activo' && (!afiliadoIds || afiliadoIds.includes(a.id))).forEach((a) => {
-      // Sufijos ya usados por el grupo (también los de credenciales anuladas: un número no se reutiliza)
-      const usados = new Set(credencialesDe(db, a.id).map((c) => Number(String(c.numero).split('/')[1])).filter((n) => Number.isFinite(n)));
-      const libre = () => { let n = 1; while (usados.has(n)) n += 1; return n; };
-      miembros(a).forEach((m) => {
-        if (credencialDe(db, a.id, m.miembroId)) return;
-        const sufijo = m.titular && !usados.has(0) ? 0 : libre();
-        usados.add(sufijo);
-        ops.push({ op: 'insert', col: 'credenciales', rec: { id: nuevoId('cre'), afiliadoId: a.id, miembroId: m.miembroId, numero: numeroCredencial(a, sufijo), version: 1, estado: 'activa', emitidaEn: hoy, vencimiento, vencidaEn: null, avisoPrevioEn: null, avisoVencidaEn: null, renovaciones: [], creadoPor: usuario, creadoEn: new Date().toISOString() } });
-      });
+    L(db, 'afiliados').filter((a) => esPersona(a) && a.estado === 'activo' && (!afiliadoIds || afiliadoIds.includes(a.id)) && !gestionadaPorAlta(db, a.id)).forEach((a) => {
+      ops.push(...opsEmitirMiembros(db, a, { hoy, nuevoId, usuario }));
     });
     return { ops, emitidas: ops.length };
   }
@@ -182,7 +256,7 @@
       porTitular.get(clave).credencialIds.push(cred.id);
     };
     L(db, 'credenciales').forEach((c) => {
-      if (c.estado === 'anulada') return;
+      if (c.estado === 'anulada' || c.estado === 'baja' || c.manual) return; // la baja ejecutada y el alta o la baja manual no vencen solas
       const a = titularDe(db, c.afiliadoId);
       const activo = !!a && a.estado === 'activo' && sigueEnGrupo(a, c.miembroId);
       if (c.estado === 'activa' && c.vencimiento < hoy) {
@@ -378,8 +452,15 @@
     return {
       nombre: t ? t.nombre : '', numero: cred.numero, plan: t ? t.plan : '', parentesco: t ? t.parentesco : '',
       vencimiento: cred.vencimiento, estado: estadoEfectivo(db, cred, hoy),
+      cobertura: coberturaDe(db, cred, hoy),
       dni: dni ? `${'•'.repeat(Math.max(0, dni.length - 3))}${dni.slice(-3)}` : ''
     };
+  }
+
+  /** Etiqueta de cobertura para un rechazo del validador: solo si la credencial no habilita (sin datos personales). */
+  function coberturaBloqueada(db, cred, hoy = fechas.hoy()) {
+    const c = coberturaDe(db, cred, hoy);
+    return c && !c.habilitado ? { clave: c.clave, texto: c.texto, tono: c.tono, habilitado: false } : null;
   }
 
   /* ---------- Alertas para el inicio y la agenda ---------- */
@@ -391,6 +472,9 @@
       activas: todas.filter((t) => t.estado === 'activa').length,
       porVencer: todas.filter((t) => t.estado === 'por_vencer').length,
       vencidas: todas.filter((t) => t.estado === 'vencida').length,
+      provisorias: todas.filter((t) => t.estado === 'provisoria').length,
+      suspendidasDoc: todas.filter((t) => t.estado === 'suspendida_doc').length,
+      bajasManuales: todas.filter((t) => t.estado === 'baja_manual').length,
       sinEmitir: p.reduce((s, x) => s + x.sinEmitir, 0),
       renovacionesPendientes: L(db, 'renovacionesCredencial').filter((r) => r.estado === 'pendiente').length
     };
@@ -411,7 +495,8 @@
     alertas,
     CONFIG_BASE, config, ESTADOS, valida, etiqueta,
     esPersona, miembros, idIntegrante, titularDe, plan, credencialesDe, credencialDe, porNumero, compacto, numeroCredencial,
-    estadoEfectivo, tarjetas, padron, opsEmitir, vencimientoDesde, revisar, opsRenovar, CAMPOS_CONTACTO, CAMPOS_SALUD, mensajeAviso,
+    estadoEfectivo, tarjetas, padron, opsEmitir, opsEmitirMiembros, gestionadaPorAlta, vencimientoDesde, revisar, opsRenovar, CAMPOS_CONTACTO, CAMPOS_SALUD, mensajeAviso,
+    NO_HABILITA, motivoNoValida, esProvisoria, diasProvisoria, habilitacionManual, coberturaDe, coberturaBloqueada, sigueEnGrupo,
     QR_PREFIJO, QR_DIGITOS, totp, verificarTotp, igualSeguro, textoQR, leerQR,
     TOKEN_DIGITOS, formatoToken, limpiarToken, mensajeToken, base32, deBase32, datosPrestador, resumen,
     sha256, hmacSha256, hex

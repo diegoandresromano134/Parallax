@@ -322,6 +322,7 @@
         <text x="70" y="${470 + (d.experiencia || []).length * 54}" font-size="15" font-weight="700" fill="#1f6f78" letter-spacing="2">FORMACIÓN</text><text x="70" y="${500 + (d.experiencia || []).length * 54}" font-size="18" fill="#33464b">${e(d.estudios || '')}</text>
         <text x="360" y="900" font-size="13" fill="#9aa7ab" text-anchor="middle">Currículum de ejemplo · datos ficticios</text></svg>`;
     }
+    if (d.tipo === 'papel') return papelDemoSvg(d);
     const cuerpo = d.texto || (d.dias > 1
       ? `Certifico que ${d.paciente}, DNI ${d.dni || '—'}, fue asistido/a en el día de la fecha y presenta ${d.diagnostico || 'un cuadro que requiere reposo'}. Se indica reposo de ${d.dias} días a partir del ${fechaLarga(d.desde)}.`
       : `Se deja constancia de que ${d.paciente}, DNI ${d.dni || '—'}, concurrió a consulta médica el día ${fechaLarga(d.desde)}.`);
@@ -336,6 +337,51 @@
         <path d="M400 715c20-30 40 10 60-12s25-30 40-5 20 15 45-10 15 20 30 5" fill="none" stroke="${tinta}" stroke-width="2.6" stroke-linecap="round"/>
         <g transform="rotate(-8 500 760)"><ellipse cx="500" cy="770" rx="118" ry="44" fill="none" stroke="#4b3fa0" stroke-width="2.5" opacity="0.75"/><text x="500" y="764" font-family="Arial, sans-serif" font-size="15" font-weight="700" fill="#4b3fa0" text-anchor="middle" opacity="0.8">${e(d.medico || '')}</text><text x="500" y="786" font-family="Arial, sans-serif" font-size="13" fill="#4b3fa0" text-anchor="middle" opacity="0.8">${e(d.especialidad || '')} · ${e(d.matricula || '')}</text></g>
         <text x="360" y="852" font-family="Arial, sans-serif" font-size="12" fill="#a0a8ad" text-anchor="middle">Certificado de ejemplo · datos ficticios</text></g></svg>`;
+  }
+
+  /**
+   * Papeles del grupo familiar (circuito de credenciales): tarjeta de identidad genérica (frente o dorso)
+   * o una partida/constancia. Siempre marcados como ejemplo con datos ficticios.
+   */
+  function papelDemoSvg(d) {
+    const e = esc;
+    const pie = '<text x="360" y="932" font-family="Arial, sans-serif" font-size="13" fill="#9aa7ab" text-anchor="middle">Documento de ejemplo · datos ficticios</text>';
+    if (d.papel === 'dni') {
+      const dni = String(d.dni || '').replace(/\D/g, '');
+      const barras = Array.from({ length: 46 }, (_, i) => `<rect x="${150 + i * 9}" y="590" width="${(i * 7 + dni.length) % 3 === 0 ? 5 : 2}" height="70" fill="#253238"/>`).join('');
+      const tarjeta = d.cara === 'dorso'
+        ? `<rect x="110" y="300" width="500" height="320" rx="22" fill="#dfe9ec"/><text x="140" y="350" font-size="16" fill="#4c5d63">DOMICILIO</text><text x="140" y="378" font-size="20" fill="#1d2b2f">Calle de ejemplo 123 · Ciudad</text>
+          <text x="140" y="420" font-size="16" fill="#4c5d63">FECHA DE EMISIÓN</text><text x="140" y="448" font-size="20" fill="#1d2b2f">${e(fechaLarga('2024-03-15'))}</text>
+          <rect x="140" y="470" width="440" height="58" rx="6" fill="#fff"/><text x="152" y="494" font-family="'Courier New', monospace" font-size="17" fill="#1d2b2f">IDARG${e(dni)}&lt;&lt;&lt;&lt;EJEMPLO&lt;&lt;&lt;</text><text x="152" y="518" font-family="'Courier New', monospace" font-size="17" fill="#1d2b2f">${e(String(d.nombre || '').toUpperCase().replace(/\s+/g, '<').slice(0, 30))}</text>
+          <g transform="translate(-10 -20)">${barras}</g>`
+        : `<rect x="110" y="300" width="500" height="320" rx="22" fill="#e6f1ee"/><rect x="110" y="300" width="500" height="56" rx="22" fill="#2f7f7a"/><rect x="110" y="330" width="500" height="26" fill="#2f7f7a"/>
+          <text x="360" y="336" font-size="19" font-weight="700" fill="#fff" text-anchor="middle" letter-spacing="2">DOCUMENTO DE IDENTIDAD · EJEMPLO</text>
+          <rect x="140" y="380" width="130" height="165" rx="10" fill="#c9d6d9"/><circle cx="205" cy="440" r="34" fill="#9fb2b7"/><path d="M150 540c8-44 30-60 55-60s47 16 55 60z" fill="#9fb2b7"/>
+          <text x="295" y="400" font-size="15" fill="#4c5d63">APELLIDO Y NOMBRE</text><text x="295" y="426" font-size="21" font-weight="700" fill="#1d2b2f">${e(d.nombre || '')}</text>
+          <text x="295" y="462" font-size="15" fill="#4c5d63">DOCUMENTO</text><text x="295" y="488" font-size="24" font-weight="700" fill="#1d2b2f" font-family="'Courier New', monospace">${e(dni.replace(/\B(?=(\d{3})+(?!\d))/g, '.'))}</text>
+          <text x="295" y="524" font-size="15" fill="#4c5d63">NACIMIENTO</text><text x="295" y="550" font-size="20" fill="#1d2b2f">${e(fechaLarga(d.nacimiento) || '—')}</text>
+          <text x="140" y="596" font-size="14" fill="#6b7b80">Tarjeta genérica de demostración: no reproduce ningún documento oficial.</text>`;
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 960" font-family="Helvetica, Arial, sans-serif"><rect width="720" height="960" fill="#2c3136"/>
+        <text x="360" y="200" font-size="26" font-weight="700" fill="#e8eef0" text-anchor="middle">${d.cara === 'dorso' ? 'Dorso' : 'Frente'} del DNI</text><text x="360" y="236" font-size="17" fill="#aab7bb" text-anchor="middle">${e(d.vinculo || '')} de ${e(d.titular || '')}</text>
+        <g transform="rotate(-1.5 360 460)">${tarjeta}</g>${pie}</svg>`;
+    }
+    const TIT = { partida_nacimiento: 'ACTA DE NACIMIENTO', partida_matrimonio: 'ACTA DE MATRIMONIO', convivencia: 'CERTIFICADO DE UNIÓN CONVIVENCIAL', a_cargo: 'CONSTANCIA DE FAMILIAR A CARGO' };
+    const TXT = {
+      partida_nacimiento: `Se deja constancia del nacimiento de ${d.nombre}${d.nacimiento ? ` el ${fechaLarga(d.nacimiento)}` : ''}, inscripto/a como hijo/a de ${d.titular}.`,
+      partida_matrimonio: `Se deja constancia de que ${d.titular} y ${d.nombre} contrajeron matrimonio, según consta en el libro de actas de este registro.`,
+      convivencia: `Se certifica la unión convivencial inscripta entre ${d.titular} y ${d.nombre}, con domicilio común declarado.`,
+      a_cargo: `Se deja constancia de que ${d.nombre} se encuentra a cargo de ${d.titular} (tenencia, guarda o familiar a cargo), según la resolución adjunta.`
+    };
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 960"><rect width="720" height="960" fill="#3a3f45"/>
+      <g transform="rotate(-1.6 360 480)"><rect x="80" y="70" width="560" height="800" fill="#fbfaf4" stroke="#d8d2bd" stroke-width="2"/>
+        <g font-family="Georgia, 'Times New Roman', serif"><text x="360" y="150" font-size="17" fill="#6b6650" text-anchor="middle" letter-spacing="2">REGISTRO DE EJEMPLO</text>
+        <text x="360" y="210" font-size="27" font-weight="700" fill="#2a2a2a" text-anchor="middle" letter-spacing="2">${e(TIT[d.papel] || 'CONSTANCIA')}</text>
+        <line x1="140" y1="240" x2="580" y2="240" stroke="#c9c2a8" stroke-width="2"/>
+        ${lineas(TXT[d.papel] || `Constancia de ${d.nombre}.`, 44).map((l, i) => `<text x="130" y="${310 + i * 40}" font-size="22" fill="#2a2a2a">${e(l)}</text>`).join('')}
+        <text x="130" y="560" font-size="18" fill="#5b5b5b">DNI: ${e(d.dni || '—')}</text><text x="130" y="594" font-size="18" fill="#5b5b5b">Fecha: ${e(fechaLarga('2026-11-20'))}</text></g>
+        <path d="M390 700c20-30 40 10 60-12s25-30 40-5 20 15 45-10" fill="none" stroke="#1d3f8f" stroke-width="2.6" stroke-linecap="round"/>
+        <circle cx="210" cy="720" r="56" fill="none" stroke="#7a4fa0" stroke-width="2.5" opacity="0.7"/><text x="210" y="726" font-family="Arial, sans-serif" font-size="12" fill="#7a4fa0" text-anchor="middle" opacity="0.8">SELLO DE EJEMPLO</text></g>
+      ${pie}</svg>`;
   }
 
   SALUD.h = h;

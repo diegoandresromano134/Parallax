@@ -22,6 +22,7 @@
   <link rel="stylesheet" href="css/ventas.css">
   <link rel="stylesheet" href="css/autorizaciones.css">
   <link rel="stylesheet" href="css/padron.css">
+  <link rel="stylesheet" href="css/papeles.css">
 </head>
 <body class="panel metal salud con-chat">
   <script src="js/lib/iconos.js"></script>
@@ -62,12 +63,14 @@
         <a class="side-link" href="#autorizaciones" data-route="autorizaciones" data-modulo="prestacional"><svg class="i" aria-hidden="true"><use href="#i-file-check"/></svg> Autorizaciones <span class="count" id="count-autorizaciones" hidden></span></a>
         <a class="side-link" href="#validador" data-route="validador" data-modulo="prestacional"><svg class="i" aria-hidden="true"><use href="#i-scan"/></svg> Validar credencial</a>
         <a class="side-link" href="#afiliados-importar" data-route="afiliados" data-sub="importar" data-roles="prestaciones"><svg class="i" aria-hidden="true"><use href="#i-upload"/></svg> Altas y bajas del padrón</a>
+        <a class="side-link" href="#padron" data-route="padron" data-modulo="prestacional"><svg class="i" aria-hidden="true"><use href="#i-id-card"/></svg> Padrón general (cobertura)</a>
 
         <p class="side-label" data-modulo="direccionMedica">Dirección médica</p>
         <a class="side-link" href="#direccion" data-route="direccion" data-modulo="direccionMedica"><svg class="i" aria-hidden="true"><use href="#i-stethoscope"/></svg> Tablero médico <span class="count" id="count-firmas" hidden></span></a>
 
         <p class="side-label" data-modulo="telemedicina">Telemedicina</p>
         <a class="side-link" href="#telemedicina" data-route="telemedicina" data-modulo="telemedicina"><svg class="i" aria-hidden="true"><use href="#i-stethoscope"/></svg> Guardia virtual <span class="count" id="count-tele" hidden></span></a>
+        <a class="side-link" href="#padron" data-route="padron" data-roles="telemedico"><svg class="i" aria-hidden="true"><use href="#i-id-card"/></svg> Cobertura de mis pacientes</a>
 
         <p class="side-label" data-modulo="legal">Legales</p>
         <a class="side-link" href="#expedientes" data-route="expedientes" data-modulo="legal"><svg class="i" aria-hidden="true"><use href="#i-scale"/></svg> Expedientes y buzón <span class="count" id="count-legales" hidden></span></a>
@@ -143,12 +146,15 @@
   <script src="js/core/medios.js"></script>
   <script src="js/core/normativa.js"></script>
   <script src="js/core/padron.js"></script>
+  <script src="js/core/credenciales-alta.js"></script>
   <script src="js/core/demo.js"></script>
   <script src="js/core/herramientas.js"></script>
   <script src="js/core/datos.js"></script>
   <script src="js/ayudantes.js"></script>
   <script src="js/credenciales-servicio.js"></script>
   <script src="js/credencial-ui.js"></script>
+  <script src="js/papeles-afiliado.js"></script>
+  <script src="js/credencial-alta-ui.js"></script>
   <script src="js/firmas-servicio.js"></script>
   <script src="js/voz-servicio.js"></script>
   <script src="js/atencion-servicio.js"></script>
@@ -183,6 +189,7 @@
   <script src="js/vistas/afiliados-importar.js"></script>
   <script src="js/vistas/afiliados.js"></script>
   <script src="js/vistas/credenciales.js"></script>
+  <script src="js/vistas/padron-general.js"></script>
   <script src="js/vistas/app-afiliado.js"></script>
   <script src="js/vistas/llamadas.js"></script>
   <script src="js/vistas/validador.js"></script>

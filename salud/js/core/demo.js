@@ -7,16 +7,16 @@
    semilla → mismos datos). Todos los nombres son inventados.
    ========================================================================== */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./modelo.js'), require('./calculos.js'), require('./prestacional.js'), require('./credenciales.js'), require('./firmas.js'), require('./juridico.js'), require('./voz.js'), require('./atencion.js'), require('./ventas.js'), require('./normativa.js'), require('./rnas.js'), require('./padron.js'));
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./modelo.js'), require('./calculos.js'), require('./prestacional.js'), require('./credenciales.js'), require('./firmas.js'), require('./juridico.js'), require('./voz.js'), require('./atencion.js'), require('./ventas.js'), require('./normativa.js'), require('./rnas.js'), require('./padron.js'), require('./credenciales-alta.js'));
   else {
     root.SALUD = root.SALUD || {};
-    root.SALUD.demo = factory(root.SALUD.modelo, root.SALUD.calculos, root.SALUD.prestacional, root.SALUD.credenciales, root.SALUD.firmas, root.SALUD.juridico, root.SALUD.voz, root.SALUD.atencion, root.SALUD.ventas, root.SALUD.normativa, root.SALUD.rnas, root.SALUD.padron);
+    root.SALUD.demo = factory(root.SALUD.modelo, root.SALUD.calculos, root.SALUD.prestacional, root.SALUD.credenciales, root.SALUD.firmas, root.SALUD.juridico, root.SALUD.voz, root.SALUD.atencion, root.SALUD.ventas, root.SALUD.normativa, root.SALUD.rnas, root.SALUD.padron, root.SALUD.credAlta);
   }
-})(typeof self !== 'undefined' ? self : this, function (modelo, calc, prest, cred, firmas, juridico, voz, atencion, ventas, normativa, rnas, padron) {
+})(typeof self !== 'undefined' ? self : this, function (modelo, calc, prest, cred, firmas, juridico, voz, atencion, ventas, normativa, rnas, padron, credAlta) {
   'use strict';
 
   /** Versión de los datos de ejemplo: si cambia, la demostración regenera los guardados en el navegador. */
-  const VERSION = 14; // 2: legajos, vacaciones, legales y prestacional · 3: credenciales digitales · 4: firmas de la Dirección médica · 5: expedientes y buzón de Legales · 6: asistente telefónico, autorizaciones y telemedicina · 7: Ventas y Auditoría de Fichas · 8: Clave Fiscal al final, domicilio completo y trazabilidad por nombre · 9: Celius y MyC (antes Celsius y MIC) · 10: código de plan MyC-PMO · 11: correcciones que habilita Auditoría al observar y aporte mínimo PMO · 12: etapas con nombre claro, broker y auditora con nombre y apellido · 13: obra social del padrón RNAS y modalidad de pago de la cuota · 14: importaciones de altas y bajas del padrón ARCA/SSS
+  const VERSION = 15; // 2: legajos, vacaciones, legales y prestacional · 3: credenciales digitales · 4: firmas de la Dirección médica · 5: expedientes y buzón de Legales · 6: asistente telefónico, autorizaciones y telemedicina · 7: Ventas y Auditoría de Fichas · 8: Clave Fiscal al final, domicilio completo y trazabilidad por nombre · 9: Celius y MyC (antes Celsius y MIC) · 10: código de plan MyC-PMO · 11: correcciones que habilita Auditoría al observar y aporte mínimo PMO · 12: etapas con nombre claro, broker y auditora con nombre y apellido · 13: obra social del padrón RNAS y modalidad de pago de la cuota · 14: importaciones de altas y bajas del padrón ARCA/SSS · 15: altas de credenciales por plan, provisorias de 15 días, robot de avisos y tilde manual
 
   const { fechas, r2 } = calc;
 
@@ -693,6 +693,7 @@
     if (voz && cred) atencionDemo(db, { hoy, id, ts, semilla, at: atencion });
     if (ventas && normativa && cred) ventasDemo(db, { hoy, id, ts });
     if (padron && ventas) padronDemo(db, { hoy, id });
+    if (credAlta && ventas && cred) credencialesAltaDemo(db, { hoy, id });
     return db;
   }
 
@@ -1148,13 +1149,19 @@
       Object.assign(f, { aprobadaEn: iso(h), aprobadaPor: { id: ADM.id, nombre: ADM.nombre }, hashCierre });
       const a = V.afiliadoDesde(db, f, { nuevoId: id, hoy: fechas.sumarDias(hoy, -Math.floor(h / 24)) });
       db.afiliados.push(a);
+      // La Ficha ya tiene que estar guardada: el alta de credenciales lee sus requisitos (QR, aporte, contrato)
+      add(f);
       f.afiliadoId = a.id;
-      const r = cred.opsEmitir(db, { hoy, afiliadoIds: [a.id], nuevoId: id, usuario: 'sistema' });
+      // Credenciales: alta según el plan (PMO y Plan Único se activan en el acto; Génesis espera la 1.ª cuota)
+      const r = credAlta
+        ? credAlta.opsAltaDesdeFicha(db, f, { hoy: fechas.sumarDias(hoy, -Math.floor(h / 24)), ahora: iso(h), nuevoId: id, usuario: { id: null, nombre: 'Aprobación de Ficha' } })
+        : cred.opsEmitir(db, { hoy, afiliadoIds: [a.id], nuevoId: id, usuario: 'sistema' });
+      ['altasCredencial', 'papelesCredencial', 'historialCredencial'].forEach((c) => { if (!Array.isArray(db[c])) db[c] = []; });
       r.ops.forEach((op) => { if (op.op === 'insert') db[op.col].push(op.rec); else { const x = db[op.col].find((y) => y.id === op.id); if (x) Object.assign(x, op.patch); } });
       const c = V.comisionDe(db, f, { nuevoId: id, hoy });
       db.comisiones.push(c);
       f.comision = { id: c.id, monto: c.monto, estado: c.estado };
-      const ev = { id: id('evt'), tipo: 'ficha.aprobada', payload: { fichaId: f.id, numero: f.numero, unidad: f.unidad, modalidad: f.modalidad }, creadoEn: iso(h), entregas: [{ destino: 'interno:padron', estado: 'ok', intentos: 1, resultado: { afiliadoId: a.id, numero: a.numero } }, { destino: 'interno:credenciales', estado: 'ok', intentos: 1, resultado: { emitidas: r.emitidas } }, { destino: 'interno:comisiones', estado: 'ok', intentos: 1, resultado: { comisionId: c.id, monto: c.monto } }, { destino: 'https://erp.ejemplo.com/webhooks/care', estado: 'ok', intentos: 1, resultado: { http: 200 } }] };
+      const ev = { id: id('evt'), tipo: 'ficha.aprobada', payload: { fichaId: f.id, numero: f.numero, unidad: f.unidad, modalidad: f.modalidad }, creadoEn: iso(h), entregas: [{ destino: 'interno:padron', estado: 'ok', intentos: 1, resultado: { afiliadoId: a.id, numero: a.numero } }, { destino: 'interno:credenciales', estado: 'ok', intentos: 1, resultado: Object.assign({ emitidas: r.emitidas }, r.alta ? { alta: r.activada ? 'activada' : r.falta } : {}) }, { destino: 'interno:comisiones', estado: 'ok', intentos: 1, resultado: { comisionId: c.id, monto: c.monto } }, { destino: 'https://erp.ejemplo.com/webhooks/care', estado: 'ok', intentos: 1, resultado: { http: 200 } }] };
       db.eventos.push(ev);
       f.triggers = { eventoId: ev.id, entregas: ev.entregas.map((x) => ({ destino: x.destino, estado: x.estado, resultado: x.resultado })) };
       f.historial.push({ en: iso(h), por: ADM.nombre, accion: 'Cierre definitivo', detalle: 'Alta en el padrón, credenciales y comisión' });
@@ -1171,7 +1178,7 @@
     const P = (nombre, apellido, dni, edad, sexo = 'F') => ({ nombre, apellido, dni: String(dni), nacimiento: nac(edad), sexo });
     const hijo = (nombre, apellido, dni, edad) => ({ nombre, apellido, dni: String(dni), nacimiento: nac(edad), vinculo: 'Hijo/a' });
     const conyuge = (nombre, apellido, dni, edad) => ({ nombre, apellido, dni: String(dni), nacimiento: nac(edad), vinculo: 'Cónyuge' });
-    const add = (f) => { db.fichas.push(f); return f; };
+    const add = (f) => { if (!db.fichas.includes(f)) db.fichas.push(f); return f; };
     const B = BROKERS;
 
     // 1. Borrador del broker de la demostración (le faltan documentos)
@@ -1234,6 +1241,14 @@
     })());
     // 24. Génesis Directo aprobado: el enlace seguro para adherir el medio de pago ya salió (falta que el afiliado lo use)
     add((() => { const x = nueva({ modalidad: 'directo', broker: B.vale, horas: 180, titular: P('Sofía', 'Delgado', 38654321, 30), os: '126205', pago: 'mercado_pago' }); enviar(x, 178); ingreso(x, 160); firmarHasta(x, 130); aprobar(x, 120); enlacePago(x, 100); return x; })());
+    // 25 a 27. Aprobadas con grupo familiar: el titular quedó activo definitivo y la familia, con credenciales provisorias por 15 días
+    const fam = (nombre, apellido, dni, edad, vinculo) => ({ nombre, apellido, dni: String(dni), nacimiento: nac(edad), vinculo });
+    // 25. Care Salud · Plan Único: aprobada hace 6 días (faltan 9 días); un hijo ya mandó el DNI y al cónyuge se lo observaron
+    add((() => { const x = nueva({ modalidad: 'unico', broker: B.vale, horas: 330, titular: P('Verónica', 'Aguirre', 31245678, 39), familiares: [conyuge('Martín', 'Aguirre', 30234567, 41), hijo('Lucía', 'Aguirre', 50123456, 12), hijo('Benjamín', 'Aguirre', 53456789, 7)] }); enviar(x, 328); ingreso(x, 310); telefonica(x, 290); firmarHasta(x, 270); pedirClave(x, 250); cargarClave(x, 240); qrArca(x, 160); aprobar(x, 149); return x; })());
+    // 26. MyC · PMO: aprobada hace 16 días; la concubina y el menor a cargo no mandaron sus papeles y se suspendieron solas
+    add((() => { const x = nueva({ unidad: 'myc', modalidad: 'pmo', broker: B.lucas, horas: 560, titular: P('Ramiro', 'Ojeda', 29876123, 43, 'M'), familiares: [fam('Daniela', 'Suárez', 31876234, 38, 'Concubino/a'), fam('Thiago', 'Ojeda', 56789012, 5, 'Menor a cargo')] }); enviar(x, 558); ingreso(x, 540); telefonica(x, 520); firmarHasta(x, 480); pedirClave(x, 450); cargarClave(x, 440, { autogestion: true }); qrArca(x, 400); aprobar(x, 387); return x; })());
+    // 27. Celius · PMO: aprobada hace 13 días (faltan 2 días): el hijo subió solo el frente del DNI
+    add((() => { const x = nueva({ unidad: 'celius', modalidad: 'pmo', broker: B.vale, horas: 480, titular: P('Cecilia', 'Ponce', 33445566, 36), familiares: [hijo('Joaquín', 'Ponce', 52987654, 10)] }); enviar(x, 478); ingreso(x, 460); telefonica(x, 440); firmarHasta(x, 400); pedirClave(x, 380); cargarClave(x, 372); qrArca(x, 330); aprobar(x, 314); return x; })());
     db.fichas.forEach((x) => V.recalcular(db, x, hoy));
 
     // Base normativa inicial
@@ -1408,6 +1423,135 @@
         futuros.forEach((a) => { if (a.estado === 'futuro') a.estado = 'activo'; });
       }
     });
+  }
+
+  /* ---------- Credenciales: altas por plan, provisorias de 15 días, robot de avisos y tilde manual ----------
+     Repasa día por día las últimas tres semanas con el mismo barrido automático que corre el servidor:
+     así la demostración muestra familias en cada momento del circuito (provisorias con la cuenta
+     regresiva, papeles en validación u observados, provisorias suspendidas al día 15), una 1.ª cuota
+     confirmada, una habilitación manual, una baja manual y una baja del padrón ejecutada. */
+  function credencialesAltaDemo(db, { hoy, id }) {
+    const CA = credAlta;
+    ['altasCredencial', 'papelesCredencial', 'historialCredencial', 'avisosCredencial', 'documentos', 'tokensCredencial'].forEach((c) => { if (!Array.isArray(db[c])) db[c] = []; });
+    const aplicar = (ops) => ops.forEach((op) => { if (op.op === 'insert') db[op.col].push(op.rec); else { const r = db[op.col].find((x) => x.id === op.id); if (r) Object.assign(r, op.patch); } });
+    const bloquear = (ids, motivo) => db.tokensCredencial.forEach((t) => { if (ids.includes(t.credencialId) && t.estado === 'vigente') Object.assign(t, { estado: 'anulado', motivo }); });
+    const OPER = { id: 'demo-credenciales', nombre: 'Sabrina Godoy' };
+    const DIR = { id: 'demo-admin', nombre: 'Diego Andrés Romano' };
+    const tope = new Date().toISOString();
+    const pad = (x) => String(x).padStart(2, '0');
+    const dia = (d) => fechas.sumarDias(hoy, d);
+    const isoDia = (d, hh, mm = 0) => { const s = `${dia(d)}T${pad(hh)}:${pad(mm)}:00.000Z`; return s > tope ? tope : s; };
+    const empresa = (db.config.empresa || {}).nombre || 'Tu prepaga';
+    let w = 0;
+    // Los avisos del robot, como si ya hubieran salido (en el servidor los manda la mensajería)
+    const enviados = (avisos) => avisos.forEach((av) => {
+      w += 1;
+      if (av.estado === 'pendiente') Object.assign(av, { estado: av.canal === 'whatsapp' ? (w % 3 ? 'leido' : 'entregado') : 'enviado', detalle: av.canal === 'whatsapp' ? 'Enviado por WhatsApp Cloud API' : 'Enviado', mensajeId: av.canal === 'whatsapp' ? `wamid.demo${id('w')}` : '', intentos: 1, ultimoIntento: av.fecha });
+      db.avisosCredencial.push(av);
+    });
+    const avisar = (alta, etapa, hoyAviso, ahora, o = {}) => enviados(CA.avisosEtapa(db, alta, etapa, Object.assign({ hoy: hoyAviso, ahora, nuevoId: id, empresa }, o)).avisos);
+    const fichaDe = (dni) => db.fichas.find((f) => f.titular && String(f.titular.dni) === String(dni) && f.afiliadoId);
+    const titular = (dni) => { const f = fichaDe(dni); return f ? cred.titularDe(db, f.afiliadoId) : null; };
+    const miembro = (a, dni) => (a ? cred.miembros(a).find((m) => String(m.dni) === String(dni)) : null);
+    /** Un papel cargado: la foto (de ejemplo) queda en Documentos y el papel, «pendiente de validar». */
+    const subir = (a, m, papel, caras, d, hh, origen = 'enlace') => {
+      if (!a || !m) return null;
+      const archivos = caras.map((cara, k) => {
+        const doc = {
+          id: id('doc'), entidad: 'credencialPapel', entidadId: a.id, categoria: CA.PAPELES[papel].nombre,
+          nombre: papel === 'dni' ? `dni-${cara}-${m.dni}.jpg` : `${papel.replace(/_/g, '-')}-${m.dni}.jpg`, tipo: 'image/jpeg', tamano: 280000 + ((Number(m.dni) + k) % 9) * 41000,
+          subidoPor: origen === 'enlace' ? 'Titular (enlace seguro)' : OPER.nombre, subidoEn: isoDia(d, hh), creadoEn: isoDia(d, hh),
+          demo: { tipo: 'papel', papel, cara: papel === 'dni' ? cara : null, nombre: m.nombre, dni: m.dni, nacimiento: m.nacimiento, vinculo: m.vinculo || m.parentesco, titular: `${a.nombre} ${a.apellido}` }
+        };
+        db.documentos.push(doc);
+        return { docId: doc.id, nombre: doc.nombre, tipo: doc.tipo, tamano: doc.tamano, cara: papel === 'dni' ? cara : null };
+      });
+      const r = CA.opsRecibirPapel(db, { afiliadoId: a.id, miembroId: m.miembroId, papel, archivos, origen, usuario: origen === 'enlace' ? null : OPER, ahora: isoDia(d, hh), nuevoId: id });
+      aplicar(r.ops);
+      return r.papelId;
+    };
+
+    // Casos guionados (Fichas de ejemplo aprobadas): A = Care Salud Plan Único (25), B = MyC PMO (26), C = Celius PMO (27)
+    const A = titular(31245678);
+    const B = titular(29876123);
+    const Cc = titular(33445566);
+    const tomas = titular(36444555); // Génesis Directo: esperaba la 1.ª cuota
+    const carolina = titular(31987321); // Génesis Híbrido: espera la 1.ª cuota (habilitación manual del titular)
+    // Un afiliado de antes del circuito de Fichas, con grupo familiar y credenciales vigentes (para la baja manual)
+    const legado = db.afiliados.filter((a) => cred.esPersona(a) && a.estado === 'activo' && !CA.altaDe(db, a.id) && cred.miembros(a).length >= 3
+      && cred.miembros(a).every((m) => { const c = cred.credencialDe(db, a.id, m.miembroId); return c && cred.estadoEfectivo(db, c, hoy) === 'activa'; }))[4] || null;
+
+    const bienvenidas = new Set();
+    let ultimo = null;
+    for (let d = -20; d <= 0; d += 1) {
+      const fecha = dia(d);
+      // Kit de bienvenida de las altas que se activaron solas al aprobarse la Ficha (Plan Único y PMO)
+      db.altasCredencial.filter((x) => x.activadaEn && x.activadaEl === fecha && !bienvenidas.has(x.id)).forEach((x) => { bienvenidas.add(x.id); avisar(x, 'bienvenida', fecha, x.activadaEn); });
+      // Barrido automático de las 9: activa lo que ya cumple su regla, suspende al día 15 y manda el aviso que toca
+      const ahora = isoDia(d, 9, 0);
+      const r = CA.planBarrido(db, { hoy: fecha, ahora, nuevoId: id });
+      aplicar(r.ops);
+      bloquear(r.anular, 'Provisoria suspendida por documentación vencida');
+      r.avisos.forEach((av) => { if (av.etapa === 'bienvenida') bienvenidas.add(av.altaId); avisar(CA.altaPorId(db, av.altaId) || av.alta, av.etapa, fecha, ahora); });
+      ultimo = { fecha: ahora, motivo: 'programada', activadas: r.activadas.length, suspendidas: r.suspendidas.length, avisos: r.avisos.length };
+
+      if (d === -8 && tomas) {
+        // Génesis Directo: Credenciales confirma la 1.ª cuota y el alta se activa en el acto
+        const f = fichaDe(36444555);
+        const rc = CA.opsCuota(db, tomas.id, { fecha: dia(-9), medio: ventas.modalidadPagoDe(f).nombre, referencia: 'Op. 81234567', usuario: OPER, hoy: fecha, ahora: isoDia(d, 10, 40), nuevoId: id });
+        aplicar(rc.ops);
+        if (rc.activada) { const x = CA.altaDe(db, tomas.id); bienvenidas.add(x.id); avisar(x, 'bienvenida', fecha, isoDia(d, 10, 41)); }
+      }
+      if (d === -5 && carolina) {
+        // Génesis Híbrido sin la 1.ª cuota: Dirección habilita a mano a la titular (internación programada)
+        aplicar(CA.opsManual(db, { afiliadoId: carolina.id, miembroId: carolina.id, accion: 'alta', motivo: 'Excepción autorizada', detalle: 'Internación programada antes de acreditar la 1.ª cuota.', usuario: DIR, hoy: fecha, ahora: isoDia(d, 18, 12), nuevoId: id }).ops);
+      }
+      if (d === -4 && A) {
+        // Familia A: desde el enlace seguro, el DNI de Lucía y el de Martín (frente y dorso)
+        subir(A, miembro(A, 50123456), 'dni', ['frente', 'dorso'], d, 21, 'enlace');
+        subir(A, miembro(A, 30234567), 'dni', ['frente', 'dorso'], d, 21, 'enlace');
+      }
+      if (d === -3) {
+        if (A) {
+          // Credenciales observa el DNI de Martín: el robot le avisa al titular por mail y WhatsApp
+          const m = miembro(A, 30234567);
+          const p = m && CA.papelesDe(db, A.id, m.miembroId).find((x) => x.papel === 'dni');
+          if (p) {
+            const ro = CA.opsObservarPapel(db, { papelId: p.id, motivo: 'La imagen está borrosa o no se lee', detalle: 'El dorso salió movido: sacale la foto con buena luz y sin flash.', usuario: OPER, ahora: isoDia(d, 11, 30), nuevoId: id });
+            aplicar(ro.ops);
+            avisar(CA.altaDe(db, A.id), 'observado', fecha, isoDia(d, 11, 31), { observado: { miembro: m.nombre, papel: CA.PAPELES.dni.nombre, motivo: ro.observacion } });
+          }
+        }
+        if (legado) {
+          // Baja manual del último integrante de un grupo de antes del circuito (decisión de Dirección)
+          const m = cred.miembros(legado)[cred.miembros(legado).length - 1];
+          const rm = CA.opsManual(db, { afiliadoId: legado.id, miembroId: m.miembroId, accion: 'baja', motivo: 'Decisión administrativa / gerencia', detalle: 'Pedido del titular mientras se tramita la baja en el padrón.', usuario: DIR, hoy: fecha, ahora: isoDia(d, 15, 5), nuevoId: id });
+          aplicar(rm.ops);
+          bloquear(rm.anular, 'Baja manual');
+        }
+      }
+      if (d === -2) {
+        // Se valida el DNI de Lucía: su provisoria pasa a Activa definitiva y el robot deja de reclamarle
+        const lu = A && miembro(A, 50123456);
+        const p = lu && CA.papelesDe(db, A.id, lu.miembroId).find((x) => x.papel === 'dni');
+        if (p) aplicar(CA.opsAprobarPapel(db, { papelId: p.id, usuario: OPER, hoy: fecha, ahora: isoDia(d, 10, 15), nuevoId: id }).ops);
+        // Familia C: Joaquín subió solo el frente del DNI
+        if (Cc) subir(Cc, miembro(Cc, 52987654), 'dni', ['frente'], d, 20, 'enlace');
+        // Una baja del padrón ARCA/SSS: Dirección ejecuta la baja de la credencial (las demás quedan pendientes)
+        const baja = CA.bajasPendientes(db)[0];
+        if (baja) {
+          const rb = CA.opsEjecutarBaja(db, baja.id, { usuario: DIR, ahora: isoDia(d, 12, 20), nuevoId: id });
+          aplicar(rb.ops);
+          bloquear(rb.anular, 'Baja del padrón ARCA/SSS');
+        }
+      }
+      if (d === -1 && A) {
+        // Familia A: Benjamín manda el DNI completo (queda pendiente de validar)
+        subir(A, miembro(A, 53456789), 'dni', ['frente', 'dorso'], d, 19, 'enlace');
+      }
+    }
+    if (ultimo) db.meta.barridoCredenciales = Object.assign(ultimo, { usuario: 'Robot de seguimiento' });
+    db.avisosCredencial.sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)));
   }
 
   return { generar, VERSION };

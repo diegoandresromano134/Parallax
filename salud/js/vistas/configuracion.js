@@ -103,7 +103,7 @@
       ${ui.table({
         cols: [
           { label: 'Usuario', primary: true, cell: (x) => `${esc(x.nombre || x.usuario)}<span class="sub-line mono">${esc(x.usuario)}${x.area ? ` · ${esc(x.area)}` : ''}${x.email ? ` · ${esc(x.email)}` : ''}${x.celular ? ` · ${esc(x.celular)}` : ''}</span>` },
-          { label: 'Rol', cell: (x) => esc((modelo.ROLES[x.rol] || {}).nombre || x.rol) },
+          { label: 'Rol', cell: (x) => `${esc((modelo.ROLES[x.rol] || {}).nombre || x.rol)}${x.permisos && x.permisos.credenciales ? '<span class="sub-line">+ permiso de Credenciales</span>' : ''}` },
           { label: 'Verificación en 2 pasos', cell: (x) => estado2p(x, x.dosPasos || !(x.email || x.celular)) },
           { label: 'Último ingreso', cell: (x) => (x.ultimoIngreso ? util.fmtDateTime(x.ultimoIngreso) : '<span class="muted">Nunca</span>') },
           { label: 'Estado', cell: (x) => (x.activo ? ui.badge('Activo', 'cyan') : ui.badge('Inactivo', 'outline')) },
@@ -140,12 +140,16 @@
         { name: 'email', label: 'Email', type: 'email', attrs: 'autocomplete="off"' },
         { name: 'celular', label: 'Celular', type: 'tel', attrs: 'autocomplete="off" inputmode="tel"', placeholder: '11 2345-6789', hint: 'Con código de área. Se guarda como +54 9…' },
         { name: 'canalPreferido', label: 'Enviar el código por', type: 'select', options: [{ value: 'email', label: 'Email' }, { value: 'sms', label: 'SMS al celular' }], hint: 'Cargá al menos uno. Si cambiás el email o el celular, se verifica con el próximo código.' },
-        { name: 'activo', label: 'Usuario activo', type: 'switch' }
-      ], Object.assign({ rol: 'consulta', activo: true, canalPreferido: 'email' }, u || {}, { canalPreferido: (u && u.canalPreferido) || 'email' })),
+        { name: 'activo', label: 'Usuario activo', type: 'switch' },
+        { type: 'section', label: 'Permisos especiales' },
+        { name: 'permisoCredenciales', label: 'Permiso de Credenciales', type: 'switch', hint: 'Opera el circuito de Credenciales digitales: confirma la 1.ª cuota, valida u observa los papeles de la familia, carga papeles a mano, da de alta o de baja credenciales con el tilde y ejecuta las bajas del padrón. Sirve para roles del área comercial (Comercial y ventas); Dirección ya lo tiene siempre.' }
+      ], Object.assign({ rol: 'consulta', activo: true, canalPreferido: 'email' }, u || {}, { canalPreferido: (u && u.canalPreferido) || 'email', permisoCredenciales: !!(u && u.permisos && u.permisos.credenciales) })),
       onSubmit(v) {
         if (!String(v.email || '').trim() && !String(v.celular || '').trim()) { ui.toast('Cargá el email o el celular: ahí llega el código de la verificación en 2 pasos.', 'warn'); return false; }
         if (v.canalPreferido === 'sms' && !String(v.celular || '').trim()) v.canalPreferido = 'email';
         if (v.canalPreferido === 'email' && !String(v.email || '').trim()) v.canalPreferido = 'sms';
+        v.permisos = { credenciales: v.permisoCredenciales === true };
+        delete v.permisoCredenciales;
         datos.api('/api/usuarios', { json: Object.assign({ id: u ? u.id : undefined }, v) })
           .then((r) => {
             ui.toast('Usuario guardado.');

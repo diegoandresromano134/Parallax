@@ -102,6 +102,13 @@
 
   function recalcularVista() {
     vista = datos.modo === 'demo' ? modelo.filtrar(full, datos.usuario.rol, datos.usuario) : full;
+    // Padrón General (cobertura de cada persona) para Prestaciones y Telemedicina, que no ven Afiliados:
+    // igual que el servidor, reciben solo las filas ya calculadas
+    if (datos.modo === 'demo' && vista !== full && SALUD.credAlta) {
+      const rol = modelo.ROLES[datos.usuario.rol] || {};
+      const filas = SALUD.credAlta.padronParaRol(full, rol.modulos || [], SALUD.calculos.fechas.hoy());
+      if (filas) vista.padronCobertura = filas;
+    }
   }
 
   function persistirDemo() {

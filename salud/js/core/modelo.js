@@ -63,6 +63,8 @@
       corto: 'Comercial',
       colecciones: ['oportunidades', 'afiliados', 'planes', 'profesionales', 'consultorios',
         'credenciales', 'renovacionesCredencial', 'tokensCredencial', 'validacionesCredencial', 'avisosCredencial',
+        // Circuito de altas de credenciales: alta por plan, papeles del grupo familiar e historial del legajo
+        'altasCredencial', 'papelesCredencial', 'historialCredencial',
         'mascotas', 'llamadas', 'importacionesPadron']
     }
   };
@@ -77,6 +79,8 @@
    * salteando la validación de datos.
    */
   const SOLO_SERVIDOR = ['credenciales', 'renovacionesCredencial', 'tokensCredencial', 'validacionesCredencial', 'avisosCredencial', 'firmas',
+    // Altas de credenciales, papeles del grupo familiar e historial: los escribe el servidor (reglas del plan, robot, tilde manual)
+    'altasCredencial', 'papelesCredencial', 'historialCredencial',
     // Registro de llamadas del asistente telefónico y registros de salud del afiliado (con su consentimiento)
     'llamadas', 'registrosSalud', 'consultasTele',
     // Fichas de venta: todo cambio pasa por el embudo del servidor (fases, firmas, lista negra)
@@ -87,6 +91,21 @@
   /** Importador de altas y bajas del padrón ARCA/SSS: lo opera Dirección; Comercial y Prestacional lo consultan. */
   const PADRON_ROLES = { operan: ['admin'], consultan: ['comercial', 'prestaciones'] };
   const vePadronArca = (rol) => PADRON_ROLES.operan.includes(rol) || PADRON_ROLES.consultan.includes(rol);
+
+  /**
+   * Credenciales digitales: quién opera el circuito de altas (confirmar la 1.ª cuota, validar u observar los
+   * papeles del grupo familiar, el tilde manual de alta y baja, ejecutar las bajas del padrón, el barrido del
+   * robot). Dirección siempre; el resto, solo con el permiso explícito «Credenciales» en su usuario (y un rol
+   * que escriba en Comercial). Los demás lo ven en modo lectura.
+   */
+  const operaCredenciales = (usuario) => {
+    if (!usuario) return false;
+    if (usuario.rol === 'admin') return true;
+    const r = ROLES[usuario.rol];
+    return !!(r && r.escritura && !r.broker && r.modulos.includes('comercial') && !(r.lectura || []).includes('comercial') && usuario.permisos && usuario.permisos.credenciales === true);
+  };
+  /** Módulo Credenciales digitales: lo ven quienes tienen Comercial, salvo Auditoría comercial (lo tiene oculto). */
+  const veCredenciales = (rol) => !!ROLES[rol] && ROLES[rol].modulos.includes('comercial') && rol !== 'auditor' && !ROLES[rol].broker;
 
   /** Colecciones del legajo: solo las modifica Recursos humanos. */
   const LEGAJO = ['personal', 'ausencias', 'legales'];
@@ -106,6 +125,8 @@
     proveedor: 'finanzas',
     venta: 'finanzas',
     afiliado: 'comercial',
+    // Papeles del grupo familiar (DNI, partidas, guarda): se cargan solo por el circuito de credenciales
+    credencialPapel: 'comercial',
     prestador: 'prestacional',
     expediente: 'legal',
     notificacionLegal: 'legal',
@@ -262,6 +283,8 @@
     if (!doc) return false;
     // Estudios que carga el afiliado: solo él (App) y el profesional que lo atiende, por su ruta propia
     if (doc.entidad === 'registroSalud') return false;
+    // Papeles del grupo familiar (DNI, partidas): quienes ven el módulo Credenciales (no Auditoría comercial)
+    if (doc.entidad === 'credencialPapel') return veCredenciales(rol);
     const m = ENTIDADES_DOC[doc.entidad];
     if (esDocSalud(doc) && !veSalud(rol)) return false;
     return m === undefined ? rol === 'admin' : m === null ? !!rolDe(rol) : puede(rol, m);
@@ -271,6 +294,8 @@
     const r = rolDe(rol);
     if (!r || !r.escritura || !(entidad in ENTIDADES_DOC)) return false;
     if (entidad === 'empresa') return rol === 'admin';
+    // Los papeles del grupo familiar entran y quedan por su propio circuito (enlace seguro o carga del operador)
+    if (entidad === 'credencialPapel') return false;
     if (entidad === 'personal' && /^Recibo de haberes/.test(categoria)) return puedeEscribir(rol, 'recibos');
     if (entidad === 'personal' || entidad === 'ausencia' || entidad === 'legal') return editaLegajos(rol);
     const m = ENTIDADES_DOC[entidad];
@@ -373,6 +398,10 @@
       else if (c === 'auditorias' && !puedeEscribir(rol, 'auditorias')) out[c] = list.map((a) => { const x = Object.assign({}, a, { hallazgos: a.hallazgos ? '(reservado)' : '' }); if (x.internacion) x.internacion = Object.assign({}, x.internacion, { diagnostico: '' }); return x; });
       else if (c === 'tokensCredencial') out[c] = list.map((t) => { const x = Object.assign({}, t); delete x.codigoHash; return x; });
       else if (c === 'avisosCredencial') out[c] = list.map((a) => { const x = Object.assign({}, a); delete x._destino; return x; });
+      // Circuito de altas de credenciales: solo para quienes ven el módulo (oculto en Auditoría comercial);
+      // de los enlaces seguros viaja solo cuándo se generaron y hasta cuándo sirven (nunca el hash)
+      else if (['altasCredencial', 'papelesCredencial', 'historialCredencial'].includes(c) && !veCredenciales(rol)) out[c] = [];
+      else if (c === 'altasCredencial') out[c] = list.map((x) => (x.enlaces && x.enlaces.length ? Object.assign({}, x, { enlaces: x.enlaces.map((e) => ({ creadoEn: e.creadoEn, vence: e.vence, por: e.por, motivo: e.motivo, usadoEn: e.usadoEn || null })) }) : x));
       else if (c === 'firmas') out[c] = list.map(sinClave);
       // Registros de salud del afiliado: no viajan con los datos del panel; el profesional los ve solo dentro de la consulta y con consentimiento
       else if (c === 'registrosSalud') out[c] = [];
@@ -589,6 +618,8 @@
     SOLO_SERVIDOR,
     PADRON_ROLES,
     vePadronArca,
+    operaCredenciales,
+    veCredenciales,
     editaLegajos,
     veSalud,
     esDocSalud,

@@ -2,7 +2,8 @@
    Sistema de Gestión en Salud · Credencial digital: componentes de pantalla
    ---------------------------------------------------------------------------
    · tarjeta(t): la credencial con diseño de tarjeta (color por plan, chip,
-     brillo, sello si no es válida).
+     brillo, sello si no es válida y sello «PROVISORIA» con la cuenta
+     regresiva de los 15 días para el grupo familiar).
    · carrusel(el, tarjetas): pila 3D del grupo familiar. Deslizando a la
      izquierda la tarjeta de adelante pasa atrás y aparece la siguiente;
      después del último integrante vuelve el titular (bucle). También con
@@ -21,6 +22,9 @@
   const doc = root.document;
   const fecha = (s) => (s ? String(s).slice(0, 10).split('-').reverse().join('/') : '—');
   const reducido = () => root.matchMedia && root.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  /** Cuenta regresiva de la provisoria del grupo familiar (15 días corridos). */
+  const faltan = (d) => (d == null ? '15 días' : d <= 0 ? 'Vence hoy' : d === 1 ? 'Falta 1 día' : `Faltan ${d} días`);
 
   /* ---------- Tarjeta ---------- */
   const TEMA = (clave) => (/plus|oro|gold/.test(clave) ? 'oro' : /integral|platino|plata/.test(clave) ? 'violeta' : /corporativo|empresa/.test(clave) ? 'pizarra' : 'turquesa');
@@ -41,6 +45,7 @@
         <div class="cred-os"><dt>Obra social de origen</dt><dd>${esc(t.obraSocialOrigen || '—')}</dd></div>
       </dl>
       ${valida ? '' : `<span class="cred-sello">${esc(C.etiqueta(t.estado))}</span>`}
+      ${valida && t.provisoria ? `<span class="cred-sello is-provisoria">Provisoria<small>${esc(faltan(t.provisoria.dias))}</small></span>` : ''}
     </article>`;
   }
 

@@ -36,10 +36,12 @@
           <dt>Plan</dt><dd>${esc(a.plan)}</dd>
           <dt>Parentesco</dt><dd>${esc(a.parentesco)}</dd>
           <dt>Vence</dt><dd>${h.fecha(a.vencimiento)}</dd>
+          ${a.cobertura && SALUD.credAltaUI ? `<dt>Cobertura</dt><dd>${SALUD.credAltaUI.chipCobertura(a.cobertura)}</dd>` : ''}
           ${a.dni ? `<dt>DNI</dt><dd class="mono">${esc(a.dni)} <span class="muted small">(compará con el documento)</span></dd>` : ''}
         </dl></div>`;
     }
-    return `<div class="val-resultado is-error" role="alert"><div class="val-icono">${icon('x')}</div><div class="val-texto"><strong>No se pudo validar</strong><span>${esc(r.motivo)}</span></div></div>`;
+    const cob = r.cobertura && SALUD.credAltaUI ? `<div class="val-datos"><span class="small muted">Cobertura en el Padrón General:</span> ${SALUD.credAltaUI.chipCobertura(r.cobertura, { detalle: false })}</div>` : '';
+    return `<div class="val-resultado is-error" role="alert"><div class="val-icono">${icon('x')}</div><div class="val-texto"><strong>No se pudo validar</strong><span>${esc(r.motivo)}</span></div>${cob}</div>`;
   }
 
   async function validar(ctx, entrada) {

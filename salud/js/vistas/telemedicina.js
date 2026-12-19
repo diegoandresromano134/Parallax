@@ -24,12 +24,24 @@
   const badgePrio = (p) => ui.badge((A.PRIORIDADES[p] || A.PRIORIDADES.baja).nombre, p === 'alta' || p === 'alarma' ? 'magenta' : p === 'media' ? 'grad' : 'outline');
   const atiende = () => datos.rol === 'telemedico';
   const yoId = () => (datos.usuario || {}).id;
+  /**
+   * Cobertura del paciente en el Padrón General (credencial activa definitiva, provisoria o bloqueada).
+   * Solo informa: la guardia virtual no se frena por esto.
+   */
+  function cobertura(c) {
+    if (!SALUD.credAltaUI || (c.servicio && c.servicio !== 'humano')) return '';
+    const filas = Array.isArray(datos.db.padronCobertura) ? datos.db.padronCobertura : null;
+    let cob = null;
+    if (filas) { const f = filas.find((x) => x.afiliadoId === c.afiliadoId && x.miembroId === c.pacienteId); cob = f ? f.cobertura : null; }
+    else if (SALUD.credAlta) { const a = datos.all('afiliados').find((x) => x.id === c.afiliadoId); cob = a ? SALUD.credAlta.coberturaPersona(datos.db, a, c.pacienteId, h.hoy()) : null; }
+    return cob ? SALUD.credAltaUI.chipCobertura(cob, { detalle: false }) : '';
+  }
 
   function fila(lista, servicio) {
     if (!lista.length) return ui.empty(servicio === 'humano' ? 'No hay pacientes esperando.' : 'No hay mascotas esperando.', 'check');
     return `<ol>${lista.map((c, i) => `<li>
       <span class="tele-pos prio-${esc(c.prioridad)}">${i + 1}</span>
-      <div><strong>${esc(c.paciente.nombre)}</strong> <span class="muted small">${esc(c.paciente.especie && c.paciente.especie !== 'humano' ? `${A.ESPECIES[c.paciente.especie] || ''}${c.paciente.raza ? ` · ${c.paciente.raza}` : ''}` : c.paciente.parentesco)}${c.paciente.edad ? ` · ${esc(c.paciente.edad)}` : ''}</span>
+      <div><strong>${esc(c.paciente.nombre)}</strong>${cobertura(c) ? ` ${cobertura(c)}` : ''} <span class="muted small">${esc(c.paciente.especie && c.paciente.especie !== 'humano' ? `${A.ESPECIES[c.paciente.especie] || ''}${c.paciente.raza ? ` · ${c.paciente.raza}` : ''}` : c.paciente.parentesco)}${c.paciente.edad ? ` · ${esc(c.paciente.edad)}` : ''}</span>
         <span class="sub-line">${esc(c.triage.resumen || c.triage.motivo)}</span>
         <span class="sub-line">${badgePrio(c.prioridad)} Espera hace ${minutos(c.ingresoFila)} min${c.compartirRegistros ? ` · ${icon('shield', 'i-sm')} con historia` : ''}</span></div>
       ${atiende() ? `<button class="btn btn-sm${i === 0 ? ' btn-primary' : ''}" data-action="tomar" data-id="${esc(c.id)}">${icon('phone', 'i-sm')} Atender</button>` : `<span class="muted small">~${c.posicion ? c.posicion.minutos : '—'} min</span>`}
@@ -44,7 +56,7 @@
         <div class="tele-video"><div>${icon('user')}<strong>${esc(c.paciente.nombre)}</strong><small>${v.proveedor === 'livekit' ? `LiveKit · sala ${esc(v.sala)}` : `Sala ${esc(v.sala || '')} · video de demostración`}</small><button class="btn btn-xs mt-sm" data-action="camara">${icon('camera', 'i-sm')} Mi cámara</button></div><video id="tele-cam" autoplay muted playsinline hidden></video></div>
         <h3 class="ficha-title mt">${icon('message', 'i-sm')} Triage del paciente</h3>
         <p class="tele-triage">${esc(c.triage.resumen || '—')}${c.triage.texto ? `<br><em>«${esc(c.triage.texto)}»</em>` : ''}</p>
-        <dl class="kv mt-sm"><dt>Paciente</dt><dd>${esc(c.paciente.nombre)} · ${esc(c.paciente.especie && c.paciente.especie !== 'humano' ? `${A.ESPECIES[c.paciente.especie]} ${c.paciente.raza || ''}${c.paciente.peso ? ` · ${c.paciente.peso} kg` : ''}` : c.paciente.parentesco)}${c.paciente.edad ? ` · ${esc(c.paciente.edad)}` : ''}</dd><dt>Prioridad</dt><dd>${badgePrio(c.prioridad)}</dd></dl>
+        <dl class="kv mt-sm"><dt>Paciente</dt><dd>${esc(c.paciente.nombre)} · ${esc(c.paciente.especie && c.paciente.especie !== 'humano' ? `${A.ESPECIES[c.paciente.especie]} ${c.paciente.raza || ''}${c.paciente.peso ? ` · ${c.paciente.peso} kg` : ''}` : c.paciente.parentesco)}${c.paciente.edad ? ` · ${esc(c.paciente.edad)}` : ''}</dd><dt>Prioridad</dt><dd>${badgePrio(c.prioridad)}</dd>${cobertura(c) ? `<dt>Cobertura</dt><dd>${cobertura(c)}</dd>` : ''}</dl>
         <h3 class="ficha-title mt">${icon('history', 'i-sm')} Historia</h3>
         ${!hist ? '<p class="muted small">Cargando…</p>' : !hist.permitido ? `<div class="note">${icon('lock', 'i-sm')}<div>${esc(hist.motivo)}</div></div>` : `${hist.registros.length ? hist.registros.map((r) => `<div class="tele-reg"><strong>${esc(r.titulo)}</strong> <span class="muted small">${esc(A.TIPOS_REGISTRO[r.tipo] || r.tipo)} · ${h.fecha(r.fecha)}</span>${r.extraido ? `<div class="small">${esc(r.extraido.resumen)}</div>${(r.extraido.valores || []).filter((x) => x.fuera_de_rango).map((x) => `<div class="small neg">${esc(x.nombre)}: ${esc(x.valor)} ${esc(x.unidad)} (ref. ${esc(x.referencia)})</div>`).join('')}` : r.notas ? `<div class="small">${esc(r.notas)}</div>` : ''}${r.documentoId && tele().archivo(c.id, r.documentoId) ? `<a class="link small" target="_blank" rel="noopener" href="${esc(tele().archivo(c.id, r.documentoId))}">Ver el estudio</a>` : ''}</div>`).join('') : '<p class="muted small">Sin registros cargados.</p>'}
           ${hist.consultas.length ? `<p class="small mt-sm"><strong>Consultas anteriores</strong></p>${hist.consultas.map((x) => `<div class="tele-reg"><span class="muted small">${h.fecha(String(x.finAtencion).slice(0, 10))} · ${esc((x.profesional || {}).nombre || '')}</span><div class="small">${esc(x.triage.motivo)} → ${esc((x.nota || {}).indicaciones || '')}</div></div>`).join('')}` : ''}`}

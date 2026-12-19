@@ -10,7 +10,11 @@ Este documento describe el módulo de credenciales digitales. Lee el padrón del
 | Pantallas: credenciales, validador, vista previa de la App | `js/vistas/credenciales.js`, `js/vistas/validador.js`, `js/vistas/app-afiliado.js` |
 | Tarjeta, carrusel 3D, QR y token | `js/credencial-ui.js`, `css/credenciales.css` |
 | Generador de QR (MIT, incluido sin cambios) | `js/lib/qrcode.js` |
-| Pruebas | `test/credenciales.test.js` |
+| Circuito de altas: alta por plan, provisorias de 15 días, papeles por vínculo, robot de avisos, tilde manual, bajas del padrón y Padrón General | `js/core/credenciales-alta.js` |
+| Servidor del circuito: barrido automático, enlace seguro, carga y validación de papeles, tilde manual y bajas | `server/credenciales-alta.js` |
+| Pantallas del circuito, tildes del legajo y etiquetas de cobertura | `js/vistas/credenciales.js`, `js/credencial-alta-ui.js`, `js/vistas/padron-general.js` |
+| Página del afiliado para cargar los papeles (enlace seguro) | `papeles.html`, `js/papeles-afiliado.js`, `css/papeles.css` |
+| Pruebas | `test/credenciales.test.js`, `test/credenciales-alta.test.js` |
 
 ---
 
@@ -47,6 +51,11 @@ El estado que se muestra no sale de un solo campo. Combina la credencial, el afi
 | **Vencida** | Pasó la fecha |
 | **Suspendida** | El afiliado está suspendido en el padrón |
 | **Baja** | El afiliado se dio de baja o el integrante salió del grupo |
+| **Provisoria** | Familiar con papeles pendientes: vale 15 días corridos desde el alta del titular |
+| **Suspendida por documentación vencida** | Pasaron los 15 días sin papeles validados: no habilita prestaciones y no da tokens |
+| **Baja manual** | Alguien la dio de baja con el tilde del legajo |
+
+La baja manual manda sobre todo. El alta manual («Habilitación manual») manda sobre las reglas automáticas: la provisoria vencida, una baja anterior del padrón y el vencimiento. Si después llega una baja del padrón, manda la baja: gana la última novedad.
 
 ### Esquema recomendado en PostgreSQL
 
@@ -243,3 +252,147 @@ Hay **dos mecanismos que se complementan**.
 Más adelante, en la misma App: `autorizaciones` y `reintegros`.
 
 La App y los prestadores autentican con un token Bearer, no con cookies. Por eso estas rutas aceptan pedidos de otro origen (CORS) sin abrir el panel a CSRF.
+
+---
+
+## 5. Circuito de altas: alta por plan, provisorias, robot y Padrón General
+
+Cuando se aprueba una Ficha, el afiliado entra al padrón y se registra su **alta de credencial** (`altasCredencial`). La credencial del titular se activa sola apenas se cumple la regla de su plan. Su familia recibe credenciales definitivas o provisorias, según tenga o no los papeles validados.
+
+### Alta automática por plan
+
+| Unidad y plan | Se activa cuando hay |
+|---|---|
+| Care Salud Plan Único, Celius PMO y MyC PMO | Ficha Aprobada con QR de ARCA y aporte validado (sin cuota de bolsillo) |
+| Care Salud Génesis Híbrido | QR + contrato firmado + 1.ª cuota paga confirmada |
+| Care Salud Génesis Directo (prepago) | Contrato firmado + 1.ª cuota paga confirmada |
+
+- La **1.ª cuota** se toma sola de la cobranza cuando la venta del afiliado queda saldada. Si no, la confirma el operador con fecha, medio y referencia (*Credenciales → Altas → Confirmar 1.ª cuota*). No se aceptan fechas futuras, y en los planes PMO no se pide.
+- El **titular** ya validó su documentación en la Ficha: sale como **Activa definitiva**.
+- Mientras falte algo, el titular figura «Pendiente de alta» con lo que le falta, por ejemplo «Esperando acreditación de 1.ª cuota».
+
+### Provisorias de 15 días y papeles por vínculo
+
+Al activarse el titular, cada familiar con papeles pendientes recibe una **credencial provisoria por 15 días corridos**. La tarjeta es la misma de siempre, con el sello «PROVISORIA» y la cuenta regresiva («Provisoria · Faltan 9 días»); el token funciona igual.
+
+| Vínculo | Papeles |
+|---|---|
+| Todos | DNI frente y dorso |
+| Hijo/a | Partida de nacimiento |
+| Cónyuge | Partida de matrimonio |
+| Concubino/a | Certificado de concubinato o unión convivencial |
+| Otros a cargo (sobrino, padre o madre a cargo, menor con guarda) | Tenencia, guarda judicial o constancia de familiar a cargo |
+
+- Las partidas que ya se validaron en la revisión administrativa de la Ficha cuentan como aprobadas.
+- Cuando se aprueban todos sus papeles, la provisoria pasa al instante a **Activa definitiva** y el robot deja de reclamar.
+- El día 15 sin papeles validados, el barrido la pasa a **Suspendida por documentación vencida**. Anula sus tokens vigentes y no da tokens nuevos hasta que se validen los papeles; entonces se reactiva como definitiva.
+
+### Robot de seguimiento
+
+El **barrido** corre después de cada revisión de vencimientos (cada `SALUD_CREDENCIALES_REVISION_MIN` minutos) y desde *Credenciales → Robot → Ejecutar barrido automático ahora*. Es idempotente.
+
+1. Activa las altas que ya cumplen la regla de su plan.
+2. Suspende las provisorias que llegaron al día 15.
+3. Manda un mensaje por familia y por etapa, por **mail y WhatsApp**, con la lista exacta de papeles que faltan de cada integrante y un enlace seguro nuevo:
+
+| Etapa | Día | Plantilla de WhatsApp |
+|---|---|---|
+| Kit de bienvenida: credencial del titular, provisorias de la familia y papeles faltantes | 1 | `credencial_bienvenida` |
+| Recordatorio (quedan 8 días) | 7 | `credencial_papeles_recordatorio` |
+| Alerta urgente (quedan 3 días) | 12 | `credencial_papeles_urgente` |
+| Aviso de suspensión, con el enlace para reactivarla | 15 | `credencial_suspendida_documentacion` |
+| Papel observado por el operador, con el motivo | al observar | `credencial_papel_observado` |
+
+Las cinco plantillas tienen que estar aprobadas en el WhatsApp Manager, en `es_AR`. Cada aviso queda en `avisosCredencial` con canal, destino enmascarado, papeles reclamados y estado. **El enlace no se guarda en el aviso.** Los avisos con error se reintentan hasta 3 veces, con al menos una hora entre intentos y un enlace nuevo en cada intento.
+
+### Enlace seguro del afiliado (`papeles.html`)
+
+- El enlace es `papeles.html#<token>`, con un token aleatorio de 32 caracteres. En la base se guarda **solo su hash SHA-256**, y vence a los 30 días.
+- El afiliado entra **sin usuario ni clave**, con el DNI del titular. Antes de eso, la página no muestra ningún dato personal.
+- La sesión dura 30 minutos, y los intentos de DNI tienen límite por enlace y por IP.
+- Ve solo los casilleros de los papeles que le faltan a cada familiar y los sube desde el celular: imagen o PDF de hasta 8 MB, revisados por su contenido real y no por la extensión.
+- Un papel completo queda «Documentación recibida — Pendiente de validar».
+
+La dirección pública sale de `SALUD_URL_PUBLICA`. Si no está definida, se usa la del servidor.
+
+### Validación y carga manual
+
+En *Credenciales → Documentación* y en el legajo de cada afiliado:
+
+- **Aprobar:** el papel queda validado. Si era el último que faltaba, la provisoria pasa a definitiva (o se reactiva, si estaba suspendida).
+- **Observar:** con un motivo de la lista y un detalle opcional. El papel vuelve a pedirse y el robot avisa por mail y WhatsApp.
+- **Carga manual por operador:** para los papeles que el afiliado mandó por correo o por WhatsApp de Recepción.
+
+### Tilde manual de alta y baja
+
+En el legajo del afiliado (*Afiliados → ficha → Credenciales* y *Credenciales → legajo*), el titular y cada integrante tienen el interruptor **«Credencial habilitada: Activa / Baja»**:
+
+- Pide confirmación y un **motivo** («Decisión administrativa / gerencia», «Error del sistema», «Excepción autorizada», «Baja manual sin causa» u otro escrito).
+- **Baja manual:** bloquea al instante la credencial y sus tokens; en el Padrón General y en Prestaciones figura en rojo.
+- **Alta manual:** la reactiva al momento, con la etiqueta interna «Habilitación manual», aunque sea una provisoria vencida.
+- Cada cambio queda en `historialCredencial` con el cambio, el usuario, la fecha y hora, y el motivo.
+
+### Bajas del padrón ARCA/SSS
+
+El importador de Afiliados marca las bajas con «Pendiente baja de credencial». Credenciales solo las **lee**: en *Credenciales → Bajas pendientes*, **Ejecutar baja** bloquea al instante las credenciales y los tokens del grupo. Queda con fecha, usuario y motivo, y no se puede ejecutar dos veces.
+
+### Padrón General
+
+Cada persona del padrón tiene una etiqueta de cobertura, que se calcula de su credencial:
+
+| Etiqueta | Color | Prestaciones |
+|---|---|---|
+| Activo definitivo (con «Habilitación manual» si corresponde) | verde | Habilitado |
+| Provisorio (X días restantes) | ámbar | Habilitado hasta el vencimiento |
+| Suspendido — falta documentación · Baja manual · Baja | rojo | Bloqueado, sin token |
+
+- **Prestaciones** y **Contabilidad** ven el Padrón General completo. Prestaciones lo recibe del servidor (`padronCobertura` en `/api/datos`), sin ver la base de Afiliados.
+- **Telemedicina** ve solo la cobertura de sus pacientes, en la fila de atención y en la consulta.
+- El **validador** del prestador muestra la etiqueta. Si la credencial está bloqueada, muestra solo la etiqueta roja, sin datos del afiliado.
+
+### Permisos
+
+| Quién | Credenciales |
+|---|---|
+| Dirección y administración | Opera todo |
+| Usuario con **permiso de Credenciales** (*Configuración → Usuarios → Permisos especiales*) | Opera todo, si su rol escribe en Comercial |
+| Comercial y ventas sin ese permiso, Contabilidad | Solo lectura |
+| Auditoría comercial | No ve el módulo |
+| Prestacional y Telemedicina | Solo el Padrón General |
+
+El servidor revisa el permiso en cada ruta del panel y responde 403 si falta.
+
+### Colecciones del circuito
+
+| Colección | Campos principales |
+|---|---|
+| `altasCredencial` | `afiliadoId`, `fichaId`, `unidad`, `modalidad` (plan), `cuota` (fecha, medio, referencia, origen), `activadaEn`, `activadaPor`, `motivoActivacion`, `provisorias`, `completaEn`, `robot` (etapas enviadas), `enlaces[]` (solo hash y vencimiento) |
+| `papelesCredencial` | `afiliadoId`, `miembroId`, `papel`, `estado` (parcial · recibido · aprobado · observado), `archivos[]` (frente y dorso), `origen` (ficha · enlace · operador), `recibidoEn`, `validadoEn`, `validadoPor`, `observacion`, `historial[]` |
+| `historialCredencial` | `afiliadoId`, `miembroId`, `credencialId`, `accion` (activación, provisoria, definitiva, suspensión, alta o baja manual, papel aprobado u observado, cuota, baja del padrón), `detalle`, `motivo`, `por`, `en`, `origen` |
+
+En `credenciales` se suman `tipo` (definitiva · provisoria), `provisoria` (desde, vence, suspendidaEn, definitivaEn) y `manual` (estado, motivo, por, en).
+
+### API
+
+Pública, para la página del afiliado (`/api/papeles-afiliado/<token>`):
+
+| Ruta | Para qué |
+|---|---|
+| `GET` | ¿El enlace sirve? Sin datos personales; 410 si venció |
+| `POST ingresar` `{dni}` | Valida el DNI del titular y abre una sesión de 30 minutos |
+| `GET estado` (encabezado `X-Sesion`) | Papeles que faltan de cada familiar |
+| `POST subir?miembroId&papel&cara` (cuerpo binario) | Sube una imagen o PDF |
+
+Del panel (`/api/credenciales/...`, con permiso de Credenciales):
+
+| Ruta | Para qué |
+|---|---|
+| `POST altas/barrido` | Ejecuta el barrido ahora |
+| `POST altas/<afiliado>/cuota` | Confirma la 1.ª cuota |
+| `POST altas/<afiliado>/enlace` | Genera un enlace seguro nuevo |
+| `POST altas/<afiliado>/papeles?…` | Carga manual por operador |
+| `POST papeles/<id>/aprobar` · `POST papeles/<id>/observar` | Valida u observa un papel |
+| `POST manual` `{afiliadoId, miembroId, accion, motivo}` | Tilde manual de alta o baja |
+| `POST bajas/<afiliado>/ejecutar` `{motivo}` | Ejecuta la baja pendiente del padrón |
+
+En el simulador, *Credenciales → Robot → Simular paso de días* adelanta el reloj de las provisorias para probar el vencimiento de los 15 días. Esa herramienta no existe en el servidor.

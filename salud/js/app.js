@@ -146,7 +146,8 @@
     contar('#count-tareas', (db.tareas || []).filter((t) => !t.hecha && t.fecha && t.fecha <= hoy).length);
     if (db.listasValores) contar('#count-prestadores', db.listasValores.filter((l) => l.estado === 'pendiente').length + (db.habilitaciones || []).filter((x) => x.vencimiento && x.vencimiento < hoy).length);
     if (db.firmas && datos.puede('direccionMedica')) contar('#count-firmas', db.firmas.filter((f) => f.estado === 'pendiente').length);
-    if (db.renovacionesCredencial) contar('#count-credenciales', db.renovacionesCredencial.filter((r) => r.estado === 'pendiente').length);
+    // Credenciales: renovaciones pendientes + papeles de la familia esperando validación
+    if (db.renovacionesCredencial) contar('#count-credenciales', db.renovacionesCredencial.filter((r) => r.estado === 'pendiente').length + (db.papelesCredencial || []).filter((p) => p.estado === 'recibido').length);
     if (db.notificacionesLegales && datos.puede('legal')) contar('#count-legales', db.notificacionesLegales.filter((n) => n.estado === 'nueva').length);
     if (db.autorizaciones && datos.puede('prestacional')) contar('#count-autorizaciones', db.autorizaciones.filter((x) => x.estado === 'pendiente').length);
     if (db.consultasTele && datos.puede('telemedicina')) contar('#count-tele', db.consultasTele.filter((x) => x.estado === 'en_espera').length);

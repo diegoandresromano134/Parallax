@@ -126,7 +126,24 @@ Tablero que se adapta al rol: ingresos, egresos, resultado, **siniestralidad**, 
   - **vencimiento** con aviso automático por email y WhatsApp;
   - **renovación solo por validación** de los datos de contacto y salud.
 
-  Incluye el **validador** del prestador (lector de QR, cámara o token, con API y clave propia por prestador). Detalle técnico: [docs/credenciales-digitales.md](docs/credenciales-digitales.md).
+  Incluye el **validador** del prestador (lector de QR, cámara o token, con API y clave propia por prestador).
+
+  **Circuito de altas** (módulo propio, *Credenciales digitales*):
+  - **Alta automática por plan.** El titular pasa solo a **Activa definitiva**:
+    - Plan Único de Care Salud y PMO de Celius y MyC: con la Ficha Aprobada, el QR y el aporte validado.
+    - Génesis Híbrido: con QR, contrato firmado y 1.ª cuota paga.
+    - Génesis Directo: con contrato firmado y 1.ª cuota paga.
+
+    Cada titular muestra por qué está habilitado o qué le falta («Esperando acreditación de 1.ª cuota»).
+  - **Provisorias de 15 días** para cada familiar con papeles pendientes: DNI frente y dorso, más la partida o el certificado de su vínculo. La tarjeta lleva el sello «PROVISORIA» y la cuenta regresiva. El día 15 sin papeles validados se suspende sola y su token queda bloqueado.
+  - **Robot de seguimiento** por mail y WhatsApp: kit de bienvenida (día 1), recordatorio (día 7), alerta urgente (día 12) y aviso de suspensión (día 15), con la lista exacta de papeles y un enlace seguro. Muestra la cola, el historial de envíos y «Ejecutar barrido automático ahora».
+  - **Enlace seguro del afiliado** (`papeles.html`): sin usuario ni clave, validado con el DNI del titular. Muestra solo los casilleros que faltan y deja subir las fotos desde el celular.
+  - **Validación:** Credenciales aprueba (la provisoria pasa a definitiva y el robot se detiene) u observa con motivo (el robot vuelve a avisar). También hay carga manual por operador.
+  - **Tilde manual de alta y baja** en el legajo, para el titular y cada integrante, con confirmación, motivo e historial. La baja bloquea el token al instante; el alta lo reactiva con la etiqueta interna «Habilitación manual».
+  - **Bajas pendientes:** lee las bajas del importador ARCA/SSS («Pendiente baja de credencial») y las ejecuta, con fecha, usuario y motivo.
+  - **Padrón General** para Prestaciones, Telemedicina y Contabilidad, con la cobertura de cada persona: Activo definitivo (verde), Provisorio con los días restantes (ámbar), y Suspendido por falta de documentación, Baja manual o Baja (rojo, bloqueado).
+
+  Detalle técnico: [docs/credenciales-digitales.md](docs/credenciales-digitales.md).
 - **App del afiliado** (vista previa con las mismas pantallas que la App):
   - **Inicio:** accesos a médico y veterinario online, autorizaciones y credencial.
   - **Credencial:** carrusel, QR, token y modo sin señal.
@@ -240,7 +257,7 @@ El servidor envía a cada usuario solo los datos de sus módulos y rechaza cualq
 
 El **importador de altas y bajas del padrón** (ARCA / SSS) lo opera Dirección. Comercial y ventas y Prestacional ven la pestaña y el historial de lotes, sin cargar ni confirmar.
 
-Solo **Dirección médica** firma liquidaciones y compras médicas: Dirección (admin) ve las firmas pero no firma por el médico. Las **credenciales digitales** son de Comercial; las valida también Prestacional.
+Solo **Dirección médica** firma liquidaciones y compras médicas: Dirección (admin) ve las firmas pero no firma por el médico. Las **credenciales digitales** son de Comercial; las valida también Prestacional. El **circuito de altas de credenciales** (cuota, papeles, tildes, bajas y robot) lo operan Dirección y los usuarios con **permiso de Credenciales** (*Configuración → Usuarios → Permisos especiales*). Comercial sin ese permiso y Contabilidad lo ven en solo lectura, y Auditoría comercial no lo ve. Prestacional y Telemedicina ven el **Padrón General** con la cobertura de cada persona.
 
 Los **expedientes y el buzón legal** los ven Legales y Dirección; las demás áreas, la App y el asistente telefónico solo saben *que* el afiliado tiene un caso (alerta o medida cautelar), sin los detalles. Los **registros de salud** del afiliado no viajan con los datos del panel: el profesional de telemedicina los ve solo durante la consulta y con el consentimiento del afiliado.
 
@@ -289,7 +306,7 @@ Entrá a `http://localhost:3100`. Si no definís `SALUD_ADMIN_PASSWORD`, el serv
 | `SALUD_CREDENCIALES_CLAVE` | Clave maestra de las credenciales (QR y tokens). Si no se define, se genera una y se guarda en `credenciales/` | generada |
 | `SALUD_CREDENCIALES_REVISION_MIN` | Cada cuántos minutos se revisan los vencimientos de credenciales | `60` |
 | `SALUD_CLAVES_KEY` | Clave maestra (32 bytes en hex o base64) con la que se cifra la Clave Fiscal de ARCA de las Fichas (AES-256-GCM). Conviene definirla fuera del disco de datos. Si no se define, se genera una y se guarda en `fichas/claves-arca.key` (permisos 600) | generada |
-| `SALUD_WHATSAPP_TOKEN` / `SALUD_WHATSAPP_PHONE_ID` | WhatsApp Cloud API de Meta para los avisos de vencimiento (plantillas `credencial_vencida` y `credencial_por_vencer`) | — |
+| `SALUD_WHATSAPP_TOKEN` / `SALUD_WHATSAPP_PHONE_ID` | WhatsApp Cloud API de Meta para los avisos de vencimiento (plantillas `credencial_vencida` y `credencial_por_vencer`) y del robot de altas (`credencial_bienvenida`, `credencial_papeles_recordatorio`, `credencial_papeles_urgente`, `credencial_suspendida_documentacion` y `credencial_papel_observado`) | — |
 | `SALUD_WHATSAPP_VERSION` / `SALUD_WHATSAPP_IDIOMA` | Versión de la Graph API e idioma de las plantillas | `v26.0` / `es_AR` |
 | `SALUD_WHATSAPP_VERIFY_TOKEN` / `SALUD_WHATSAPP_APP_SECRET` | Verificación y firma del webhook de estados (`/api/webhooks/whatsapp`) | — |
 | `TWILIO_WHATSAPP_FROM` | Alternativa: WhatsApp por Twilio | — |
@@ -306,7 +323,7 @@ Entrá a `http://localhost:3100`. Si no definís `SALUD_ADMIN_PASSWORD`, el serv
 | `SALUD_VOZ_URL_PUBLICA` | URL pública del servidor para las herramientas del asistente | la del pedido |
 | `SALUD_VOZ_DNI_PARA_ACTUALIZAR` | `0` permite cambiar datos por teléfono sin pedir el DNI (no recomendado) | `1` |
 | `LIVEKIT_URL` / `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` | Videollamadas de telemedicina (LiveKit Cloud o propio) | demostración |
-| `SALUD_URL_PUBLICA` | Ventas: URL pública para los enlaces de firma del afiliado y el QR del traspaso | la del pedido |
+| `SALUD_URL_PUBLICA` | URL pública para los enlaces de firma del afiliado, el QR del traspaso y el enlace de carga de papeles de Credenciales | la del pedido |
 | `SALUD_WEBHOOKS_URLS` | Ventas: URLs (separadas por coma) que reciben `ficha.aprobada` | — |
 | `SALUD_WEBHOOKS_SECRETO` | Ventas: secreto del HMAC con que se firman los webhooks (obligatorio si hay URLs) | — |
 | `VOYAGE_API_KEY` / `SALUD_EMBEDDINGS_MODELO` | Consulta normativa: embeddings para la búsqueda vectorial (sin clave, búsqueda por palabras) | — / `voyage-3.5` |
@@ -367,7 +384,8 @@ La carpeta de datos está excluida del repositorio: ahí viven datos personales,
 - **Credenciales digitales.**
   - Los tokens se guardan solo como HMAC, y los QR cambian cada 30 segundos y sirven en un solo prestador.
   - La App y los prestadores usan su propio token, no la cookie del panel.
-  - Una validación rechazada no muestra datos del afiliado.
+  - Una validación rechazada no muestra datos del afiliado: solo la etiqueta roja de cobertura.
+  - El enlace para cargar papeles se guarda solo como hash SHA-256 y vence a los 30 días. El afiliado entra con el DNI del titular, en una sesión de 30 minutos y con límite de intentos. Los archivos se aceptan por su contenido real (imagen o PDF, hasta 8 MB).
 - **Chat interno.**
   - Solo entra quien tiene la sesión iniciada y desde el mismo origen. Al cerrar sesión se corta la conexión.
   - Cada conversación la leen solo sus integrantes, ni siquiera Dirección lee chats ajenos.
@@ -411,6 +429,7 @@ salud/
   css/ventas.css · firma.css    Ventas: stepper, semáforo, cadena de firmas; firma del afiliado en el celular
   css/padron.css                Afiliados: importador de altas y bajas (carga, tarjetas, tabla e historial)
   firma.html                    Página pública de firma del afiliado (enlace por WhatsApp o email)
+  papeles.html · css/papeles.css Página pública del afiliado para cargar los papeles de las provisorias
   img/icono.svg                 Ícono de la aplicación
   js/lib/util.js                Formatos es-AR, fechas, CSV, validación de CUIT
   js/lib/iconos.js              Íconos SVG
@@ -421,6 +440,7 @@ salud/
   js/core/prestacional.js       Prestadores: valor vigente, comparativos, valorización y aprobaciones
   js/core/chat.js               Chat: presencia (verde, amarillo, rojo), permisos y tipos de archivo
   js/core/credenciales.js       Credenciales: grupo familiar, estados, vencimientos, renovación, TOTP y QR
+  js/core/credenciales-alta.js  Altas de credenciales: regla por plan, provisorias de 15 días, papeles, robot, tildes y Padrón General
   js/core/firmas.js             Dirección médica: documento canónico, hash, estado de firma y de pago, estadísticas
   js/core/juridico.js           Legales: detección en el texto, estado legal del afiliado (alerta o bloqueo), plazos
   js/core/atencion.js           Cartilla, autorizaciones, triage, fila de telemedicina, consentimiento y registros
@@ -439,6 +459,8 @@ salud/
   js/chat.js                    Chat interno: burbuja arrastrable, panel, mensajes, notas de voz y grupos
   js/credencial-ui.js           Tarjeta, carrusel apilado, QR vivo y token
   js/credenciales-servicio.js   Credenciales: servidor o demostración
+  js/credencial-alta-ui.js      Altas de credenciales: etiquetas de cobertura, legajo con tildes y ventanas de cuota, papeles y motivo
+  js/papeles-afiliado.js        Página del afiliado: ingreso con DNI y carga de papeles desde el celular
   js/firmas-servicio.js         Firmas: servidor o demostración, y recuadro de firma
   js/atencion-servicio.js       App del afiliado y guardia virtual: servidor o demostración
   js/app-pantallas.js           App: inicio, cartilla, trámites, salud y telemedicina (triage, sala de espera, video)
@@ -451,6 +473,7 @@ salud/
   server/mensajeria.js          Envío de códigos por email (SMTP) y SMS (Twilio)
   server/chat.js                Chat en tiempo real: WebSocket, presencia, historial, grupos y adjuntos
   server/credenciales.js        Credenciales: token, QR, validación, vencimientos y avisos, API de la App y de prestadores
+  server/credenciales-alta.js   Altas de credenciales: barrido del robot, enlace seguro, papeles, tildes y bajas del padrón
   server/whatsapp.js            WhatsApp Cloud API (Meta) o Twilio, y webhook de estados
   server/firmas.js              Firma hash del Director médico (Ed25519 con PIN) y aprobación al firmar
   server/juridico.js            Legales: webhook del buzón de correo

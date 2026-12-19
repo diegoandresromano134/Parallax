@@ -666,8 +666,10 @@ function crearFichas(o) {
     credenciales: (ev) => {
       const f = ficha(ev.payload.fichaId);
       if (!f.afiliadoId) throw new Error('Falta el alta en el padrón.');
-      const r = o.credenciales.emitir({ usuario: 'sistema', nombre: 'Aprobación de Ficha' }, [f.afiliadoId]);
-      return { emitidas: r.emitidas };
+      // Alta según el plan: el titular queda activo definitivo si ya se cumple la regla (Plan Único y PMO) y su
+      // familia, provisoria por 15 días; Génesis espera la 1.ª cuota (la sigue el módulo Credenciales)
+      const r = o.credenciales.altaDesdeFicha(f);
+      return Object.assign({ emitidas: r.emitidas, activada: r.activada, provisorias: r.provisorias }, r.falta ? { falta: r.falta } : {}, r.ya ? { ya: true } : {});
     },
     comisiones,
     contable: comisiones // nombre anterior (eventos viejos)
