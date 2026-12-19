@@ -287,9 +287,9 @@ Al activarse el titular, cada familiar con papeles pendientes recibe una **crede
 - Cuando se aprueban todos sus papeles, la provisoria pasa al instante a **Activa definitiva** y el robot deja de reclamar.
 - El día 15 sin papeles validados, el barrido la pasa a **Suspendida por documentación vencida**. Anula sus tokens vigentes y no da tokens nuevos hasta que se validen los papeles; entonces se reactiva como definitiva.
 
-### Robot de seguimiento
+### Robot de seguimiento automático
 
-El **barrido** corre después de cada revisión de vencimientos (cada `SALUD_CREDENCIALES_REVISION_MIN` minutos) y desde *Credenciales → Robot → Ejecutar barrido automático ahora*. Es idempotente.
+El **barrido** corre solo después de cada revisión de vencimientos (cada `SALUD_CREDENCIALES_REVISION_MIN` minutos; por defecto, cada hora) y también desde *Credenciales → Robot de seguimiento automático → Ejecutar barrido automático ahora*. Es idempotente.
 
 1. Activa las altas que ya cumplen la regla de su plan.
 2. Suspende las provisorias que llegaron al día 15.
@@ -349,18 +349,22 @@ Cada persona del padrón tiene una etiqueta de cobertura, que se calcula de su c
 - **Prestaciones** y **Contabilidad** ven el Padrón General completo. Prestaciones lo recibe del servidor (`padronCobertura` en `/api/datos`), sin ver la base de Afiliados.
 - **Telemedicina** ve solo la cobertura de sus pacientes, en la fila de atención y en la consulta.
 - El **validador** del prestador muestra la etiqueta. Si la credencial está bloqueada, muestra solo la etiqueta roja, sin datos del afiliado.
+- **Autorizaciones** muestra la etiqueta de cada pedido en la mesa de entradas y en la consola. Si la credencial de la persona está suspendida o dada de baja, el pedido no se puede aprobar. Al leer la orden con IA, la credencial bloqueada es una causa segura de rojo (`credencial_bloqueada`): se rechaza sola, con un aviso para el afiliado que le dice cómo regularizarla. Un afiliado suspendido o de baja en el padrón ya tiene su propio motivo, así que no se repite.
 
 ### Permisos
 
 | Quién | Credenciales |
 |---|---|
 | Dirección y administración | Opera todo |
+| **Credenciales digitales (operativo)**, el rol del área | Opera todo. Su menú: Credenciales digitales, Padrón general, Afiliados (lectura) y Agenda. Entra directo a Credenciales. No ve las Fichas, Finanzas ni Recursos humanos |
 | Usuario con **permiso de Credenciales** (*Configuración → Usuarios → Permisos especiales*) | Opera todo, si su rol escribe en Comercial |
-| Comercial y ventas sin ese permiso, Contabilidad | Solo lectura |
+| Comercial y ventas sin ese permiso, Contabilidad | Solo lectura del circuito. Siguen emitiendo, renovando y generando tokens como antes |
 | Auditoría comercial | No ve el módulo |
 | Prestacional y Telemedicina | Solo el Padrón General |
 
 El servidor revisa el permiso en cada ruta del panel y responde 403 si falta.
+
+Los roles que ven Credenciales sin ver las Fichas o las cobranzas (el área operativa, Contabilidad, Legales, Consulta y, para la 1.ª cuota, Comercial) no tienen con qué calcular los requisitos del alta. El servidor se los manda ya calculados en `/api/datos` (`requisitosAltas`: cumplido, cuándo, quién y un detalle por requisito), sin el resto de la Ficha.
 
 ### Colecciones del circuito
 
@@ -395,4 +399,4 @@ Del panel (`/api/credenciales/...`, con permiso de Credenciales):
 | `POST manual` `{afiliadoId, miembroId, accion, motivo}` | Tilde manual de alta o baja |
 | `POST bajas/<afiliado>/ejecutar` `{motivo}` | Ejecuta la baja pendiente del padrón |
 
-En el simulador, *Credenciales → Robot → Simular paso de días* adelanta el reloj de las provisorias para probar el vencimiento de los 15 días. Esa herramienta no existe en el servidor.
+En el simulador, *Credenciales → Robot de seguimiento automático → Simular paso de días / vencimiento de 15 días* adelanta el reloj de las provisorias para probar el vencimiento. Esa herramienta no existe en el servidor. En el simulador, el usuario del área operativa es «Sabrina Godoy» (rol *Credenciales digitales (operativo)* en «Ver como»).

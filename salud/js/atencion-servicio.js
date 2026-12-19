@@ -108,7 +108,10 @@
     const aut = L('autorizaciones').find((x) => x.id === autId);
     if (!aut) return;
     lectura.documentoId = (aut.adjuntos || [])[aut.adjuntos.length - 1] || null;
-    const { patch } = O.aplicarLectura(aut, lectura, { afiliado: titular(aut.afiliadoId), hoy: hoy(), resolver });
+    const af = titular(aut.afiliadoId);
+    // Padrón General: una credencial suspendida por documentación o dada de baja no habilita prestaciones
+    const bloqueo = SALUD.credAlta ? SALUD.credAlta.bloqueoPrestaciones(db(), af, aut.miembroId, hoy()) : null;
+    const { patch } = O.aplicarLectura(aut, lectura, { afiliado: af, hoy: hoy(), resolver, bloqueo });
     Object.assign(aut, patch);
     datos.refrescar();
   }

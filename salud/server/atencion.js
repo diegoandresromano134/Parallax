@@ -34,6 +34,8 @@ const A = require('../js/core/atencion.js');
 const J = require('../js/core/juridico.js');
 const C = require('../js/core/credenciales.js');
 const O = require('../js/core/ordenes.js');
+// Padrón General: una credencial suspendida por documentación o dada de baja no habilita prestaciones
+const CA = require('../js/core/credenciales-alta.js');
 const { fechas } = require('../js/core/calculos.js');
 
 /**
@@ -134,7 +136,8 @@ function crearAtencion(o) {
       const actual = buscar();
       if (!actual) return null;
       // Sin IA o con error, el semáforo queda en amarillo («sin lectura automática»): la ve una persona
-      const { patch, clasif } = O.aplicarLectura(actual, lectura, { afiliado: titular(actual.afiliadoId), hoy, resolver });
+      const af = titular(actual.afiliadoId);
+      const { patch, clasif } = O.aplicarLectura(actual, lectura, { afiliado: af, hoy, resolver, bloqueo: CA.bloqueoPrestaciones(o.db(), af, actual.miembroId, hoy) });
       Object.assign(actual, patch);
       o.guardar();
       const leidas = lectura.estado === 'lista' ? lectura.items.length : 0;

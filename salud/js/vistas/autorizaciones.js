@@ -43,6 +43,13 @@
   const A = SALUD.atencion;
   const O = SALUD.ordenes;
   const fx = SALUD.calculos.fechas;
+  /**
+   * Cobertura de quien pide (Padrón General, módulo Credenciales): rojo = suspendida por documentación,
+   * baja manual o baja → bloqueada para prestaciones (no se puede aprobar). null si no se sabe.
+   */
+  const coberturaAut = (x) => (SALUD.credAlta && x && x.afiliadoId ? SALUD.credAlta.coberturaDeCaso(datos.db, x.afiliadoId, x.miembroId, h.hoy()) : null);
+  const bloqueada = (cob) => !!(cob && !cob.habilitado && ['suspendido', 'baja_manual', 'baja'].includes(cob.clave));
+  const chipCob = (cob) => (cob && SALUD.credAltaUI ? SALUD.credAltaUI.chipCobertura(cob) : '');
   const esc = h.esc;
 
   /* ======================================================================
@@ -77,11 +84,12 @@
     sin_lectura: 'Sin lectura automática', no_es_orden: 'No parece una orden', foto_mala: 'Foto dudosa', sin_practicas: 'Sin prácticas leídas',
     item_ilegible: 'Parte ilegible', item_dudoso: 'Práctica dudosa', sin_codigo: 'Práctica sin código', no_cubierta_parcial: 'Práctica no cubierta',
     alta_complejidad: 'Alta complejidad', cirugia: 'Cirugía programada', hemodinamia: 'Hemodinamia', oncologia: 'Medicación oncológica', alto_costo: 'Alto costo',
+    credencial_bloqueada: 'Credencial bloqueada',
     dni_dudoso: 'DNI dudoso', dni_no_coincide: 'DNI no coincide', nombre_no_coincide: 'Paciente distinto', fecha_dudosa: 'Fecha dudosa', fecha_futura: 'Fecha posterior a hoy',
     vencida: 'Orden posiblemente vencida', diagnostico_dudoso: 'Diagnóstico dudoso', sin_firma: 'Sin firma', sin_matricula: 'Sin matrícula'
   };
   /** Cuál se muestra primero cuando hay varios. */
-  const PRIORIDAD_MOTIVO = ['sin_lectura', 'item_ilegible', 'oncologia', 'hemodinamia', 'cirugia', 'alto_costo', 'alta_complejidad', 'no_es_orden', 'foto_mala', 'dni_no_coincide', 'nombre_no_coincide', 'vencida', 'fecha_futura', 'no_cubierta_parcial', 'item_dudoso', 'sin_codigo', 'dni_dudoso', 'fecha_dudosa', 'diagnostico_dudoso', 'sin_practicas', 'sin_firma', 'sin_matricula'];
+  const PRIORIDAD_MOTIVO = ['credencial_bloqueada', 'sin_lectura', 'item_ilegible', 'oncologia', 'hemodinamia', 'cirugia', 'alto_costo', 'alta_complejidad', 'no_es_orden', 'foto_mala', 'dni_no_coincide', 'nombre_no_coincide', 'vencida', 'fecha_futura', 'no_cubierta_parcial', 'item_dudoso', 'sin_codigo', 'dni_dudoso', 'fecha_dudosa', 'diagnostico_dudoso', 'sin_practicas', 'sin_firma', 'sin_matricula'];
   /** Controles que tilda la auditora según el tipo de práctica. */
   const CONTROLES = {
     oncologia: ['El esquema y la dosis corresponden al diagnóstico', 'La indica un médico con especialidad en oncología'],
@@ -425,7 +433,9 @@
     const revisiones = Array.from(new Set(items.filter((x) => x.revision).map((x) => x.revision)));
     const controles = [].concat(...revisiones.map((r) => CONTROLES[r] || []));
     if (lista && !l.firma) controles.push('Se ve la firma del médico (o se verificó con el prestador)');
+    const cobertura = coberturaAut(aut);
     return {
+      cobertura, bloqueada: bloqueada(cobertura),
       id: aut.id, numero: aut.numero, real: true, recibidaEn: aut.solicitadaEn, origen: A.ORIGENES_AUT[aut.origen] || aut.origen || 'App del afiliado', urgente: !!aut.urgente || !!(lista && l.urgente),
       afiliado: { nombre: aut.beneficiario || ben.nombre, dni: ben.dni, numero: af ? af.numero : '', plan },
       practica: aut.practica, comentario: aut.observacionAfiliado || '',
@@ -566,6 +576,8 @@
       { ok: !err.diagnostico, texto: 'Diagnóstico completo' }
     );
     (caso.controles || []).forEach((t, i) => lista.push({ ok: !!w.controles[i], texto: t, control: i }));
+    // Padrón General: una credencial suspendida por documentación o dada de baja no habilita prestaciones
+    if (caso.cobertura) lista.push({ ok: !caso.bloqueada, texto: caso.bloqueada ? `Credencial bloqueada en el Padrón General (${caso.cobertura.texto}): no se pueden autorizar prestaciones` : `Cobertura en el Padrón General: ${caso.cobertura.texto}` });
     return { err, errItems, activos, lista, puedeAprobar: lista.every((x) => x.ok) };
   }
 
@@ -866,6 +878,7 @@
           <p class="au-num">${esc(caso.numero)} · ${esc(caso.origen)} · ${hora(caso.recibidaEn)} (${hace(caso.recibidaEn)}) ${chipOrigen(caso)}</p>
           <h3>${esc(caso.afiliado.nombre)}${caso.urgente ? ' <b class="au-urgente">Urgente</b>' : ''}</h3>
           <p class="au-sub">${[caso.afiliado.numero, caso.afiliado.plan, caso.afiliado.dni ? `DNI ${dniTexto(caso.afiliado.dni)}` : 'Sin DNI en el padrón'].filter(Boolean).map(esc).join(' · ')}</p>
+          ${caso.cobertura ? `<p class="au-sub au-cobertura">${chipCob(caso.cobertura)}${caso.bloqueada ? ' <span>Bloqueada para prestaciones: no se puede aprobar.</span>' : ''}</p>` : ''}
         </div>
       </header>
       <div class="au-practica"><span>Práctica pedida</span><strong>${esc(caso.practica)}</strong>${caso.comentario ? `<small>Comentario del afiliado: ${esc(caso.comentario)}</small>` : ''}</div>
@@ -1107,6 +1120,8 @@
   };
 
   function resolverMesa(x, estadoNuevo) {
+    const cob = coberturaAut(x);
+    if (estadoNuevo === 'aprobada' && bloqueada(cob)) { ui.toast(`No se puede aprobar: la credencial de ${x.beneficiario} está bloqueada en el Padrón General (${cob.texto}).`, 'warn'); return null; }
     const titulos = { en_auditoria: 'Pasar a auditoría médica', aprobada: 'Aprobar la autorización', observada: 'Observar: pedir lo que falta', rechazada: 'Rechazar la autorización' };
     const campos = estadoNuevo === 'aprobada' ? [{ name: 'vence', label: 'Vigente hasta', type: 'date', required: true }] : estadoNuevo === 'en_auditoria' ? [] : [{ name: 'observacion', label: estadoNuevo === 'observada' ? 'Qué falta (lo ve el afiliado)' : 'Motivo (lo ve el afiliado)', type: 'textarea', required: true }];
     const aplicar = (v = {}) => {
@@ -1136,10 +1151,10 @@
       ${ui.table({
         cols: [
           { label: 'Pedido', primary: true, cell: (x) => `<strong>${esc(x.practica)}</strong>${x.urgente ? ` ${ui.badge('Urgente', 'magenta')}` : ''}${x.area === 'Legales' ? ` ${ui.badge('Caso en Legales', 'magenta')}` : ''}<span class="sub-line">${esc(x.numero)} · ${esc(A.ORIGENES_AUT[x.origen] || x.origen)} · ${h.fecha(String(x.solicitadaEn).slice(0, 10))} (hace ${A.diasDesde(x.solicitadaEn, h.hoy())} días)</span>${lecturaMesa(x)}` },
-          { label: 'Para', cell: (x) => esc(x.beneficiario) },
+          { label: 'Para', cell: (x) => { const cob = coberturaAut(x); return `${esc(x.beneficiario)}${cob ? `<span class="sub-line">${chipCob(cob)}</span>` : ''}`; } },
           { label: 'Prestador', cell: (x) => esc(prestador(x.prestadorId) || '—') },
           { label: 'Estado', cell: (x) => `${badgeMesa(x)}${x.observacion ? `<span class="sub-line">${esc(x.observacion)}</span>` : ''}${x.estado === 'aprobada' && x.vence ? `<span class="sub-line">Vigente hasta ${h.fecha(x.vence)}</span>` : ''}` },
-          { label: '', cls: 'num', cell: (x) => `<div class="row nowrap">${x.lectura && x.lectura.estado !== 'leyendo' && ABIERTAS_IA.includes(x.estado) && x.area !== 'Legales' ? `<a class="btn btn-xs" href="#autorizaciones" data-action="ver-consola" data-id="${esc(x.id)}">${icon('scan', 'i-sm')} Consola</a>` : ''}${datos.escribe('autorizaciones') && ABIERTAS.includes(x.estado) ? `${x.estado === 'pendiente' ? `<button class="btn btn-xs" data-action="estado" data-id="${esc(x.id)}" data-e="en_auditoria">Auditoría</button>` : ''}<button class="btn btn-xs btn-primary" data-action="estado" data-id="${esc(x.id)}" data-e="aprobada">Aprobar</button><button class="btn btn-xs" data-action="estado" data-id="${esc(x.id)}" data-e="observada">Observar</button><button class="btn btn-xs btn-ghost" data-action="estado" data-id="${esc(x.id)}" data-e="rechazada">Rechazar</button>` : ''}</div>` }
+          { label: '', cls: 'num', cell: (x) => `<div class="row nowrap">${x.lectura && x.lectura.estado !== 'leyendo' && ABIERTAS_IA.includes(x.estado) && x.area !== 'Legales' ? `<a class="btn btn-xs" href="#autorizaciones" data-action="ver-consola" data-id="${esc(x.id)}">${icon('scan', 'i-sm')} Consola</a>` : ''}${datos.escribe('autorizaciones') && ABIERTAS.includes(x.estado) ? `${x.estado === 'pendiente' ? `<button class="btn btn-xs" data-action="estado" data-id="${esc(x.id)}" data-e="en_auditoria">Auditoría</button>` : ''}${bloqueada(coberturaAut(x)) ? `<button class="btn btn-xs btn-primary" disabled title="${esc(`Credencial bloqueada en el Padrón General (${coberturaAut(x).texto}): no se pueden autorizar prestaciones.`)}">Aprobar</button>` : `<button class="btn btn-xs btn-primary" data-action="estado" data-id="${esc(x.id)}" data-e="aprobada">Aprobar</button>`}<button class="btn btn-xs" data-action="estado" data-id="${esc(x.id)}" data-e="observada">Observar</button><button class="btn btn-xs btn-ghost" data-action="estado" data-id="${esc(x.id)}" data-e="rechazada">Rechazar</button>` : ''}</div>` }
         ],
         rows: l.slice(0, 300),
         empty: 'No hay autorizaciones con ese filtro.',

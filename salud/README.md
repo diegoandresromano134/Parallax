@@ -136,12 +136,14 @@ Tablero que se adapta al rol: ingresos, egresos, resultado, **siniestralidad**, 
 
     Cada titular muestra por qué está habilitado o qué le falta («Esperando acreditación de 1.ª cuota»).
   - **Provisorias de 15 días** para cada familiar con papeles pendientes: DNI frente y dorso, más la partida o el certificado de su vínculo. La tarjeta lleva el sello «PROVISORIA» y la cuenta regresiva. El día 15 sin papeles validados se suspende sola y su token queda bloqueado.
-  - **Robot de seguimiento** por mail y WhatsApp: kit de bienvenida (día 1), recordatorio (día 7), alerta urgente (día 12) y aviso de suspensión (día 15), con la lista exacta de papeles y un enlace seguro. Muestra la cola, el historial de envíos y «Ejecutar barrido automático ahora».
+  - **Robot de seguimiento automático** por mail y WhatsApp: kit de bienvenida (día 1), recordatorio (día 7), alerta urgente (día 12) y aviso de suspensión (día 15), con la lista exacta de papeles y un enlace seguro. En el servidor corre solo cada hora. Muestra la cola, el historial de envíos y «Ejecutar barrido automático ahora».
   - **Enlace seguro del afiliado** (`papeles.html`): sin usuario ni clave, validado con el DNI del titular. Muestra solo los casilleros que faltan y deja subir las fotos desde el celular.
   - **Validación:** Credenciales aprueba (la provisoria pasa a definitiva y el robot se detiene) u observa con motivo (el robot vuelve a avisar). También hay carga manual por operador.
   - **Tilde manual de alta y baja** en el legajo, para el titular y cada integrante, con confirmación, motivo e historial. La baja bloquea el token al instante; el alta lo reactiva con la etiqueta interna «Habilitación manual».
   - **Bajas pendientes:** lee las bajas del importador ARCA/SSS («Pendiente baja de credencial») y las ejecuta, con fecha, usuario y motivo.
   - **Padrón General** para Prestaciones, Telemedicina y Contabilidad, con la cobertura de cada persona: Activo definitivo (verde), Provisorio con los días restantes (ámbar), y Suspendido por falta de documentación, Baja manual o Baja (rojo, bloqueado).
+  - **Autorizaciones** muestra esa etiqueta en cada pedido. Con la credencial suspendida o dada de baja, el pedido no se puede aprobar, y la lectura automática de la orden lo rechaza con el aviso para regularizarla.
+  - **Rol propio del área:** *Credenciales digitales (operativo)* opera todo el circuito y entra directo al módulo. Ve el Padrón General y los Afiliados en solo lectura; no ve las Fichas, Finanzas ni Recursos humanos.
 
   Detalle técnico: [docs/credenciales-digitales.md](docs/credenciales-digitales.md).
 - **App del afiliado** (vista previa con las mismas pantallas que la App):
@@ -249,15 +251,16 @@ Detalle técnico:
 | Comercial y ventas | — | — | — | ✔ | ✔ | — |
 | **Broker / asesor** | — | — | — | Solo sus Fichas | Carga sus Fichas | — |
 | **Auditoría de Fichas** | — | — | — | Solo ve | Audita, firma, pide la Clave Fiscal, envía el QR y aprueba Fichas | — |
+| **Credenciales digitales (operativo)** | — | — | — | Solo ve (sin las Fichas) | Opera el circuito de credenciales: altas, papeles, tildes, bajas y robot | — |
 | Solo lectura | ✔ | — | Solo ve | ✔ | — | — |
 
-Auditoría de Fichas y Comercial y ventas tienen su propio menú (`menu` en `js/core/modelo.js`). Auditoría entra directo a «Fichas y auditoría» y solo ve Fichas y auditoría, Consulta normativa y Agenda y tareas. Comercial y ventas entra directo al CRM; su menú empieza por CRM · Oportunidades, Seguimiento de Fichas, Brokers y Afiliados. Lo que no está en el menú de un rol sigue abriéndose desde los enlaces de sus pantallas.
+Auditoría de Fichas, Comercial y ventas y Credenciales digitales (operativo) tienen su propio menú (`menu` en `js/core/modelo.js`). Auditoría entra directo a «Fichas y auditoría» y solo ve Fichas y auditoría, Consulta normativa y Agenda y tareas. Comercial y ventas entra directo al CRM; su menú empieza por CRM · Oportunidades, Seguimiento de Fichas, Brokers y Afiliados. Credenciales digitales (operativo) entra directo a Credenciales digitales; su menú tiene Credenciales digitales, Padrón general, Afiliados y Agenda y tareas. Lo que no está en el menú de un rol sigue abriéndose desde los enlaces de sus pantallas.
 
 El servidor envía a cada usuario solo los datos de sus módulos y rechaza cualquier cambio fuera de ellos. Los archivos adjuntos siguen el mismo permiso (un recibo de haberes solo lo descarga quien ve Personal).
 
 El **importador de altas y bajas del padrón** (ARCA / SSS) lo opera Dirección. Comercial y ventas y Prestacional ven la pestaña y el historial de lotes, sin cargar ni confirmar.
 
-Solo **Dirección médica** firma liquidaciones y compras médicas: Dirección (admin) ve las firmas pero no firma por el médico. Las **credenciales digitales** son de Comercial; las valida también Prestacional. El **circuito de altas de credenciales** (cuota, papeles, tildes, bajas y robot) lo operan Dirección y los usuarios con **permiso de Credenciales** (*Configuración → Usuarios → Permisos especiales*). Comercial sin ese permiso y Contabilidad lo ven en solo lectura, y Auditoría comercial no lo ve. Prestacional y Telemedicina ven el **Padrón General** con la cobertura de cada persona.
+Solo **Dirección médica** firma liquidaciones y compras médicas: Dirección (admin) ve las firmas pero no firma por el médico. Las **credenciales digitales** son de Comercial; las valida también Prestacional. El **circuito de altas de credenciales** (cuota, papeles, tildes, bajas y robot) lo operan Dirección, el rol **Credenciales digitales (operativo)** y los usuarios con **permiso de Credenciales** (*Configuración → Usuarios → Permisos especiales*). Comercial sin ese permiso y Contabilidad lo ven en solo lectura, y Auditoría comercial no lo ve. Prestacional y Telemedicina ven el **Padrón General** con la cobertura de cada persona.
 
 Los **expedientes y el buzón legal** los ven Legales y Dirección; las demás áreas, la App y el asistente telefónico solo saben *que* el afiliado tiene un caso (alerta o medida cautelar), sin los detalles. Los **registros de salud** del afiliado no viajan con los datos del panel: el profesional de telemedicina los ve solo durante la consulta y con el consentimiento del afiliado.
 

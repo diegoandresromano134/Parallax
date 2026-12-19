@@ -16,7 +16,7 @@
   'use strict';
 
   /** Versión de los datos de ejemplo: si cambia, la demostración regenera los guardados en el navegador. */
-  const VERSION = 15; // 2: legajos, vacaciones, legales y prestacional · 3: credenciales digitales · 4: firmas de la Dirección médica · 5: expedientes y buzón de Legales · 6: asistente telefónico, autorizaciones y telemedicina · 7: Ventas y Auditoría de Fichas · 8: Clave Fiscal al final, domicilio completo y trazabilidad por nombre · 9: Celius y MyC (antes Celsius y MIC) · 10: código de plan MyC-PMO · 11: correcciones que habilita Auditoría al observar y aporte mínimo PMO · 12: etapas con nombre claro, broker y auditora con nombre y apellido · 13: obra social del padrón RNAS y modalidad de pago de la cuota · 14: importaciones de altas y bajas del padrón ARCA/SSS · 15: altas de credenciales por plan, provisorias de 15 días, robot de avisos y tilde manual
+  const VERSION = 16; // 2: legajos, vacaciones, legales y prestacional · 3: credenciales digitales · 4: firmas de la Dirección médica · 5: expedientes y buzón de Legales · 6: asistente telefónico, autorizaciones y telemedicina · 7: Ventas y Auditoría de Fichas · 8: Clave Fiscal al final, domicilio completo y trazabilidad por nombre · 9: Celius y MyC (antes Celsius y MIC) · 10: código de plan MyC-PMO · 11: correcciones que habilita Auditoría al observar y aporte mínimo PMO · 12: etapas con nombre claro, broker y auditora con nombre y apellido · 13: obra social del padrón RNAS y modalidad de pago de la cuota · 14: importaciones de altas y bajas del padrón ARCA/SSS · 15: altas de credenciales por plan, provisorias de 15 días, robot de avisos y tilde manual · 16: pedidos de autorización de familiares con la credencial suspendida o provisoria
 
   const { fechas, r2 } = calc;
 
@@ -1552,6 +1552,24 @@
     }
     if (ultimo) db.meta.barridoCredenciales = Object.assign(ultimo, { usuario: 'Robot de seguimiento' });
     db.avisosCredencial.sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)));
+
+    // Dos pedidos de autorización de familiares del circuito, recibidos hoy: en Autorizaciones se ve el estado de su
+    // credencial (Daniela, suspendida por documentación vencida: no se puede aprobar; Joaquín, provisoria por vencer)
+    const prestador = db.prestadores.find((p) => p.tipo !== 'Red de Farmacia');
+    let nAut = db.autorizaciones.reduce((mx, x) => Math.max(mx, Number(String(x.numero || '').replace(/\D/g, '')) || 0), 0);
+    const pedido = (a, dni, practica, codigo, hh, comentario) => {
+      const m = miembro(a, dni);
+      if (!a || !m) return;
+      const en = isoDia(0, hh, 10);
+      db.autorizaciones.push({
+        id: id('aut'), numero: `AUT-${String(++nAut).padStart(6, '0')}`, afiliadoId: a.id, miembroId: m.miembroId, beneficiario: m.nombre,
+        practica, codigo, prestadorId: prestador ? prestador.id : null, origen: 'app', urgente: false, estado: 'pendiente', solicitadaEn: en, resueltaEn: null,
+        vence: null, observacion: '', observacionAfiliado: comentario, adjuntos: [],
+        historial: [{ estado: 'pendiente', en, por: 'App del afiliado' }], creadoEn: en
+      });
+    };
+    pedido(B, 31876234, 'Ecografía abdominal', '180104', 11, 'Me la pidió la clínica para el control.');
+    pedido(Cc, 52987654, 'Kinesiología (10 sesiones)', '250101', 12, '');
   }
 
   return { generar, VERSION };

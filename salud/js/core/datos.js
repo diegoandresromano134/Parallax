@@ -28,6 +28,8 @@
     telemedico: { usuario: 'telemedicina', nombre: 'Dr. Guardia virtual (demo)', rol: 'telemedico' },
     broker: { usuario: 'broker', nombre: 'Paula Quintana', rol: 'broker' },
     auditor: { usuario: 'auditoria', nombre: 'Lic. Carla Bustos', rol: 'auditor', turno: 'manana' },
+    // Área operativa de Credenciales (la misma operadora que figura en el historial de ejemplo)
+    credenciales: { usuario: 'credenciales', nombre: 'Sabrina Godoy', rol: 'credenciales' },
     consulta: { usuario: 'consulta', nombre: 'Solo lectura (demo)', rol: 'consulta' }
   };
 
@@ -108,6 +110,9 @@
       const rol = modelo.ROLES[datos.usuario.rol] || {};
       const filas = SALUD.credAlta.padronParaRol(full, rol.modulos || [], SALUD.calculos.fechas.hoy());
       if (filas) vista.padronCobertura = filas;
+      // Y los requisitos del alta para quien ve Credenciales sin las Fichas o sin las cobranzas
+      const req = SALUD.credAlta.requisitosParaRol(full, { modulos: rol.modulos || [], ve: modelo.veCredenciales(datos.usuario.rol) }, SALUD.calculos.fechas.hoy());
+      if (req) vista.requisitosAltas = req;
     }
   }
 

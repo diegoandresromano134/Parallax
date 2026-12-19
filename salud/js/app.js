@@ -188,8 +188,9 @@
           // Por sección (data-route y data-sub), no por href: el de «Inicio» cambia según el rol
           const [r, ...resto] = x.href.split('-');
           const sb = resto.join('-');
-          const a = nav.querySelector(`.side-link[data-route="${r}"]${sb ? `[data-sub="${sb}"]` : ':not([data-sub])'}`);
-          return a && permitido(a) ? { a, texto: x.texto } : null;
+          // El primero que el rol puede ver (una misma sección puede tener un enlace por área, como el Padrón General)
+          const a = Array.from(nav.querySelectorAll(`.side-link[data-route="${r}"]${sb ? `[data-sub="${sb}"]` : ':not([data-sub])'}`)).find(permitido);
+          return a ? { a, texto: x.texto } : null;
         }).filter(Boolean);
         if (!items.length) return;
         const p = doc.createElement('p');

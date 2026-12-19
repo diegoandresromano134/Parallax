@@ -151,14 +151,27 @@
     return { en: (pago && pago.fecha) || v.fecha || hoy, por: 'Cobranza', medio: (pago && pago.medio) || v.medio || '', referencia: v.numero || v.concepto || '', origen: 'cobranza', ventaId: v.id };
   }
 
-  /** Cómo está cada requisito del alta (se evalúan todos; la regla del plan dice cuáles cuentan). */
+  /**
+   * Cómo está cada requisito del alta (se evalúan todos; la regla del plan dice cuáles cuentan).
+   * Quien ve Credenciales sin ver las Fichas (o sin las cobranzas de Finanzas) no tiene esos datos: el
+   * servidor le manda esa parte ya calculada en db.requisitosAltas (ver requisitosParaRol).
+   */
   function requisitosDe(db, alta, hoy = fechas.hoy()) {
+    const pre = (db && db.requisitosAltas && db.requisitosAltas[alta.id]) || null;
+    const sinFichas = !!pre && !Array.isArray(db.fichas);
+    const sinCobros = !!pre && !Array.isArray(db.movimientos);
     const f = fichaDe(db, alta) || {};
     const au = f.auditoria || {};
     const qr = (f.arca && f.arca.qr) || {};
     const firma = f.id ? V.firmasDe(db, f.id).find((x) => x.etapa === 'afiliado' && x.firmadoEn) : null;
-    const cobro = alta.cuota ? null : cuotaCobrada(db, alta.afiliadoId, hoy);
+    const cobro = alta.cuota ? null : sinCobros ? (pre.cuota && pre.cuota.auto) || null : cuotaCobrada(db, alta.afiliadoId, hoy);
     const cuota = alta.cuota || cobro;
+    if (sinFichas) {
+      const r = requisitosDe({ fichas: [], firmasFicha: [], movimientos: [], ventas: [] }, Object.assign({}, alta, { cuota: cuota || null }), hoy);
+      ['ficha', 'qr', 'aporte', 'contrato'].forEach((k) => { r[k] = pre[k]; });
+      if (!alta.cuota && cobro) r.cuota.auto = cobro;
+      return r;
+    }
     return {
       ficha: { ok: f.estado === 'aprobada', en: f.aprobadaEn || '', por: nombrePor(f.aprobadaPor), detalle: f.numero ? `Ficha ${f.numero}` : '' },
       qr: { ok: !!qr.enviadoEn, en: qr.enviadoEn || '', por: nombrePor(qr.enviadoPor), detalle: qr.enviadoEn ? 'QR de ARCA enviado al afiliado' : '' },
@@ -714,6 +727,37 @@
   }
   const nombreUnidad = (a) => ((V.UNIDADES[V.idUnidad(a && a.unidad)] || V.UNIDADES.care).nombre);
 
+  /**
+   * ¿La credencial de esta persona la deja sin prestaciones? Solo los tres rojos del Padrón General:
+   * suspendida por documentación vencida, baja manual (tilde) o baja. null si puede atenderse (o si
+   * todavía no tiene credencial: eso no bloquea, porque el afiliado puede ser anterior al circuito).
+   */
+  function bloqueoPrestaciones(db, a, miembroId, hoy = fechas.hoy()) {
+    if (!a) return null;
+    const cred = C.credencialDe(db, a.id, miembroId || a.id);
+    if (!cred) return null;
+    const e = C.estadoEfectivo(db, cred, hoy);
+    if (e === 'suspendida_doc') return { clave: 'suspendida_doc', texto: 'Suspendido — falta documentación' };
+    if (e === 'baja_manual') return { clave: 'baja_manual', texto: 'Baja manual' };
+    if (e === 'baja') return { clave: 'baja', texto: 'Baja' };
+    return null;
+  }
+
+  /**
+   * Cobertura de quien pide una prestación (Autorizaciones, Prestacional): con las filas del Padrón General
+   * ya calculadas por el servidor si las hay (roles sin Afiliados) o calculada con los datos del padrón.
+   */
+  function coberturaDeCaso(db, afiliadoId, miembroId, hoy = fechas.hoy()) {
+    if (!afiliadoId) return null;
+    const mid = miembroId || afiliadoId;
+    if (Array.isArray(db && db.padronCobertura)) {
+      const f = db.padronCobertura.find((x) => x.afiliadoId === afiliadoId && x.miembroId === mid);
+      return f ? f.cobertura : null;
+    }
+    const a = C.titularDe(db, afiliadoId);
+    return a ? coberturaPersona(db, a, mid, hoy) : null;
+  }
+
   /** Padrón General: una fila por persona (titular y familiares) con su cobertura. */
   function padronGeneral(db, hoy = fechas.hoy()) {
     const filas = [];
@@ -746,6 +790,20 @@
       return padronGeneral(db, hoy).filter((f) => pares.has(`${f.afiliadoId}|${f.miembroId}`));
     }
     return null;
+  }
+
+  /**
+   * Requisitos de cada alta para quien ve Credenciales sin las Fichas o sin Finanzas (el área operativa de
+   * Credenciales, Contable, Legales, Consulta; Comercial, sin las cobranzas): se mandan ya calculados, solo
+   * lo que dice cada requisito (cumplido, cuándo, quién y un detalle), sin el resto de la Ficha.
+   * null si el rol no ve el módulo o tiene todo para calcularlos.
+   */
+  function requisitosParaRol(db, { modulos = [], ve = false } = {}, hoy = fechas.hoy()) {
+    const mods = Array.isArray(modulos) ? modulos : [];
+    if (!ve || (mods.includes('ventas') && mods.includes('finanzas'))) return null;
+    const out = {};
+    L(db, 'altasCredencial').forEach((alta) => { out[alta.id] = requisitosDe(db, alta, hoy); });
+    return out;
   }
 
   /** ¿Por qué el titular está habilitado o qué le falta? (indicador del listado). */
@@ -808,6 +866,7 @@
     opsActivar, opsAltaDesdeFicha, opsCuota, opsRecibirPapel, opsAprobarPapel, opsObservarPapel, opsManual,
     refBaja, bajaEjecutada, bajasPendientes, opsEjecutarBaja,
     calendario, planBarrido, colaRobot, listaPapeles, datosMensaje, mensajeRobot, destinosAviso, avisosEtapa, textoPapeles, vistaEnlace,
-    coberturaPersona, padronGeneral, padronParaRol, indicadorTitular, resumen, opsSimularDias, textoProvisoria, nombreUnidad
+    coberturaPersona, padronGeneral, padronParaRol, requisitosParaRol, indicadorTitular, resumen, opsSimularDias, textoProvisoria, nombreUnidad,
+    bloqueoPrestaciones, coberturaDeCaso
   };
 });

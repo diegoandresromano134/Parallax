@@ -16,6 +16,7 @@ const C = require('../js/core/credenciales.js');
 const CA = require('../js/core/credenciales-alta.js');
 const modelo = require('../js/core/modelo.js');
 const demo = require('../js/core/demo.js');
+const O = require('../js/core/ordenes.js');
 const { fechas } = require('../js/core/calculos.js');
 
 const hoy = fechas.hoy();
@@ -231,6 +232,68 @@ test('Padrón General: Prestaciones lo ve entero, Telemedicina solo sus paciente
   assert.equal(modelo.operaCredenciales({ rol: 'auditor', permisos: { credenciales: true } }), false);
 });
 
+test('rol «Credenciales digitales (operativo)»: opera el circuito, entra directo al módulo y ve los requisitos sin ver las Fichas', () => {
+  const r = modelo.ROLES.credenciales;
+  assert.ok(r, 'existe el rol del área operativa');
+  assert.equal(r.inicio, 'credenciales');
+  assert.deepEqual(r.menu[0].items, ['credenciales', 'padron', 'afiliados']);
+  assert.equal(modelo.operaCredenciales({ rol: 'credenciales' }), true, 'opera sin permiso extra');
+  assert.equal(modelo.veCredenciales('credenciales'), true);
+  assert.equal(modelo.puede('credenciales', 'ventas'), false, 'no ve las Fichas');
+  assert.equal(modelo.puede('credenciales', 'finanzas'), false);
+
+  const db = demo.generar();
+  const v = modelo.filtrar(db, 'credenciales', { id: 'u', rol: 'credenciales' });
+  assert.equal(v.fichas, undefined, 'las Fichas no viajan');
+  assert.ok(v.altasCredencial.length >= 5);
+  // Sin las Fichas, los requisitos del alta se calculan mal: llegan ya calculados
+  const req = CA.requisitosParaRol(db, { modulos: r.modulos, ve: true }, hoy);
+  assert.equal(Object.keys(req).length, db.altasCredencial.length);
+  assert.ok(v.altasCredencial.some((alta) => CA.estadoAlta(v, alta, hoy).falta !== CA.estadoAlta(db, alta, hoy).falta), 'sin los requisitos calculados, el estado sale mal');
+  v.requisitosAltas = req;
+  v.altasCredencial.forEach((alta) => {
+    const a = CA.estadoAlta(db, alta, hoy), b = CA.estadoAlta(v, alta, hoy);
+    assert.equal(b.falta, a.falta);
+    assert.equal(b.motivo, a.motivo);
+    assert.deepEqual(b.requisitos.map((x) => [x.id, x.ok, x.detalle]), a.requisitos.map((x) => [x.id, x.ok, x.detalle]));
+  });
+  const delgado = CA.altaDe(db, titular(db, DELGADO).id);
+  assert.equal(CA.estadoAlta(v, delgado, hoy).falta, 'Esperando acreditación de 1.ª cuota');
+  // Nadie más recibe los requisitos: ni quien no ve el módulo ni quien ya tiene todo para calcularlos
+  assert.equal(CA.requisitosParaRol(db, { modulos: modelo.ROLES.auditor.modulos, ve: modelo.veCredenciales('auditor') }, hoy), null);
+  assert.equal(CA.requisitosParaRol(db, { modulos: modelo.ROLES.admin.modulos, ve: true }, hoy), null);
+  assert.ok(CA.requisitosParaRol(db, { modulos: modelo.ROLES.comercial.modulos, ve: true }, hoy), 'Comercial no ve las cobranzas');
+});
+
+test('Autorizaciones: la credencial suspendida o dada de baja en el Padrón General frena la prestación', () => {
+  const db = demo.generar();
+  const B = titular(db, OJEDA);
+  const daniela = familiar(B, 'Daniela');
+  const P = titular(db, PONCE);
+  const joaquin = familiar(P, 'Joaquín');
+  const bloqueo = CA.bloqueoPrestaciones(db, B, daniela.miembroId, hoy);
+  assert.equal(bloqueo.clave, 'suspendida_doc');
+  assert.equal(CA.bloqueoPrestaciones(db, P, joaquin.miembroId, hoy), null, 'la provisoria vigente sigue habilitada');
+  assert.equal(CA.bloqueoPrestaciones(db, B, B.id, hoy), null, 'el titular, activo definitivo');
+  assert.equal(CA.coberturaDeCaso(db, B.id, daniela.miembroId, hoy).clave, 'suspendido');
+  assert.equal(CA.coberturaDeCaso(db, P.id, joaquin.miembroId, hoy).clave, 'provisorio');
+  // Rojo seguro: la orden de Daniela se rechaza sola, con el aviso para el afiliado
+  const r = O.clasificar({ lectura: O.lecturaEstado('sin_ia', 'La IA no está activa'), afiliado: B, miembroId: daniela.miembroId, hoy, bloqueo });
+  assert.equal(r.semaforo, 'rojo');
+  const m = r.motivos.find((x) => x.codigo === 'credencial_bloqueada');
+  assert.match(m.texto, /Daniela/);
+  assert.match(m.publico, /enlace/);
+  // Baja manual del titular (activo definitivo): también queda bloqueado
+  aplicar(db, CA.opsManual(db, { afiliadoId: B.id, miembroId: B.id, accion: 'baja', motivo: 'Baja manual sin causa', usuario, hoy, nuevoId }).ops);
+  assert.equal(CA.bloqueoPrestaciones(db, B, B.id, hoy).clave, 'baja_manual');
+  assert.equal(O.clasificar({ lectura: O.lecturaEstado('sin_ia', 'x'), afiliado: B, miembroId: B.id, hoy, bloqueo: CA.bloqueoPrestaciones(db, B, B.id, hoy) }).semaforo, 'rojo');
+  // Sin bloqueo, la misma orden va a una persona (amarillo)
+  assert.equal(O.clasificar({ lectura: O.lecturaEstado('sin_ia', 'x'), afiliado: P, miembroId: joaquin.miembroId, hoy, bloqueo: null }).semaforo, 'amarillo');
+  // Los pedidos de ejemplo de hoy: el de Daniela y el de Joaquín, en la mesa de entradas
+  const pedidos = db.autorizaciones.filter((x) => x.estado === 'pendiente' && [B.id, P.id].includes(x.afiliadoId));
+  assert.deepEqual(pedidos.map((x) => x.beneficiario).sort(), ['Daniela Suárez', 'Joaquín Ponce']);
+});
+
 /* ---------- Servidor ---------- */
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'salud-calta-'));
 Object.assign(process.env, { SALUD_DATA_DIR: DATA, SALUD_DOS_PASOS: '0', SALUD_ADMIN_PASSWORD: 'clave-de-prueba-1' });
@@ -273,10 +336,12 @@ test('servidor: permisos, enlace seguro con DNI, carga y validación de papeles,
   await alta('opera', 'comercial', { nombre: 'Operadora Credenciales', permisos: { credenciales: true } });
   await alta('pres', 'prestaciones');
   await alta('audi', 'auditor');
+  await alta('area', 'credenciales', { nombre: 'Sabrina Área Credenciales' });
   const ventas = await ingresar('ventas', 'clave-de-prueba-ventas');
   const opera = await ingresar('opera', 'clave-de-prueba-opera');
   const pres = await ingresar('pres', 'clave-de-prueba-pres');
   const audi = await ingresar('audi', 'clave-de-prueba-audi');
+  const area = await ingresar('area', 'clave-de-prueba-area');
 
   // Permisos: Dirección y los usuarios con permiso explícito de Credenciales; el resto, lectura
   assert.equal((await pedir(ventas, '/api/credenciales/altas/barrido', { json: {} })).status, 403, 'Comercial sin permiso: solo lectura');
@@ -284,6 +349,12 @@ test('servidor: permisos, enlace seguro con DNI, carga y validación de papeles,
   const barrido = await pedir(opera, '/api/credenciales/altas/barrido', { json: {} });
   assert.equal(barrido.status, 200);
   assert.equal(typeof barrido.data.barrido.avisos, 'number');
+  // El área operativa de Credenciales (su propio rol) opera sin permiso extra y ve los requisitos sin las Fichas
+  assert.equal((await pedir(area, '/api/credenciales/altas/barrido', { json: {} })).status, 200);
+  const vArea = await pedir(area, '/api/datos');
+  assert.equal(vArea.data.fichas, undefined);
+  assert.ok(vArea.data.requisitosAltas && Object.keys(vArea.data.requisitosAltas).length === _db().altasCredencial.length);
+  assert.equal((await pedir(audi, '/api/datos')).data.requisitosAltas, undefined, 'Auditoría comercial no recibe nada del circuito');
 
   // Enlace seguro: el token no queda guardado en claro y la página no muestra datos antes del DNI
   const A = titular(db, AGUIRRE);
@@ -348,6 +419,7 @@ test('servidor: permisos, enlace seguro con DNI, carga y validación de papeles,
   const val2 = await pedir(pres, '/api/credenciales/validar', { json: { numero: credLucia.numero, token: tk2.data.codigo } });
   assert.equal(val2.data.valida, true);
   assert.equal(val2.data.afiliado.cobertura.clave, 'definitivo');
+  assert.equal((await pedir(area, `/api/credenciales/${credLucia.id}/token`, { json: {} })).status, 200, 'el área operativa también genera el token');
   const hist = CA.historialDe(_db(), A.id).filter((x) => x.miembroId === lucia.miembroId);
   assert.deepEqual(hist.slice(0, 2).map((x) => [x.accion, x.por, x.motivo]), [['alta_manual', 'Operadora Credenciales', 'Error del sistema'], ['baja_manual', 'Operadora Credenciales', 'Baja manual sin causa']]);
 

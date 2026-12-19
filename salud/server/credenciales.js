@@ -499,7 +499,7 @@ function crearCredenciales(o) {
      Rutas del panel (/api/credenciales/…, con la sesión del personal)
      ==================================================================== */
   async function apiPanel(req, res, url, ruta, user, permisos) {
-    const { comercial, escribe, valida: puedeValidar, admin, prestacionalEscribe } = permisos;
+    const { comercial, escribe, valida: puedeValidar, admin, prestacionalEscribe, opera } = permisos;
     const exigir = (cond, msg = 'No tenés permiso para esta acción.') => { if (!cond) throw err(403, msg); };
 
     if (ruta === 'estado' && req.method === 'GET') {
@@ -547,30 +547,30 @@ function crearCredenciales(o) {
       return;
     }
 
-    // Desde acá: módulo Comercial
+    // Desde acá: módulo Comercial (escriben quienes escriben en Comercial y el área operativa de Credenciales)
     exigir(comercial, 'Las credenciales son del módulo Comercial.');
     // Altas, papeles, tilde manual y bajas del padrón (Dirección o permiso explícito de Credenciales)
     if (await altas.apiPanel(req, res, url, ruta, user, permisos)) return;
     if (ruta === 'emitir' && req.method === 'POST') {
-      exigir(escribe, 'Tu usuario es de solo lectura.');
+      exigir(escribe || opera, 'Tu usuario es de solo lectura.');
       const b = await readJsonBody(req, 256 * 1024);
       json(res, 200, Object.assign(emitir(user, Array.isArray(b.afiliadoIds) ? b.afiliadoIds.map(String) : null), { rev: o.db().meta.rev }));
       return;
     }
     if (ruta === 'revisar' && req.method === 'POST') {
-      exigir(escribe, 'Tu usuario es de solo lectura.');
+      exigir(escribe || opera, 'Tu usuario es de solo lectura.');
       json(res, 200, Object.assign({}, await revisarVencimientos({ user, motivo: 'manual' }), { rev: o.db().meta.rev }));
       return;
     }
     if (ruta === 'renovar' && req.method === 'POST') {
-      exigir(escribe, 'Tu usuario es de solo lectura.');
+      exigir(escribe || opera, 'Tu usuario es de solo lectura.');
       const b = await readJsonBody(req, 128 * 1024);
       json(res, 200, Object.assign(renovar(user, String(b.afiliadoId || ''), b.datos || {}, { solicitudId: b.solicitudId || null, origen: b.origen || 'panel' }), { rev: o.db().meta.rev }));
       return;
     }
     if (ruta === 'renovaciones' && req.method === 'POST') {
       // Pedido de renovación cargado en nombre del afiliado (portal de autogestión o vista previa de la App)
-      exigir(escribe, 'Tu usuario es de solo lectura.');
+      exigir(escribe || opera, 'Tu usuario es de solo lectura.');
       const b = await readJsonBody(req, 128 * 1024);
       const s = crearSolicitud(String(b.afiliadoId || ''), b, b.origen === 'portal' ? 'portal' : 'app', user.usuario);
       json(res, 201, { solicitud: s, rev: o.db().meta.rev });
@@ -578,7 +578,7 @@ function crearCredenciales(o) {
     }
     const mRech = ruta.match(/^renovaciones\/([a-zA-Z0-9_-]+)\/rechazar$/);
     if (mRech && req.method === 'POST') {
-      exigir(escribe, 'Tu usuario es de solo lectura.');
+      exigir(escribe || opera, 'Tu usuario es de solo lectura.');
       const b = await readJsonBody(req, 16 * 1024);
       const s = L('renovacionesCredencial').find((x) => x.id === mRech[1]);
       if (!s || s.estado !== 'pendiente') throw err(404, 'La solicitud no está pendiente.');
@@ -594,7 +594,7 @@ function crearCredenciales(o) {
       if (!c) throw err(404, 'Credencial no encontrada.');
       if (mCred[2] === 'qr' && req.method === 'GET') { json(res, 200, await qrActual(c)); return; }
       if (mCred[2] === 'token' && req.method === 'POST') {
-        exigir(escribe, 'Tu usuario es de solo lectura.');
+        exigir(escribe || opera, 'Tu usuario es de solo lectura.');
         const r = generarToken(c, { origen: 'panel', quien: user.usuario });
         o.registrar(user, 'token de credencial generado desde el panel', { coleccion: 'credenciales', id: c.id, registro: c.numero });
         json(res, 200, r);
@@ -602,7 +602,7 @@ function crearCredenciales(o) {
       }
       if (mCred[2] === 'claves' && req.method === 'POST') {
         // Teléfono perdido o robado: versión nueva → el QR y los tokens anteriores dejan de servir
-        exigir(escribe, 'Tu usuario es de solo lectura.');
+        exigir(escribe || opera, 'Tu usuario es de solo lectura.');
         c.version = (c.version || 1) + 1;
         anularTokens([c.id], 'claves renovadas');
         o.guardar();

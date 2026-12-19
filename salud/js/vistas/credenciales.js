@@ -31,7 +31,8 @@
   const AUI = () => SALUD.credAltaUI;
   const TABS = ['altas', 'provisorias', 'documentacion', 'bajas', 'robot', 'padron', 'renovaciones', 'avisos', 'validaciones', 'config'];
 
-  const puedeOperar = () => datos.puede('comercial') && datos.rolInfo.escritura && !(datos.rolInfo.lectura || []).includes('comercial');
+  // Emitir, renovar, tokens y claves: quienes escriben en Comercial y el área operativa de Credenciales
+  const puedeOperar = () => (datos.puede('comercial') && datos.rolInfo.escritura && !(datos.rolInfo.lectura || []).includes('comercial')) || SALUD.modelo.operaCredenciales(datos.usuario);
   const badgeEstado = (e) => `<span class="badge cred-badge tono-${(C.ESTADOS[e] || C.ESTADOS.sin_emitir).tono}">${esc(C.etiqueta(e))}</span>`;
   const empresa = () => (datos.config().empresa || {}).nombre || '';
   const fechaHora = (iso) => (iso ? `${h.fecha(iso.slice(0, 10))} ${iso.slice(11, 16)}` : '—');
@@ -80,13 +81,14 @@
       { id: 'provisorias', label: 'Provisorias', href: '#credenciales-provisorias', n: ra.provisorias + ra.suspendidasDoc || null },
       { id: 'documentacion', label: 'Documentación recibida', href: '#credenciales-documentacion', n: ra.papelesPorValidar || null },
       { id: 'bajas', label: 'Bajas pendientes', href: '#credenciales-bajas', n: ra.bajasPendientes || null },
-      { id: 'robot', label: 'Robot de seguimiento', href: '#credenciales-robot' },
+      { id: 'robot', label: 'Robot de seguimiento automático', href: '#credenciales-robot' },
       { id: 'padron', label: 'Padrón general', href: '#credenciales-padron' },
       { id: 'renovaciones', label: 'Renovaciones', href: '#credenciales-renovaciones', n: pend || null },
       { id: 'avisos', label: 'Avisos de vencimiento', href: '#credenciales-avisos' },
       { id: 'validaciones', label: 'Validaciones y tokens', href: '#credenciales-validaciones' },
       { id: 'config', label: 'Configuración', href: '#credenciales-config' }
-    ], activa);
+    // Diez secciones: la barra baja a una segunda línea en vez de esconder pestañas a la derecha
+    ], activa).replace('<nav class="tabs"', '<nav class="tabs cred-tabs"');
   }
 
   /* ---------- Lista de titulares ---------- */
@@ -307,7 +309,7 @@
           { label: 'Titular', cell: (x) => linkTitular(x.a) },
           { label: 'Credencial', cell: (x) => `${AUI().estadoCredencial(d, x.s.credencial, hoy)}<span class="sub-line">${x.s.provisoria ? `${x.s.estado === 'suspendida_doc' ? 'Venció' : 'Vence'} el ${h.fecha(x.s.provisoria.vence)}` : ''}${x.s.estado === 'suspendida_doc' ? ' · token bloqueado' : ''}</span>` },
           { label: 'Papeles', cell: (x) => AUI().papelesMiembro(x.s, 'data-action', opera()) },
-          { label: '', cls: 'acciones', cell: (x) => (opera() ? `<span class="tiny-btns"><button class="btn btn-sm" data-action="cred-enlace" data-af="${esc(x.a.id)}">${icon('phone', 'i-sm')} Abrir link del afiliado (vista previa)</button><button class="btn btn-sm btn-ghost" data-action="cred-carga" data-af="${esc(x.a.id)}">${icon('upload', 'i-sm')} Carga manual</button></span>` : `<a class="btn btn-sm btn-ghost" href="#credenciales-${esc(x.a.id)}">Legajo</a>`) }
+          { label: '', cls: 'acciones', cell: (x) => (opera() ? `<span class="cred-acc"><button class="btn btn-sm" data-action="cred-enlace" data-af="${esc(x.a.id)}">${icon('phone', 'i-sm')} Abrir link del afiliado (vista previa)</button><button class="btn btn-sm btn-ghost" data-action="cred-carga" data-af="${esc(x.a.id)}">${icon('upload', 'i-sm')} Carga manual por operador</button></span>` : `<a class="btn btn-sm btn-ghost" href="#credenciales-${esc(x.a.id)}">Legajo</a>`) }
         ],
         rows: lista,
         empty: filas.length ? 'No hay credenciales con ese filtro.' : 'No hay credenciales provisorias: todos los grupos familiares tienen sus papeles validados.',
@@ -356,13 +358,22 @@
     const pend = CA.bajasPendientes(d);
     const hechas = datos.all('historialCredencial').filter((x) => x.accion === 'baja_padron').sort((x, y) => String(y.en).localeCompare(String(x.en))).slice(0, 40);
     const vig = (a) => C.credencialesDe(d, a.id).filter((c) => C.valida(C.estadoEfectivo(d, c, h.hoy()))).length;
+    // Credenciales del grupo que todavía no tienen su baja ejecutada (la baja del padrón ya las deja sin cobertura)
+    const porBaja = (a) => C.credencialesDe(d, a.id).filter((c) => !['baja', 'anulada'].includes(c.estado)).length;
+    const credencialesBaja = (a) => {
+      const n = vig(a);
+      const p = porBaja(a);
+      if (n) return `${ui.badge(`${n} ${n === 1 ? 'sigue habilitada' : 'siguen habilitadas'}`, 'magenta')}<span class="sub-line">Quedan bloqueadas al ejecutar la baja</span>`;
+      if (p) return `${ui.badge(`${p} ${p === 1 ? 'credencial por dar de baja' : 'credenciales por dar de baja'}`, 'outline')}<span class="sub-line">Ya sin cobertura por la baja del padrón; falta la baja de la credencial y del token</span>`;
+      return `${ui.badge('Sin credenciales emitidas', 'outline')}<span class="sub-line">Igual queda registrada en el historial</span>`;
+    };
     return `${notaLectura()}
       <p class="small muted mb">${icon('info', 'i-sm')} Las trae el importador de Altas y Bajas (ARCA / SSS) de Afiliados: cada afiliado dado de baja queda marcado «Pendiente baja de credencial». Al ejecutar la baja, las credenciales del grupo pasan a «Baja» y el token se bloquea al instante; queda en el historial con fecha, usuario y motivo.</p>
       ${ui.table({
         cols: [
           { label: 'Titular', primary: true, cell: (a) => linkTitular(a) },
           { label: 'Baja en el padrón', cell: (a) => { const bp = a.bajaPadron || {}; return `${h.fecha(bp.fecha || a.baja)}<span class="sub-line">${esc(bp.motivo || a.motivoBaja || '')}${bp.lote ? ` · lote ${esc(bp.lote)}` : ''}</span>`; } },
-          { label: 'Credenciales', cell: (a) => { const n = vig(a); return n ? `${ui.badge(`${n} ${n === 1 ? 'sigue habilitada' : 'siguen habilitadas'}`, 'magenta')}` : ui.badge('Sin credenciales vigentes', 'outline'); } },
+          { label: 'Credenciales del grupo', cell: credencialesBaja },
           { label: '', cls: 'acciones', cell: (a) => (opera() ? `<button class="btn btn-sm btn-danger" data-action="cred-ejecutar-baja" data-af="${esc(a.id)}">${icon('lock', 'i-sm')} Ejecutar baja de credencial</button>` : '') }
         ],
         rows: pend,
@@ -383,7 +394,7 @@
       }) })}`;
   }
 
-  /** Robot de seguimiento: secuencia, último barrido, cola automática e historial de envíos. */
+  /** Robot de seguimiento automático: secuencia, último barrido, cola automática e historial de envíos. */
   function robot(st) {
     const hoy = h.hoy();
     const d = datos.db;
@@ -404,8 +415,8 @@
           <p class="small muted">Si una familia ya cargó todo y solo espera la validación, no la molesta. Cada mensaje lleva un enlace nuevo (sin usuario ni clave; entra con el DNI del titular).</p>` })}
         ${h.tarjeta({ titulo: 'Último barrido', ic: 'refresh', cuerpo: `${ult ? `<p class="small"><strong>${fechaHora(ult.fecha)}</strong> · ${ult.motivo === 'manual' ? `a mano${ult.por ? ` por ${esc(ult.por)}` : ''}` : 'automático'}</p>
             <ul class="mini-list"><li><span>Altas activadas</span><strong>${h.num(ult.activadas || 0)}</strong></li><li><span>Provisorias suspendidas</span><strong>${h.num(ult.suspendidas || 0)}</strong></li><li><span>Avisos programados</span><strong>${h.num(ult.avisos || 0)}</strong></li>${ult.errores ? `<li><span>Con error</span><strong>${h.num(ult.errores)}</strong></li>` : ''}</ul>` : '<p class="small muted">Todavía no corrió ningún barrido.</p>'}
-          <div class="row mt">${opera() ? `<button class="btn btn-sm btn-primary" data-action="cred-barrido">${icon('refresh', 'i-sm')} Ejecutar barrido automático ahora</button>` : ''}${sim ? `<button class="btn btn-sm" data-action="cred-simular">${icon('clock', 'i-sm')} Simular paso de días</button>` : ''}</div>
-          ${datos.modo !== 'servidor' ? '<p class="small muted mt">En el simulador los avisos se registran con su texto real, pero no se envían.</p>' : ''}` })}
+          <div class="row mt cred-barrido-btns">${opera() ? `<button class="btn btn-sm btn-primary" data-action="cred-barrido">${icon('refresh', 'i-sm')} Ejecutar barrido automático ahora</button>` : ''}${sim ? `<button class="btn btn-sm" data-action="cred-simular">${icon('clock', 'i-sm')} Simular paso de días / vencimiento de 15 días</button>` : ''}</div>
+          ${datos.modo !== 'servidor' ? '<p class="small muted mt">En el sistema real el robot hace este barrido solo, al arrancar y cada hora. En el simulador no hay servidor: lo disparás con «Ejecutar barrido automático ahora» (o adelantando los días), y los avisos se registran con su texto real, pero no se envían.</p>' : ''}` })}
       </div>
       ${h.tarjeta({ titulo: 'Cola automática', sub: 'Familias con papeles pendientes: día del circuito, avisos enviados y próximo aviso.', ic: 'clock', flush: true, cuerpo: ui.table({
         cols: [
@@ -472,7 +483,7 @@
 
   /* ---------- Avisos de vencimiento ---------- */
   function avisos(st) {
-    // Los del robot de altas tienen su pestaña («Robot de seguimiento»)
+    // Los del robot de altas tienen su pestaña («Robot de seguimiento automático»)
     const avs = datos.all('avisosCredencial').filter((x) => !x.robot).sort((x, y) => String(y.fecha).localeCompare(String(x.fecha)));
     const e = st.servicio;
     const ult = e && e.ultimaRevision;

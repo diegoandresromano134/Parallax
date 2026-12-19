@@ -397,8 +397,9 @@
         cols: [
           { label: 'Persona', primary: true, cell: (x) => `${esc(x.nombre)}<span class="sub-line">${esc(x.parentesco)}${x.dni ? ` · DNI ${esc(x.dni)}` : ''}</span>` },
           { label: 'Titular', cell: (x) => `${enlace ? `<a class="link" href="#credenciales-${esc(x.afiliadoId)}">${esc(x.titularNombre)}</a>` : esc(x.titularNombre)}<span class="sub-line mono">${esc(x.numeroAfiliado)}</span>` },
-          { label: 'N.º de credencial', cell: (x) => (x.credencial ? `<span class="mono">${esc(x.credencial)}</span>` : '<span class="muted">—</span>') },
-          { label: 'Unidad · plan', cell: (x) => `${esc(x.unidad)}<span class="sub-line">${esc(x.plan || '—')}</span>` },
+          // Sin casilleros vacíos: quien todavía no tiene credencial lo dice
+          { label: 'N.º de credencial', cell: (x) => (x.credencial ? `<span class="mono">${esc(x.credencial)}</span>` : `<span class="muted small">${x.cobertura && x.cobertura.clave === 'pendiente' ? 'Se emite al cumplir el alta' : 'Sin emitir'}</span>`) },
+          { label: 'Unidad · plan', cell: (x) => `${esc(x.unidad)}<span class="sub-line">${esc(x.plan || 'Plan sin asignar')}</span>` },
           { label: 'Cobertura', cell: (x) => chipCobertura(x.cobertura) }
         ],
         rows: lista.slice(0, max),

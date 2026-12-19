@@ -95,13 +95,15 @@
   /**
    * Credenciales digitales: quién opera el circuito de altas (confirmar la 1.ª cuota, validar u observar los
    * papeles del grupo familiar, el tilde manual de alta y baja, ejecutar las bajas del padrón, el barrido del
-   * robot). Dirección siempre; el resto, solo con el permiso explícito «Credenciales» en su usuario (y un rol
-   * que escriba en Comercial). Los demás lo ven en modo lectura.
+   * robot). Dirección y el área operativa de Credenciales (su propio rol) siempre; el resto, solo con el
+   * permiso explícito «Credenciales» en su usuario (y un rol que escriba en Comercial). Los demás lo ven en
+   * modo lectura.
    */
   const operaCredenciales = (usuario) => {
     if (!usuario) return false;
     if (usuario.rol === 'admin') return true;
     const r = ROLES[usuario.rol];
+    if (r && r.operaCredenciales && r.escritura) return true;
     return !!(r && r.escritura && !r.broker && r.modulos.includes('comercial') && !(r.lectura || []).includes('comercial') && usuario.permisos && usuario.permisos.credenciales === true);
   };
   /** Módulo Credenciales digitales: lo ven quienes tienen Comercial, salvo Auditoría comercial (lo tiene oculto). */
@@ -241,6 +243,22 @@
         { titulo: 'Comercial y ventas', items: ['crm', { href: 'fichas', texto: 'Seguimiento de Fichas' }, 'fichas-brokers', 'afiliados'] },
         { titulo: 'Herramientas comerciales', items: ['credenciales', 'planes', 'appafiliado', 'llamadas', 'consultorios'] },
         { titulo: 'Organización', items: ['asistente', 'vencimientos', 'configuracion'] }
+      ]
+    },
+    credenciales: {
+      nombre: 'Credenciales digitales (operativo)',
+      descripcion: 'Área operativa de Credenciales: altas por plan, credenciales provisorias del grupo familiar, validación de papeles, robot de avisos, tilde manual de alta y baja y bajas del padrón. Ve los afiliados y el Padrón General en solo lectura. No ve finanzas, recursos humanos ni las Fichas.',
+      modulos: ['comercial'],
+      lectura: ['comercial'],
+      escritura: true,
+      configuracion: false,
+      // Opera todo el módulo Credenciales digitales sin necesitar el permiso explícito en su usuario
+      operaCredenciales: true,
+      // Entra directo a Credenciales. Su menú: el módulo, el Padrón General y los afiliados (para el legajo)
+      inicio: 'credenciales',
+      menu: [
+        { titulo: 'Credenciales digitales', items: ['credenciales', 'padron', 'afiliados'] },
+        { titulo: 'Organización', items: ['vencimientos'] }
       ]
     },
     consulta: {

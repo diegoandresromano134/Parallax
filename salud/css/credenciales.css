@@ -286,6 +286,16 @@ td .cred-indicador { font-size: 12.5px; padding: 4px 8px; }
 .cred-etapas .is-hoy { color: var(--amber); border-color: rgba(242, 192, 99, 0.45); background: rgba(242, 192, 99, 0.1); }
 .cred-cola-papeles { list-style: none; padding: 0; margin: 0; display: grid; gap: 3px; font-size: 12.5px; }
 
+/* Pestañas del módulo: con diez secciones bajan a una segunda línea en vez de esconderse a la derecha */
+.tabs.cred-tabs { flex-wrap: wrap; width: auto; overflow: visible; border-radius: 22px; }
+/* Acciones de las tablas del módulo: una debajo de la otra, enteras (antes se cortaban en el borde) */
+.cred-acc { display: grid; gap: 6px; justify-items: stretch; min-width: 170px; max-width: 230px; }
+.cred-acc .btn { white-space: normal; height: auto; min-height: 32px; line-height: 1.25; padding-top: 6px; padding-bottom: 6px; text-align: left; justify-content: flex-start; }
+.cred-barrido-btns .btn, .cred-legajo-btns .btn { white-space: normal; height: auto; min-height: 34px; line-height: 1.25; padding-top: 7px; padding-bottom: 7px; text-align: left; }
+/* Tabla del grupo familiar en el legajo: los títulos van en dos renglones si hace falta y el tilde siempre entra */
+.cred-legajo .tbl th { white-space: normal; }
+.cred-legajo .tbl th.cred-col-tilde { min-width: 118px; }
+
 @media (max-width: 640px) {
   .cred-papeles { min-width: 0; }
   .cred-papeles li { flex-wrap: wrap; }

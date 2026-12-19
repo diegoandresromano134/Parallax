@@ -714,7 +714,7 @@ async function handleApi(req, res, url) {
       valida: rol.escritura && (comercial || modelo.puede(user.rol, 'prestacional')),
       admin: user.rol === 'admin',
       prestacionalEscribe: modelo.puedeEscribir(user.rol, 'prestadores'),
-      // Altas, papeles, tilde manual y bajas: Dirección o un usuario con el permiso explícito de Credenciales
+      // Altas, papeles, tilde manual y bajas: Dirección, el área operativa de Credenciales o un usuario con el permiso explícito
       opera: modelo.operaCredenciales(user),
       base: urlPublica(req)
     });
@@ -751,6 +751,9 @@ async function handleApi(req, res, url) {
     // Padrón General con la cobertura de cada persona para quien no ve Afiliados (Prestacional y Telemedicina)
     const padronCob = credAlta.padronParaRol(db, rol.modulos, calcFechas.hoy());
     if (padronCob) v.padronCobertura = padronCob;
+    // Requisitos del alta para quien ve Credenciales sin las Fichas o sin las cobranzas (ya calculados)
+    const reqAltas = credAlta.requisitosParaRol(db, { modulos: rol.modulos, ve: modelo.veCredenciales(user.rol) }, calcFechas.hoy());
+    if (reqAltas) v.requisitosAltas = reqAltas;
     return json(res, 200, v);
   }
 

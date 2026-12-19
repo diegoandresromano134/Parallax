@@ -381,15 +381,24 @@ Respondé SOLO con un objeto JSON con esta forma (sin texto antes ni después):
 
   /**
    * Clasifica una lectura.
-   * @param {object} p { lectura, afiliado, miembroId, hoy }
+   * @param {object} p { lectura, afiliado, miembroId, hoy, bloqueo }
+   *   bloqueo: credencial de quien se atiende que no habilita prestaciones (Padrón General: suspendida por
+   *   documentación, baja manual o baja), o null. Lo calcula quien llama (credAlta.bloqueoPrestaciones).
    * @returns {{semaforo: 'verde'|'amarillo'|'rojo', motivos: {nivel, codigo, texto, publico?}[], confianza: number}}
    */
-  function clasificar({ lectura, afiliado, miembroId, hoy = fechas.hoy() }) {
+  function clasificar({ lectura, afiliado, miembroId, hoy = fechas.hoy(), bloqueo = null }) {
     const motivos = [];
     const add = (nivel, codigo, texto, publico = '') => motivos.push({ nivel, codigo, texto, publico });
     // Padrón: dato cierto, no depende de la lectura
     if (afiliado && afiliado.estado === 'suspendido') add('rojo', 'falta_pago', 'Cobertura suspendida por falta de pago.', 'Tu cobertura está suspendida por falta de pago. Regularizá las cuotas y volvé a pedirla.');
     if (afiliado && afiliado.estado === 'baja') add('rojo', 'baja', 'El afiliado está dado de baja.', 'El afiliado no tiene cobertura vigente.');
+    // Credencial bloqueada en el Padrón General (sin repetir lo que ya dice el estado del afiliado)
+    if (bloqueo && bloqueo.clave && !(afiliado && ['suspendido', 'baja'].includes(afiliado.estado))) {
+      const b = beneficiario(afiliado, miembroId);
+      const quien = b.nombre || 'la persona';
+      if (bloqueo.clave === 'suspendida_doc') add('rojo', 'credencial_bloqueada', `Credencial de ${quien} suspendida por documentación vencida (Padrón General: ${bloqueo.texto}).`, `La credencial de ${quien} está suspendida porque falta documentación del grupo familiar. Cargá los papeles desde el enlace que te mandamos: apenas los validemos se reactiva y podés volver a pedirla.`);
+      else add('rojo', 'credencial_bloqueada', `Credencial de ${quien} dada de baja (Padrón General: ${bloqueo.texto}).`, `La credencial de ${quien} está dada de baja: no tiene cobertura para prestaciones. Comunicate con nosotros.`);
+    }
     if (!lectura || lectura.estado !== 'lista') {
       add('amarillo', 'sin_lectura', lectura && lectura.motivo ? `No se leyó automáticamente: ${lectura.motivo}` : 'La orden no se leyó automáticamente.');
       return resultado(motivos, 0);
@@ -467,8 +476,8 @@ Respondé SOLO con un objeto JSON con esta forma (sin texto antes ni después):
    * la lectura y el semáforo; la decisión queda en manos de la persona.
    * @returns {{patch: object, clasif: object}}
    */
-  function aplicarLectura(aut, lectura, { afiliado, hoy = fechas.hoy(), ahora = new Date().toISOString(), resolver = true } = {}) {
-    const clasif = clasificar({ lectura, afiliado, miembroId: aut.miembroId, hoy });
+  function aplicarLectura(aut, lectura, { afiliado, hoy = fechas.hoy(), ahora = new Date().toISOString(), resolver = true, bloqueo = null } = {}) {
+    const clasif = clasificar({ lectura, afiliado, miembroId: aut.miembroId, hoy, bloqueo });
     let patch = resultadoLectura(aut, lectura, clasif, { hoy, ahora });
     if (!resolver || !['pendiente', 'en_auditoria'].includes(aut.estado)) patch = { lectura: patch.lectura, semaforo: patch.semaforo, codigo: patch.codigo || aut.codigo || '', practica: patch.practica || aut.practica };
     return { patch, clasif };
