@@ -4,11 +4,14 @@ La App del afiliado reúne la credencial, la cartilla, los trámites, los regist
 
 El panel tiene una **vista previa** con las mismas pantallas, en *Comercial → App del afiliado*. Los médicos y veterinarios atienden desde *Telemedicina → Guardia virtual*.
 
+En la vista previa, el afiliado se busca **solo por CUIL/CUIT o DNI**, con o sin guiones ni puntos; nunca por nombre, para evitar homónimos cuando hay miles de afiliados. La coincidencia tiene que ser exacta. Con un DNI de 7 u 8 dígitos se compara el DNI; con 11 dígitos, el CUIL/CUIT guardado (y, si la persona no lo tiene cargado, el DNI que lleva adentro, solo cuando el CUIL/CUIT es válido). Al encontrarla, el celular muestra su App y debajo del buscador aparece una tarjeta con nombre y apellido, CUIL/CUIT, DNI, unidad de negocio, grupo familiar y estado de cobertura (el mismo del Padrón General). El DNI de un familiar abre la App de su titular, porque es la que tiene la credencial de todo el grupo. Si no hay coincidencia, se avisa «No se encontró ningún afiliado con ese CUIL/CUIT o DNI» y el celular queda vacío. Los tres ejemplos para probar (activo, provisorio y suspendido) se eligen de los datos cargados y evitan a las personas con un caso en Legales.
+
 | Pieza | Archivo |
 |---|---|
 | Cartilla, autorizaciones, triage, fila y espera, consultas, turnos, consentimiento, registros | `js/core/atencion.js` (compartido: App, panel, asistente telefónico y servidor) |
 | API de la App y del panel, video (LiveKit), lectura de estudios con IA | `server/atencion.js` |
 | Pantallas de la App | `js/app-pantallas.js` (inicio, cartilla, trámites, salud, telemedicina) y `js/vistas/app-afiliado.js` (marco del teléfono y credencial) |
+| Buscador de la vista previa: CUIL/CUIT o DNI, tarjeta de la persona y ejemplos | `js/core/app-buscar.js` |
 | Guardia virtual (profesionales) y autorizaciones (Prestacional) | `js/vistas/telemedicina.js`, `js/vistas/autorizaciones.js` |
 | Servicio del panel (servidor o demostración) | `js/atencion-servicio.js` |
 | Pruebas | `test/atencion.test.js` |

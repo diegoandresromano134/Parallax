@@ -16,7 +16,7 @@
   'use strict';
 
   /** Versión de los datos de ejemplo: si cambia, la demostración regenera los guardados en el navegador. */
-  const VERSION = 17; // 2: legajos, vacaciones, legales y prestacional · 3: credenciales digitales · 4: firmas de la Dirección médica · 5: expedientes y buzón de Legales · 6: asistente telefónico, autorizaciones y telemedicina · 7: Ventas y Auditoría de Fichas · 8: Clave Fiscal al final, domicilio completo y trazabilidad por nombre · 9: Celius y MyC (antes Celsius y MIC) · 10: código de plan MyC-PMO · 11: correcciones que habilita Auditoría al observar y aporte mínimo PMO · 12: etapas con nombre claro, broker y auditora con nombre y apellido · 13: obra social del padrón RNAS y modalidad de pago de la cuota · 14: importaciones de altas y bajas del padrón ARCA/SSS · 15: altas de credenciales por plan, provisorias de 15 días, robot de avisos y tilde manual · 16: pedidos de autorización de familiares con la credencial suspendida o provisoria · 17: auditoría telefónica con rol propio, cuestionario de la empresa, intentos de llamado e informe orientativo
+  const VERSION = 18; // 2: legajos, vacaciones, legales y prestacional · 3: credenciales digitales · 4: firmas de la Dirección médica · 5: expedientes y buzón de Legales · 6: asistente telefónico, autorizaciones y telemedicina · 7: Ventas y Auditoría de Fichas · 8: Clave Fiscal al final, domicilio completo y trazabilidad por nombre · 9: Celius y MyC (antes Celsius y MIC) · 10: código de plan MyC-PMO · 11: correcciones que habilita Auditoría al observar y aporte mínimo PMO · 12: etapas con nombre claro, broker y auditora con nombre y apellido · 13: obra social del padrón RNAS y modalidad de pago de la cuota · 14: importaciones de altas y bajas del padrón ARCA/SSS · 15: altas de credenciales por plan, provisorias de 15 días, robot de avisos y tilde manual · 16: pedidos de autorización de familiares con la credencial suspendida o provisoria · 17: auditoría telefónica con rol propio, cuestionario de la empresa, intentos de llamado e informe orientativo · 18: DNI y CUIL/CUIT de cada titular y de cada familiar (buscador de la App del afiliado)
 
   const { fechas, r2 } = calc;
 
@@ -311,6 +311,58 @@
     aud({ tipo: 'Terreno', fecha: `${per}-22`, afiliado: nombreAf(afs[3]), auditorPrestador: '', internacion: { ingreso: `${per}-20`, egreso: '', diagnostico: 'Síndrome coronario agudo', diasFacturados: 3, diasReconocidos: 3 }, hallazgos: 'Visita en unidad coronaria: evolución favorable, se prevé pase a sala general en 48 h.' });
     aud({ tipo: 'Terreno', prestadorId: clinica.id, fecha: fechas.sumarDias(hoy, -6), periodo: actual, ambito: 'Ambulatorio', afiliado: '', auditorPrestador: '', internacion: null, resultado: 'Con observaciones', hallazgos: 'Control de consultorios externos: falta la señalización de accesibilidad y se constató demora en la entrega de turnos de ecografía.' });
     db.liquidaciones.push({ id: id('liq'), prestadorId: sanatorio.id, periodo: per, tipo: 'Internación', estado: 'En revisión', factura: { tipo: 'Factura A', puntoVenta: '0007', numero: String(ent(10000, 99999)).padStart(8, '0'), fecha: fechas.sumarDias(`${actual}-01`, 3), importe: Math.round(lineasInt.reduce((s, l) => s + l.importe, 0)) }, lineas: lineasInt, documentoId: null, observaciones: '', creadoEn: ts });
+  }
+
+  /* ---------- DNI y CUIL/CUIT de todos los afiliados de prueba ---------- */
+  // La App del afiliado se busca por CUIL/CUIT o DNI: cada titular lleva su CUIL/CUIT y cada familiar, su DNI,
+  // su sexo y su CUIL. No usa el azar del ejemplo, así que el resto de los datos queda igual. Un DNI nuevo no
+  // repite ningún número que ya figure en los datos y queda fuera del tramo de 30.000.000 a 45.999.999, del que
+  // salen las personas que los archivos de ejemplo del padrón ARCA/SSS traen sin estar en el padrón.
+  function cuilPara(dni, prefijo) {
+    const d = String(dni).padStart(8, '0').slice(-8);
+    const calcular = (pre) => { const s = pre + d; const ps = [5, 4, 3, 2, 7, 6, 5, 4, 3, 2]; const t = ps.reduce((a, p, i) => a + p * Number(s[i]), 0); const v = 11 - (t % 11); return v === 11 ? `${s}0` : v === 10 ? null : `${s}${v}`; };
+    return calcular(prefijo) || calcular('23') || calcular('24') || `${prefijo}${d}9`;
+  }
+  function completarIdentidad(db) {
+    const dig = (v) => String(v == null ? '' : v).replace(/\D/g, '');
+    const dniOk = (v) => /^\d{7,8}$/.test(String(Number(dig(v)) || ''));
+    const usados = new Set();
+    (JSON.stringify(db).replace(/(\d)\.(?=\d)/g, '$1').match(/\d{7,11}/g) || []).forEach((n) => usados.add(String(Number(n.length === 11 ? n.slice(2, 10) : n))));
+    const libre = (desde, min, max) => {
+      let x = Math.min(max, Math.max(min, desde));
+      for (let vueltas = 0; usados.has(String(x)) && vueltas <= max - min; vueltas++) x = x >= max ? min : x + 1;
+      usados.add(String(x));
+      return String(x);
+    };
+    // Según el año de nacimiento: los nacidos desde 2003, de 46 a 59,9 millones; los mayores, de 4 a 29,9 millones
+    let k = 0;
+    const dniPara = (nacimiento) => {
+      const y = Number(String(nacimiento || '').slice(0, 4)) || 1985;
+      k += 1;
+      const extra = (k * 7919) % 300000;
+      return y >= 2003 ? libre(46000000 + (y - 2003) * 640000 + extra, 46000000, 59900000) : libre(4000000 + Math.max(0, y - 1940) * 470000 + extra, 4000000, 29900000);
+    };
+    const F = new Set(NOMBRES_F), M = new Set(NOMBRES_M);
+    const sexoDe = (m, titular) => {
+      const pila = String(m.nombre || '').trim().split(/\s+/)[0];
+      if (F.has(pila)) return 'F';
+      if (M.has(pila)) return 'M';
+      if (/c[oó]nyuge|concubin|conviviente/i.test(m.vinculo || '') && (titular.sexo === 'F' || titular.sexo === 'M')) return titular.sexo === 'F' ? 'M' : 'F';
+      return /a$/i.test(pila) ? 'F' : 'M';
+    };
+    const prefijo = (sexo) => (sexo === 'F' ? '27' : '20');
+    (db.afiliados || []).forEach((a) => {
+      if (!a || a.nombre === 'Convenio' || Number(a.capitas) > 0) return;
+      if (!dniOk(a.dni)) a.dni = dniPara(a.nacimiento);
+      if (dig(a.cuit).length !== 11) a.cuit = cuilPara(dig(a.dni), prefijo(a.sexo));
+      (a.integrantes || []).forEach((m) => {
+        if (!m) return;
+        if (!dniOk(m.dni)) m.dni = dniPara(m.nacimiento);
+        if (m.sexo !== 'F' && m.sexo !== 'M') m.sexo = sexoDe(m, a);
+        if (dig(m.cuit).length !== 11) m.cuit = cuilPara(dig(m.dni), prefijo(m.sexo));
+      });
+    });
+    return db;
   }
 
   function generar({ hoy = fechas.hoy(), semilla = 20261 } = {}) {
@@ -694,6 +746,7 @@
     if (ventas && normativa && cred) ventasDemo(db, { hoy, id, ts });
     if (padron && ventas) padronDemo(db, { hoy, id });
     if (credAlta && ventas && cred) credencialesAltaDemo(db, { hoy, id });
+    completarIdentidad(db);
     return db;
   }
 

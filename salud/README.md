@@ -147,6 +147,7 @@ Tablero que se adapta al rol: ingresos, egresos, resultado, **siniestralidad**, 
 
   Detalle técnico: [docs/credenciales-digitales.md](docs/credenciales-digitales.md).
 - **App del afiliado** (vista previa con las mismas pantallas que la App):
+  - **Buscar al afiliado:** solo por CUIL/CUIT o DNI, con o sin guiones ni puntos; nunca por nombre, para evitar homónimos. Muestra una tarjeta con nombre y apellido, CUIL/CUIT, DNI, unidad de negocio, grupo familiar y estado de cobertura. El DNI de un familiar abre la App de su titular. Tres ejemplos para probar: uno activo, uno provisorio y uno suspendido.
   - **Inicio:** accesos a médico y veterinario online, autorizaciones y credencial.
   - **Credencial:** carrusel, QR, token y modo sin señal.
   - **Cartilla interactiva:** búsqueda en lenguaje natural por zona y plan.
@@ -466,6 +467,7 @@ salud/
   js/core/chat.js               Chat: presencia (verde, amarillo, rojo), permisos y tipos de archivo
   js/core/credenciales.js       Credenciales: grupo familiar, estados, vencimientos, renovación, TOTP y QR
   js/core/credenciales-alta.js  Altas de credenciales: regla por plan, provisorias de 15 días, papeles, robot, tildes y Padrón General
+  js/core/app-buscar.js         App del afiliado: búsqueda por CUIL/CUIT o DNI, tarjeta de la persona y ejemplos para probar
   js/core/firmas.js             Dirección médica: documento canónico, hash, estado de firma y de pago, estadísticas
   js/core/juridico.js           Legales: detección en el texto, estado legal del afiliado (alerta o bloqueo), plazos
   js/core/atencion.js           Cartilla, autorizaciones, triage, fila de telemedicina, consentimiento y registros

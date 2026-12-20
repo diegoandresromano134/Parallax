@@ -9,6 +9,8 @@
    · Credencial vencida: «Actualizá tus datos» → pedido de renovación que
      revisa Comercial (no hay reactivación automática).
    · Inicio, Cartilla, Trámites, Salud y Telemedicina: js/app-pantallas.js.
+   · La App de una persona se abre buscándola por CUIL/CUIT o DNI, nunca por
+     nombre (js/core/app-buscar.js); abajo queda una tarjeta con sus datos.
    La App instalada hace lo mismo contra la API /api/app/v1 (ver docs).
    ========================================================================== */
 (function (root) {
@@ -54,10 +56,38 @@
     } catch (e) { return null; }
   }
 
-  const titulares = () => C.padron(datos.db, h.hoy()).filter((p) => p.tarjetas.some((t) => t.credencialId));
-  function elegirInicial() {
-    const l = titulares();
-    return (l.find((p) => p.tarjetas.length >= 4 && p.tarjetas.every((t) => C.valida(t.estado))) || l.find((p) => p.tarjetas.length >= 3) || l[0] || {}).afiliado;
+  /* ---------- Buscador por CUIL/CUIT o DNI (con miles de afiliados, un nombre trae homónimos) ---------- */
+  const B = () => SALUD.appBuscar;
+  const AUI = () => SALUD.credAltaUI;
+  function buscarYCargar(ctx, texto) {
+    const st = ctx.state;
+    const r = B().buscar(datos.db, texto);
+    // Como al elegir a otra persona: su App arranca de cero, en Inicio
+    const deCero = { pantalla: 'inicio', cache: null, d: null, tele: null, tramite: null, registro: null, cargado: null, doc: String(texto == null ? '' : texto).trim() };
+    if (r.ok) Object.assign(st, deCero, { afiliadoId: r.afiliado.id, miembroId: r.miembroId, aviso: null });
+    else Object.assign(st, deCero, { afiliadoId: null, miembroId: null, aviso: { motivo: r.motivo, texto: r.texto, ayuda: r.ayuda } });
+    ctx.render();
+  }
+  function avisoBusqueda(av) {
+    const no = av.motivo === 'no';
+    return `<div class="app-aviso${no ? ' is-error' : ''}" role="status">${icon(no ? 'alert' : 'info', 'i-sm')}<div><strong>${esc(av.texto)}</strong>${av.ayuda ? `<span>${esc(av.ayuda)}</span>` : ''}</div></div>`;
+  }
+  /** Tarjeta de confirmación de la persona encontrada. */
+  function tarjetaHallada(f) {
+    const cob = f.cobertura;
+    const chip = AUI() ? AUI().chipCobertura(cob) : `<span class="cob-chip tono-${esc(cob.tono)}"><i aria-hidden="true"></i>${esc(cob.texto)}</span>`;
+    const dato = (dt, dd, ancho) => `<div${ancho ? ' class="is-ancho"' : ''}><dt>${dt}</dt><dd>${dd}</dd></div>`;
+    return `<section class="app-hallado" aria-label="Afiliado encontrado">
+      <p class="app-hallado-cab">${icon('check-circle', 'i-sm')} ${f.titular ? 'Afiliado encontrado: su App está en el celular.' : `Familiar encontrado: el celular muestra la App de su titular, ${esc(f.titularNombre)}.`}</p>
+      <dl class="app-hallado-datos">
+        ${dato('Nombre y apellido', `<strong>${esc(f.nombre)}</strong>${f.titular ? '' : `<span class="sub-line">${esc(f.vinculo)} · grupo familiar de ${esc(f.titularNombre)}</span>`}`, true)}
+        ${dato('CUIL/CUIT', f.cuit ? `<span class="mono">${esc(f.cuit)}</span>` : '<span class="muted">Sin CUIL/CUIT cargado</span>')}
+        ${dato('DNI', f.dni ? `<span class="mono">${esc(f.dni)}</span>` : '<span class="muted">—</span>')}
+        ${dato('Unidad de negocio', esc(f.unidad))}
+        ${dato('Grupo familiar', `${f.personas} ${f.personas === 1 ? 'persona' : 'personas'}<span class="sub-line">${f.familiares ? `Titular y ${f.familiares} ${f.familiares === 1 ? 'familiar' : 'familiares'}` : 'Solo el titular'}</span>`)}
+        ${dato('Estado de cobertura', `${chip}${f.vence ? `<span class="sub-line">Credencial por vencer: vence el ${esc(h.fecha(f.vence))}.</span>` : ''}`, true)}
+      </dl>
+    </section>`;
   }
 
   const MENU = [['inicio', 'Inicio', 'grid'], ['credencial', 'Credencial', 'id-card'], ['cartilla', 'Cartilla', 'map-pin'], ['tramites', 'Trámites', 'file-check'], ['salud', 'Salud', 'heart']];
@@ -105,9 +135,12 @@
       const st = ctx.state;
       st.tab = st.tab || 'qr';
       st.pantalla = st.pantalla || 'inicio';
-      if (!st.afiliadoId || !C.titularDe(datos.db, st.afiliadoId)) { const a0 = elegirInicial(); st.afiliadoId = a0 ? a0.id : null; }
+      // La App se abre al encontrar a la persona por CUIL/CUIT o DNI: no hay una lista para elegir
+      if (st.afiliadoId && !C.titularDe(datos.db, st.afiliadoId)) Object.assign(st, { afiliadoId: null, miembroId: null });
       const a = st.afiliadoId ? C.titularDe(datos.db, st.afiliadoId) : null;
-      const lista = titulares();
+      const hallado = a ? B().resumen(datos.db, a, st.miembroId || a.id, h.hoy()) : null;
+      // Ejemplos de grupos sin un caso en Legales (con el mismo aviso legal que muestra la App)
+      const ejemplos = B().ejemplos(datos.db, h.hoy(), { enLegales: (x) => !!SALUD.juridicoUI && SALUD.juridicoUI.estado(x.id).nivel !== 'ninguno' });
       const tarjetas = a ? C.tarjetas(datos.db, a, h.hoy()).filter((t) => t.credencialId) : [];
       const solicitud = a ? datos.all('renovacionesCredencial').filter((r) => r.afiliadoId === a.id).sort((x, y) => String(y.creadoEn).localeCompare(String(x.creadoEn)))[0] : null;
       const hora = new Date();
@@ -115,8 +148,16 @@
         ${h.pagina({ titulo: 'App del afiliado', sub: 'Vista previa de lo que ve el afiliado en la App móvil. Es la misma lógica que la App instalada usa por la API (/api/app/v1).' })}
         <div class="app-layout">
           <aside class="app-lado">
-            <label class="field"><span class="label">Ver la App de…</span>
-              <select class="select" data-change="app-titular">${lista.map((p) => `<option value="${esc(p.afiliado.id)}"${p.afiliado.id === st.afiliadoId ? ' selected' : ''}>${esc(`${p.afiliado.apellido}, ${p.afiliado.nombre} · ${p.tarjetas.length} ${p.tarjetas.length === 1 ? 'persona' : 'personas'} · ${C.etiqueta(p.estado)}`)}</option>`).join('')}</select></label>
+            <div class="field app-buscador" role="search">
+              <label class="label" for="app-doc">Ver la App de…</label>
+              <div class="app-buscador-fila">
+                <input class="input mono" id="app-doc" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="24" placeholder="CUIL/CUIT o DNI" value="${esc(st.doc || '')}" aria-describedby="app-doc-ayuda" data-input="app-doc" data-enter="app-buscar">
+                <button type="button" class="btn btn-primary" data-action="app-buscar">${icon('search', 'i-sm')} Buscar</button>
+              </div>
+              <span class="hint" id="app-doc-ayuda">Solo por CUIL/CUIT o DNI, con o sin guiones ni puntos.</span>
+            </div>
+            ${ejemplos.length ? `<div class="app-ejemplos" role="group" aria-label="Ejemplos para probar"><span class="app-ejemplos-tit">Ejemplos para probar</span>${ejemplos.map((x) => `<button type="button" class="app-ejemplo tono-${esc(x.tono)}" data-action="app-ejemplo" data-doc="${esc(x.valor)}" title="Completa el buscador y carga la App"><i aria-hidden="true"></i>${esc(x.etiqueta)} · <span class="mono">${esc(x.valor)}</span></button>`).join('')}</div>` : ''}
+            <div class="app-resultado" aria-live="polite">${hallado ? tarjetaHallada(hallado) : st.aviso ? avisoBusqueda(st.aviso) : ''}</div>
             <label class="switch mt"><input type="checkbox" data-change="app-offline"${st.offline ? ' checked' : ''}><span class="track"></span><span>Simular el teléfono sin señal</span></label>
             <ul class="app-claves">
               <li>${icon('swap', 'i-sm')} <span><strong>Deslizá la tarjeta a la izquierda</strong> para ver al cónyuge, después a cada hijo, y vuelve al titular.</span></li>
@@ -131,7 +172,7 @@
             <div class="app-pantalla">
               <div class="app-estado"><span>${String(hora.getHours()).padStart(2, '0')}:${String(hora.getMinutes()).padStart(2, '0')}</span><span class="app-isla"></span><span>${st.offline ? `${icon('wifi', 'i-sm app-sin')} Sin señal` : `${icon('wifi', 'i-sm')} 5G`}</span></div>
               <header class="app-cab"><img src="img/icono.svg" alt="" width="26" height="26"><div><small>${esc((datos.config().empresa || {}).nombre || '')}</small><strong>${a ? `Hola, ${esc(a.nombre)}` : 'Mi credencial'}</strong></div></header>
-              <div class="app-cuerpo">${!a ? '<p class="app-nota">No hay afiliados con credencial emitida.</p>' : st.pantalla === 'renovar' ? pantallaRenovar(a) : st.pantalla === 'enviado' ? `<div class="app-ok">${icon('check-circle')}<h3>¡Listo!</h3><p>Recibimos tus datos. Comercial los valida y te avisamos por email y WhatsApp cuando tu credencial esté activa de nuevo.</p><button class="app-btn" data-action="app-volver">Volver</button></div>` : st.pantalla === 'credencial' || st.offline ? pantallaCredencial(st, a, st.offline && st.cache ? st.cache.tarjetas : tarjetas, solicitud) : SALUD.appPantallas.render(st)}</div>
+              <div class="app-cuerpo">${!a ? '<p class="app-nota">Buscá al afiliado por CUIL/CUIT o DNI para ver su App.</p>' : st.pantalla === 'renovar' ? pantallaRenovar(a) : st.pantalla === 'enviado' ? `<div class="app-ok">${icon('check-circle')}<h3>¡Listo!</h3><p>Recibimos tus datos. Comercial los valida y te avisamos por email y WhatsApp cuando tu credencial esté activa de nuevo.</p><button class="app-btn" data-action="app-volver">Volver</button></div>` : st.pantalla === 'credencial' || st.offline ? pantallaCredencial(st, a, st.offline && st.cache ? st.cache.tarjetas : tarjetas, solicitud) : SALUD.appPantallas.render(st)}</div>
               <nav class="app-menu">${MENU.map(([p, txt, ic]) => `<button data-action="app-ir" data-p="${p}" class="${(st.pantalla === p || (p === 'inicio' && st.pantalla === 'tele') || (p === 'credencial' && ['renovar', 'enviado'].includes(st.pantalla))) ? 'is-on' : ''}"${st.offline && p !== 'credencial' ? ' disabled' : ''}>${icon(ic, 'i-sm')}${txt}</button>`).join('')}</nav>
             </div>
           </div>
@@ -173,6 +214,9 @@
     acciones: Object.assign({}, SALUD.appPantallas.acciones, {
       'app-ir': (el, e, ctx) => { Object.assign(ctx.state, { pantalla: el.dataset.p, tele: null, tramite: el.dataset.nuevo ? 'nuevo' : null, registro: null, ultimoTramite: null, ultimoRegistro: null }); SALUD.appPantallas.recargar(ctx); },
       'app-tab': (el, e, ctx) => { ctx.state.tab = el.dataset.tab; ctx.render(); },
+      // Buscar (botón o Enter en el campo) y los ejemplos para probar, que completan el campo y cargan la App
+      'app-buscar': (el, e, ctx) => { const i = document.getElementById('app-doc'); buscarYCargar(ctx, i ? i.value : ''); },
+      'app-ejemplo': (el, e, ctx) => buscarYCargar(ctx, el.dataset.doc),
       'app-renovar': (el, e, ctx) => { ctx.state.pantalla = 'renovar'; ctx.render(); },
       'app-volver': (el, e, ctx) => { ctx.state.pantalla = 'credencial'; ctx.render(); },
       'app-enviar': async (el, e, ctx) => {
@@ -185,8 +229,11 @@
       }
     }),
     cambios: {
-      'app-titular': (el, e, ctx) => { Object.assign(ctx.state, { afiliadoId: el.value, pantalla: 'inicio', cache: null, d: null, tele: null, tramite: null, registro: null, cargado: null }); ctx.render(); },
       'app-offline': (el, e, ctx) => { Object.assign(ctx.state, { offline: el.checked, cache: null }); ctx.render(); }
+    },
+    // Lo que se va escribiendo queda guardado, para que no se borre si la pantalla se vuelve a dibujar
+    entradas: {
+      'app-doc': (el, e, ctx) => { ctx.state.doc = el.value; }
     }
   };
 })(window);

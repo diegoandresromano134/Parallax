@@ -157,6 +157,38 @@
 .app-claves { list-style: none; padding: 0; margin: 16px 0 0; display: grid; gap: 12px; font-size: 13px; color: var(--text-2); }
 .app-claves li { display: flex; gap: 10px; align-items: flex-start; }
 .app-claves .i { color: var(--cyan); flex: none; margin-top: 2px; }
+/* Buscador por CUIL/CUIT o DNI, ejemplos para probar y tarjeta de la persona encontrada */
+.app-buscador-fila { display: flex; gap: 8px; }
+.app-buscador-fila .input { flex: 1; min-width: 0; font-size: 15px; letter-spacing: 0.02em; }
+.app-buscador-fila .btn { flex: none; }
+.app-ejemplos { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.app-ejemplos-tit { font-size: 12px; color: var(--muted); margin-right: 2px; }
+.app-ejemplo { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 8px; border-radius: 999px; border: 1px solid var(--border-2); background: var(--surface-2); color: var(--text-2); font: 500 12px var(--font-ui); cursor: pointer; max-width: 100%; }
+.app-ejemplo:hover { color: var(--text); border-color: rgba(62, 230, 196, 0.4); }
+.app-ejemplo:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+.app-ejemplo .mono { font-size: 11.5px; }
+.app-ejemplo i { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--muted); }
+.app-ejemplo.tono-verde i { background: #4fe3a0; }
+.app-ejemplo.tono-ambar i { background: var(--amber); }
+.app-ejemplo.tono-rojo i { background: #ff8193; }
+.app-resultado:empty { display: none; }
+.app-aviso { display: flex; gap: 10px; align-items: flex-start; margin-top: 10px; padding: 10px 12px; border-radius: var(--radius); border: 1px solid var(--border-2); background: var(--surface-2); font-size: 13px; color: var(--text-2); }
+.app-aviso .i { flex: none; margin-top: 2px; color: var(--cyan); }
+.app-aviso strong { display: block; color: var(--text); font-weight: 600; }
+.app-aviso span { display: block; margin-top: 2px; }
+.app-aviso.is-error { background: rgba(255, 93, 108, 0.1); border-color: rgba(255, 93, 108, 0.36); }
+.app-aviso.is-error .i { color: #ff8193; }
+.app-hallado { margin-top: 10px; padding: 12px 14px 14px; border-radius: var(--radius); border: 1px solid rgba(62, 230, 196, 0.3); background: linear-gradient(160deg, rgba(62, 230, 196, 0.07), rgba(255, 255, 255, 0.02)); }
+.app-hallado-cab { display: flex; align-items: flex-start; gap: 7px; margin: 0 0 10px; font-size: 12.5px; font-weight: 600; color: var(--cyan); }
+.app-hallado-cab .i { flex: none; margin-top: 1px; }
+.app-hallado-datos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; margin: 0; }
+.app-hallado-datos > div { min-width: 0; }
+.app-hallado-datos .is-ancho { grid-column: 1 / -1; }
+.app-hallado-datos dt { font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.app-hallado-datos dd { margin: 3px 0 0; font-size: 14px; color: var(--text); overflow-wrap: anywhere; }
+.app-hallado-datos dd strong { font-size: 16px; }
+.app-hallado-datos .cob-chip { white-space: normal; }
+@media (max-width: 380px) { .app-hallado-datos { grid-template-columns: 1fr; } }
 .app-telefono { width: 390px; max-width: 100%; justify-self: center; padding: 12px; border-radius: 52px; background: linear-gradient(160deg, #2a3235, #0b0f10 60%, #1d2427); box-shadow: 0 40px 90px -30px rgba(0, 0, 0, 0.9), inset 0 0 0 1.5px rgba(255, 255, 255, 0.14); }
 .app-pantalla { border-radius: 42px; overflow: hidden; background: radial-gradient(120% 60% at 50% 0%, #10302b 0%, #070b0c 60%); min-height: 780px; display: flex; flex-direction: column; color: var(--text); }
 .app-estado { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 14px 26px 6px; font-size: 13px; font-weight: 600; }
