@@ -170,6 +170,39 @@ test('consumo de cada prestador: sin las liquidaciones (Prestadores y convenios)
 });
 
 /* ---------- Internaciones y cirugías ---------- */
+test('internaciones: «stent» e «internación» cuentan solo como palabra entera', () => {
+  // Palabras que solo contienen el término no piden internación ni cirugía.
+  const comunes = ['Tos persistente (R05)', 'Dolor persistente en rodilla derecha', 'Consulta con asistente social',
+    'Infección resistente a antibióticos', 'Patología preexistente', 'Certificado internacional de vacunación',
+    'Clasificación Internacional de Enfermedades (CIE-10)', 'TOS PERSISTENTE'];
+  for (const t of comunes) {
+    assert.equal(I.requiereInternacion({ practica: t }), '', `práctica «${t}»`);
+    assert.equal(I.requiereInternacion({ diagnostico: t }), '', `diagnóstico «${t}»`);
+    assert.equal(I.requiereInternacion({ items: [{ texto: t, codigo: '' }] }), '', `ítem «${t}»`);
+  }
+  // Las cirugías e internaciones de siempre se siguen detectando, también con el término al principio, al final,
+  // en mayúsculas, en plural o entre signos.
+  const quirurgicas = ['Colocación de stent coronario', 'Angioplastia', 'Colecistectomía laparoscópica', 'STENT',
+    'Angioplastia con 2 stents', 'Control de stent (I25.1)', 'Cinecoronariografía con angioplastia y stent',
+    'Internación clínica', 'Internaciones programadas', 'Reinternación', 'INTERNACIÓN', 'Internación en UTI',
+    'Prótesis de cadera', 'Artroscopía de rodilla', 'Cirugía de cataratas', 'Bypass coronario'];
+  for (const t of quirurgicas) assert.ok(I.requiereInternacion({ practica: t }), `«${t}» requiere internación o cirugía`);
+
+  // Al derivar, «persistente» tampoco convierte una internación clínica en cirugía.
+  const db = demo.generar({ hoy: HOY });
+  const ctx = { usuario: 'Lucía Fernández', hoy: HOY, ahora: AHORA, nuevoId };
+  const abiertas = db.autorizaciones.filter((x) => x.estado === 'pendiente' && !x.derivada && !['Legales', 'Internaciones'].includes(x.area));
+  assert.ok(abiertas.length >= 2, 'hay pedidos abiertos para derivar');
+  const derivar = (aut, campos) => {
+    Object.assign(aut, { urgente: false, motivo: '', practicas: [] }, campos);
+    const d = I.opsDerivar(db, aut.id, ctx);
+    assert.ok(!d.error, d.error);
+    return d.internacion.tipo;
+  };
+  assert.equal(derivar(abiertas[0], { practica: 'Internación clínica para estudio', diagnostico: 'Neumonía con tos persistente' }), 'Internación clínica');
+  assert.equal(derivar(abiertas[1], { practica: 'Colocación de stent coronario', diagnostico: 'Angina inestable' }), 'Cirugía programada');
+});
+
 test('internaciones: lo que requiere internación o cirugía se deriva; el sector programa, interna, prorroga y da el egreso', () => {
   assert.ok(I.requiereInternacion({ practica: 'Colecistectomía laparoscópica' }));
   assert.ok(I.requiereInternacion({ items: [{ texto: 'Internación en UTI', codigo: '' }] }));

@@ -67,7 +67,11 @@
   const prorrogaVencida = (x, hoy = fechas.hoy()) => !!x && x.estado === 'internado' && diasAutorizados(x) > 0 && diaInternacion(x, hoy) > diasAutorizados(x);
 
   /* ---------- Qué pedidos son de internación o cirugía (no los autoriza Ambulatorio) ---------- */
-  const RE_INTERNACION = /internaci[oó]n|cirug[ií]a|quir[uú]rg|quir[oó]fano|\bUTI\b|terapia intensiva|unidad coronaria|pr[oó]tesis|hemodinamia|angioplastia|cinecoronariograf|stent|colecistectom|apendicectom|artroplast|artroscop|ces[aá]rea|laparosc|laparotom|histerectom|hernioplast|bypass|by-pass|marcapasos|trasplante/i;
+  // «stent» cuenta solo como palabra entera, e «internación» no sigue de largo: «persistente», «asistente» o «resistente»
+  // no son un stent, ni «internacional» una internación («reinternación» sí). El borde se arma con las letras del
+  // castellano porque \b de JavaScript no considera letras a las que llevan tilde (y sin «lookbehind», que los
+  // Safari viejos no entienden).
+  const RE_INTERNACION = /internaci[oó]n(?:es)?(?![a-záéíóúüñ])|cirug[ií]a|quir[uú]rg|quir[oó]fano|\bUTI\b|terapia intensiva|unidad coronaria|pr[oó]tesis|hemodinamia|angioplastia|cinecoronariograf|(?:^|[^a-záéíóúüñ])stents?(?![a-záéíóúüñ])|colecistectom|apendicectom|artroplast|artroscop|ces[aá]rea|laparosc|laparotom|histerectom|hernioplast|bypass|by-pass|marcapasos|trasplante/i;
   /** Textos de un pedido (autorización real o caso de ejemplo de la consola) donde buscar la internación o la cirugía. */
   function textosDe(x) {
     if (!x) return [];
@@ -83,7 +87,7 @@
     if ((x && x.items ? x.items : []).some((i) => /^M\d{3}$/i.test(String(i.codigo || '')))) return 'Módulo de internación';
     return '';
   }
-  const pareceCirugia = (t) => /cirug|quir|ectom|plast|ces[aá]rea|laparo|angioplastia|hemodinamia|stent|artroscop|bypass|by-pass|marcapasos|trasplante/i.test(String(t || ''));
+  const pareceCirugia = (t) => /cirug|quir|ectom|plast|ces[aá]rea|laparo|angioplastia|hemodinamia|(?:^|[^a-záéíóúüñ])stents?(?![a-záéíóúüñ])|artroscop|bypass|by-pass|marcapasos|trasplante/i.test(String(t || ''));
 
   /* ---------- Cobertura puntual por DNI o CUIL/CUIT ---------- */
   const nombreTitular = (a) => `${a.nombre || ''} ${a.apellido || ''}`.trim();
