@@ -154,6 +154,7 @@ En el sistema está en `js/credencial-ui.js` (`SALUD.credUI.carrusel`), en JavaS
 - **Gestos:** eventos de puntero con `setPointerCapture` (mouse, dedo o lápiz). Durante el arrastre, la tarjeta sigue al dedo con `rotateY` y `rotateZ`. El cambio se dispara pasados los 70 px.
 - **Accesibilidad:** las flechas del teclado mueven el carrusel, y hay puntos por integrante, `aria-live` con «Cónyuge: Laura Pérez (2 de 4)» e `inert` en las tarjetas de atrás. Con `prefers-reduced-motion` no se anima.
 - **Tarjeta:** formato ID-1 (1,586:1), color por plan, chip, brillo animado y sello «VENCIDA» o «SUSPENDIDA» cuando no es válida.
+- **Plan con nombre largo:** nada de la tarjeta la hace más ancha que la tarjeta (la columna de la grilla es `minmax(0, 1fr)`). Si el plan no entra en un renglón al lado de la marca, pasa a dos renglones, cortando solo entre sus partes: «Plan Care Salud ·» / «Génesis Híbrido». La pastilla de dos renglones crece para arriba y para abajo sin mover el resto de la tarjeta, y el vínculo («Titular», «Cónyuge»…) se ve siempre entero. Si aun así falta lugar, primero se acorta con «…» el nombre de la empresa. Un plan que no entra ni en dos renglones se corta con «…». El nombre completo del plan y el de la empresa quedan en el `title` (se ven al pasar el mouse). Lo controla `test/credencial-plan.test.js`.
 
 Para la App móvil se recomienda **React Native** con `react-native-gesture-handler` y `react-native-reanimated`. Las animaciones corren en el hilo de UI a 60 o 120 fps:
 

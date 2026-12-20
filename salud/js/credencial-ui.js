@@ -28,13 +28,16 @@
 
   /* ---------- Tarjeta ---------- */
   const TEMA = (clave) => (/plus|oro|gold/.test(clave) ? 'oro' : /integral|platino|plata/.test(clave) ? 'violeta' : /corporativo|empresa/.test(clave) ? 'pizarra' : 'turquesa');
+  /** El plan, en partes que no se cortan por dentro: si no entra en un renglón, pasa a dos entre sus partes («Plan Care Salud ·» / «Génesis Híbrido»). */
+  const planHtml = (texto) => texto.split(' · ').map((s, i, a) => `<span class="cred-plan-parte">${esc(i < a.length - 1 ? `${s} ·` : s)}</span>`).join(' ');
   function tarjeta(t, { empresa = '', i = 0, total = 1 } = {}) {
     const valida = C.valida(t.estado);
+    const plan = t.plan ? `Plan ${t.plan.replace(/^plan\s+/i, '')}` : 'Sin plan';
     return `<article class="cred-card tema-${TEMA(t.planClave)}${valida ? '' : ' no-valida'}" data-i="${i}" aria-label="Credencial ${i + 1} de ${total}: ${esc(t.nombre)}, ${esc(t.parentesco)}${valida ? '' : `, ${esc(C.etiqueta(t.estado))}`}">
       <span class="cred-brillo" aria-hidden="true"></span>
       <header class="cred-top">
-        <span class="cred-marca"><img src="img/icono.svg" alt="" width="22" height="22"><span>${esc(empresa || 'Mi empresa de salud')}</span></span>
-        <span class="cred-plan">${esc(t.plan ? `Plan ${t.plan.replace(/^plan\s+/i, '')}` : 'Sin plan')}</span>
+        <span class="cred-marca"><img src="img/icono.svg" alt="" width="22" height="22"><span title="${esc(empresa || 'Mi empresa de salud')}">${esc(empresa || 'Mi empresa de salud')}</span></span>
+        <span class="cred-plan" title="${esc(plan)}"><span class="cred-plan-caja">${planHtml(plan)}</span></span>
       </header>
       <div class="cred-medio"><span class="cred-chip" aria-hidden="true"></span>${icon('wifi', 'cred-nfc')}<span class="cred-parentesco">${esc(t.parentesco)}</span></div>
       <div class="cred-nombre">${esc(t.nombre)}</div>
