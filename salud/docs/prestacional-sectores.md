@@ -11,7 +11,7 @@ Cada sector es un rol de `js/core/modelo.js` con `prestacional: { ve, opera }`: 
 | Rol (`id`) | Entra a | Menú | Ve | Opera |
 |---|---|---|---|---|
 | **Prestadores y convenios** (`prestaciones`) | Prestadores y convenios | Prestadores y convenios · Buscador de valores por zona | La red completa, con solapas por empresa (Care Salud, Celius, MyC), zonas y el Comparador entre empresas | Prestadores, convenios (`contratosPrest`), valores, habilitaciones y el estado de las renegociaciones |
-| **Autorizaciones (ambulatorio)** (`autorizaciones`) | Autorizaciones ambulatorias | Autorizaciones | Sus pedidos ambulatorios y la cobertura puntual | Autoriza, observa, rechaza y **deriva a Internaciones y cirugías** |
+| **Autorizaciones (ambulatorio)** (`autorizaciones`) | Autorizaciones ambulatorias (Mesa de entradas) | Autorizaciones | Sus pedidos ambulatorios y la cobertura puntual | Toma cada pedido (exclusivo), autoriza con bono, observa, deriva al Médico Auditor, rechaza y **deriva a Internaciones y cirugías** |
 | **Internaciones y cirugías** (`internaciones`) | Internaciones y cirugías | Internaciones y cirugías | Sus internaciones, el directorio de sanatorios y la cobertura puntual | Ingresos, cirugías, prórrogas, sector, materiales y egresos (por el servidor) |
 | **Liquidación de facturas** (`liquidacion`) | Liquidación de facturas | Liquidación de facturas | Liquidaciones, valores vigentes (solo lectura) y los débitos de Auditoría médica (solo lectura) | Liquidaciones: control, débitos y envío a la firma del Director médico |
 | **Dirección médica / Auditoría médica** (`medico`) | Tablero de Dirección médica | Tablero · Auditoría médica de Fichas · Auditoría de débitos y no conformes · Monitor de internaciones · Buscador de valores · Comparador entre empresas (IA) · Telemedicina | Además, el Monitor, el Buscador y el Comparador entre empresas en solo lectura | Auditoría de débitos (`auditorias`), dictamen de Fichas (etapa 3) y firmas |
@@ -25,7 +25,7 @@ Ninguno de los cinco usa el **validador del token en vivo** (`modelo.usaValidado
 | Rol | Recibe | No recibe |
 |---|---|---|
 | Prestadores y convenios | `prestadores`, `contratosPrest`, `listasValores`, `habilitaciones`, `legalesPrest`, `consumosPrest`, `renegociaciones`, catálogos | Afiliados, autorizaciones, internaciones, liquidaciones, auditorías, firmas. `padronCobertura: []` |
-| Autorizaciones | `autorizaciones`; en `padronCobertura`, solo la cobertura de las personas de sus pedidos | Afiliados, convenios, valores, liquidaciones, auditorías |
+| Autorizaciones | `autorizaciones`, directorio reducido de prestadores (para ver el prestador elegido); en `padronCobertura`, solo la cobertura de las personas de sus pedidos | Afiliados, convenios, valores, liquidaciones, auditorías |
 | Internaciones y cirugías | `internaciones`, directorio reducido de prestadores; en `padronCobertura`, solo sus pacientes | Afiliados, autorizaciones, liquidaciones, valores |
 | Liquidación de facturas | `liquidaciones`, `auditorias`, valores, prestadores, `firmas` de sus liquidaciones y `historialCobertura` | Afiliados (en su lugar, el historial mínimo), autorizaciones, internaciones. `padronCobertura: []` |
 | Dirección médica | Lo de las demás áreas en solo lectura, más sus módulos (Dirección médica, Telemedicina) | El listado abierto del Padrón general |
@@ -44,7 +44,7 @@ Autorizaciones e Internaciones confirman la cobertura de **una** persona antes d
 
 ## 3. Autorizaciones ambulatorias y derivación
 
-La consola y la mesa de entradas trabajan solo prácticas ambulatorias: laboratorio, consultas de especialistas, radiografías, ecografías y estudios sin internación ni cirugía.
+La consola y la mesa de entradas trabajan solo prácticas ambulatorias: laboratorio, consultas de especialistas, radiografías, ecografías y estudios sin internación ni cirugía. La Mesa (toma exclusiva, resolución trazable, canal de ingreso y detalle del pedido) está en [autorizaciones-mesa.md](autorizaciones-mesa.md).
 
 - `internaciones.requiereInternacion(pedido)` revisa la práctica, el motivo, el diagnóstico y las prácticas leídas: internación, cirugía, quirófano, UTI, prótesis, hemodinamia, cesárea, laparoscopía, entre otras, o un código de módulo de internación (`M###`). Devuelve la frase que lo delata, o `''`.
 - En la mesa de entradas, esos pedidos muestran «Requiere internación o cirugía» y el botón **«Derivar a Internaciones y Cirugías»** en lugar de Aprobar. En la consola, la lista «Antes de aprobar» no se completa («no se autoriza como ambulatorio») y el recuadro de la orden ofrece el mismo botón. Cualquier otro pedido abierto también se puede derivar.

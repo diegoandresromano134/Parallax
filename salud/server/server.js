@@ -53,6 +53,8 @@ const whatsappFichas = require('./whatsapp.js');
 const juridicoCore = require('../js/core/juridico.js');
 const credAlta = require('../js/core/credenciales-alta.js');
 const comparador = require('../js/core/comparador-empresas.js');
+const mesaCore = require('../js/core/mesa-autorizaciones.js');
+const { crearMesaAutorizaciones } = require('./mesa-autorizaciones.js');
 
 const APP = path.resolve(__dirname, '..');           // carpeta de la aplicación
 const PORT = Number(process.env.PORT) || 3100;
@@ -396,6 +398,8 @@ const juridico = crearJuridico({ db: () => db, guardar: saveDb, registrar, uid, 
 /* ---------- Asistente telefónico con IA (Vapi o Retell) ---------- */
 /* ---------- App del afiliado (trámites, registros) y telemedicina ---------- */
 const atencion = crearAtencion({ db: () => db, guardar: saveDb, registrar, uid, limitado: limited, guardarArchivo, rutaArchivo: (doc) => path.join(FILES_DIR, safeId(doc.id)), agente, http: { json, fail, readJsonBody, SECURITY_HEADERS } });
+// Mesa de entradas de Autorizaciones: toma exclusiva y resolución trazable (rutas /api/mesa/…)
+const mesaAut = crearMesaAutorizaciones({ db: () => db, guardar: saveDb, registrar, limitado: limited, usuarios: () => users, http: { json, fail, readJsonBody } });
 const voz = crearVoz({ db: () => db, guardar: saveDb, registrar, uid, limitado: limited, mensajeria, empresa: () => ((db.config || {}).empresa || {}).nombre, http: { json, fail, readBody } });
 
 /* ---------- Ventas: Fichas, eventos (outbox y webhooks) y base normativa ---------- */
@@ -482,6 +486,11 @@ function applyOp(op, user) {
   // Comparador entre empresas: el estado de cada renegociación cambia de a un paso, con su historial (no se borra)
   if (op.col === 'renegociaciones') {
     const e = comparador.validarOp(db, op, { usuario: user.nombre || user.usuario });
+    if (e) throw new Error(e);
+  }
+  // Pedidos de autorización: no se borran; la toma y la resolución van por la Mesa de entradas (/api/mesa); el historial solo crece
+  if (op.col === 'autorizaciones') {
+    const e = mesaCore.validarOp(db, op, user);
     if (e) throw new Error(e);
   }
   // Sin la firma del Director médico no se paga: liquidaciones de prestadores y compras de medicamentos, insumos y prestaciones
@@ -714,6 +723,8 @@ async function handleApi(req, res, url) {
 
   /* ----- Atención al afiliado en su nombre y telemedicina (profesionales) ----- */
   if (p.startsWith('atencion/')) return atencion.apiPanel(req, res, url, p.slice('atencion/'.length), user, { comercialEscribe: modelo.puedeEscribir(user.rol, 'afiliados'), tele: modelo.puede(user.rol, 'telemedicina'), teleEscribe: !!rol.escritura && !(rol.lectura || []).includes('telemedicina'), telemedico: user.rol === 'telemedico', autorizacionesEscribe: modelo.puedeEscribir(user.rol, 'autorizaciones') });
+  /* ----- Mesa de entradas de Autorizaciones: tomar, liberar, reasignar y resolver ----- */
+  if (p.startsWith('mesa/')) return mesaAut.api(req, res, url, p.slice('mesa/'.length), user);
   if (p.startsWith('voz/')) return voz.apiPanel(req, res, url, p.slice('voz/'.length), user, { ver: modelo.puede(user.rol, 'comercial'), operar: modelo.puedeEscribir(user.rol, 'afiliados') });
 
   if (p.startsWith('credenciales/')) {

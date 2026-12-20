@@ -103,6 +103,10 @@ test('órdenes: foto desde la App → lectura con IA → semáforo (verde, amari
     { id: 'af2', numero: 'AF-2', nombre: 'Luis', apellido: 'Sosa', dni: '28999111', estado: 'suspendido', planId: 'pl1', email: 'luis@example.com', nacimiento: '1978-01-01', integrantes: [] }
   );
   assert.equal((await pedir(admin, '/api/ops', { json: { ops: [].concat(db.planes.map((rec) => ({ op: 'insert', col: 'planes', rec })), db.afiliados.map((rec) => ({ op: 'insert', col: 'afiliados', rec }))) } })).status, 200);
+  // La Auditoría IA viene desactivada (activación futura): para probar la lectura de la orden, Dirección la enciende
+  const cfg = JSON.parse(JSON.stringify(_db().config));
+  cfg.autorizaciones = Object.assign({}, cfg.autorizaciones, { auditoriaIA: true });
+  assert.equal((await pedir(admin, '/api/ops', { json: { ops: [{ op: 'config', config: cfg }] } })).status, 200);
   const app = await sesionApp('30111222');
   const enviar = (json) => pedir(null, '/api/app/v1/autorizaciones', { json, headers: app, sinOrigen: true });
 
@@ -155,7 +159,7 @@ test('órdenes: foto desde la App → lectura con IA → semáforo (verde, amari
   assert.equal(rl.data.autorizacion.lectura.items.length, 2);
 
   // 3) Observada («mandá una foto nueva») → foto nueva desde la App → se vuelve a leer y se resuelve
-  assert.equal((await pedir(aud, '/api/ops', { json: { ops: [{ op: 'update', col: 'autorizaciones', id: a2.id, patch: { estado: 'observada', observacion: 'La foto salió movida.', pedidos: ['foto'] } }] } })).status, 200);
+  assert.equal((await pedir(aud, '/api/ops', { json: { ops: [{ op: 'update', col: 'autorizaciones', id: a2.id, patch: { estado: 'observada', observacion: 'La foto salió movida.', pedidos: ['foto'], auditoriaIA: { por: 'aud', en: new Date().toISOString(), motivo: 'La foto salió movida.' } } }] } })).status, 200);
   assert.equal((await pedir(null, `/api/app/v1/autorizaciones/${a2.id}/orden`, { json: {}, headers: app, sinOrigen: true })).status, 400);
   const nueva = await pedir(null, `/api/app/v1/autorizaciones/${a2.id}/orden`, { json: { orden: foto(3) }, headers: app, sinOrigen: true });
   assert.equal(nueva.status, 200);

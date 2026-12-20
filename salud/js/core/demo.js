@@ -7,16 +7,16 @@
    semilla → mismos datos). Todos los nombres son inventados.
    ========================================================================== */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./modelo.js'), require('./calculos.js'), require('./prestacional.js'), require('./credenciales.js'), require('./firmas.js'), require('./juridico.js'), require('./voz.js'), require('./atencion.js'), require('./ventas.js'), require('./normativa.js'), require('./rnas.js'), require('./padron.js'), require('./credenciales-alta.js'), require('./telefonica.js'));
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./modelo.js'), require('./calculos.js'), require('./prestacional.js'), require('./credenciales.js'), require('./firmas.js'), require('./juridico.js'), require('./voz.js'), require('./atencion.js'), require('./ventas.js'), require('./normativa.js'), require('./rnas.js'), require('./padron.js'), require('./credenciales-alta.js'), require('./telefonica.js'), require('./mesa-autorizaciones.js'), require('./internaciones.js'));
   else {
     root.SALUD = root.SALUD || {};
-    root.SALUD.demo = factory(root.SALUD.modelo, root.SALUD.calculos, root.SALUD.prestacional, root.SALUD.credenciales, root.SALUD.firmas, root.SALUD.juridico, root.SALUD.voz, root.SALUD.atencion, root.SALUD.ventas, root.SALUD.normativa, root.SALUD.rnas, root.SALUD.padron, root.SALUD.credAlta, root.SALUD.telefonica);
+    root.SALUD.demo = factory(root.SALUD.modelo, root.SALUD.calculos, root.SALUD.prestacional, root.SALUD.credenciales, root.SALUD.firmas, root.SALUD.juridico, root.SALUD.voz, root.SALUD.atencion, root.SALUD.ventas, root.SALUD.normativa, root.SALUD.rnas, root.SALUD.padron, root.SALUD.credAlta, root.SALUD.telefonica, root.SALUD.mesaAut, root.SALUD.internaciones);
   }
-})(typeof self !== 'undefined' ? self : this, function (modelo, calc, prest, cred, firmas, juridico, voz, atencion, ventas, normativa, rnas, padron, credAlta, tel) {
+})(typeof self !== 'undefined' ? self : this, function (modelo, calc, prest, cred, firmas, juridico, voz, atencion, ventas, normativa, rnas, padron, credAlta, tel, mesaAut, intern) {
   'use strict';
 
   /** Versión de los datos de ejemplo: si cambia, la demostración regenera los guardados en el navegador. */
-  const VERSION = 20; // 2: legajos, vacaciones, legales y prestacional · 3: credenciales digitales · 4: firmas de la Dirección médica · 5: expedientes y buzón de Legales · 6: asistente telefónico, autorizaciones y telemedicina · 7: Ventas y Auditoría de Fichas · 8: Clave Fiscal al final, domicilio completo y trazabilidad por nombre · 9: Celius y MyC (antes Celsius y MIC) · 10: código de plan MyC-PMO · 11: correcciones que habilita Auditoría al observar y aporte mínimo PMO · 12: etapas con nombre claro, broker y auditora con nombre y apellido · 13: obra social del padrón RNAS y modalidad de pago de la cuota · 14: importaciones de altas y bajas del padrón ARCA/SSS · 15: altas de credenciales por plan, provisorias de 15 días, robot de avisos y tilde manual · 16: pedidos de autorización de familiares con la credencial suspendida o provisoria · 17: auditoría telefónica con rol propio, cuestionario de la empresa, intentos de llamado e informe orientativo · 18: DNI y CUIL/CUIT de cada titular y de cada familiar (buscador de la App del afiliado) · 19: Prestacional en cinco sectores: internaciones y cirugías, red por zona y empresa, consumo por zona y cobertura por fecha de la práctica · 20: comparador entre empresas: valores propios de cada empresa con prestadores compartidos, renegociaciones y días de internación por mes
+  const VERSION = 21; // 2: legajos, vacaciones, legales y prestacional · 3: credenciales digitales · 4: firmas de la Dirección médica · 5: expedientes y buzón de Legales · 6: asistente telefónico, autorizaciones y telemedicina · 7: Ventas y Auditoría de Fichas · 8: Clave Fiscal al final, domicilio completo y trazabilidad por nombre · 9: Celius y MyC (antes Celsius y MIC) · 10: código de plan MyC-PMO · 11: correcciones que habilita Auditoría al observar y aporte mínimo PMO · 12: etapas con nombre claro, broker y auditora con nombre y apellido · 13: obra social del padrón RNAS y modalidad de pago de la cuota · 14: importaciones de altas y bajas del padrón ARCA/SSS · 15: altas de credenciales por plan, provisorias de 15 días, robot de avisos y tilde manual · 16: pedidos de autorización de familiares con la credencial suspendida o provisoria · 17: auditoría telefónica con rol propio, cuestionario de la empresa, intentos de llamado e informe orientativo · 18: DNI y CUIL/CUIT de cada titular y de cada familiar (buscador de la App del afiliado) · 19: Prestacional en cinco sectores: internaciones y cirugías, red por zona y empresa, consumo por zona y cobertura por fecha de la práctica · 20: comparador entre empresas: valores propios de cada empresa con prestadores compartidos, renegociaciones y días de internación por mes · 21: mesa de entradas de Autorizaciones: canal de ingreso, toma exclusiva, bono y documentación completa
 
   const { fechas, r2 } = calc;
 
@@ -1078,7 +1078,322 @@
     if (credAlta && ventas && cred) credencialesAltaDemo(db, { hoy, id });
     completarIdentidad(db);
     if (prest && cred && credAlta) { redZonasDemo(db, { hoy, semilla, id, ts, actual }); comparadorDemo(db, { hoy, semilla, id, ts, actual }); }
+    if (mesaAut && prest && cred && credAlta) mesaAutorizacionesDemo(db, { hoy, semilla, id });
     return db;
+  }
+
+  /* ---------- Mesa de entradas de Autorizaciones: canal, toma exclusiva, documentación y trazabilidad ----------
+     Cada pedido queda completo: canal de ingreso (App, Mail o Web, con remitente y asunto o portal), empresa,
+     prácticas del nomenclador con cantidad, médico solicitante con matrícula, diagnóstico y los adjuntos (la orden
+     y lo que la acompaña: historia clínica, estudio previo, captura de la derivación). Los resueltos llevan quién
+     los tomó y los resolvió (Sofía Méndez o Camila Rojas), con horas, bono y aviso; los abiertos se reparten entre
+     sin tomar, tomados por Sofía y tomados por Camila (para ver el candado). Hay un tope de kinesiología con consumo
+     previo y otro que se pasa del tope. Usa su propio generador de números para no alterar el resto de la demo. */
+  function mesaAutorizacionesDemo(db, { hoy, semilla, id }) {
+    const M = mesaAut;
+    const rnd = rng(semilla + 41);
+    const pick = (arr) => arr[Math.floor(rnd() * arr.length)];
+    const ent = (a, b) => a + Math.floor(rnd() * (b - a + 1));
+    // «Ahora» de los datos: la hora real si la demo es de hoy; si es de otro día, las 20:00 de Buenos Aires de ese día
+    const finDia = Date.parse(`${hoy}T23:00:00.000Z`);
+    const inicioDia = Date.parse(`${hoy}T03:00:00.000Z`);
+    const ahora = hoy === fechas.hoy() ? Math.min(Date.now(), finDia) : finDia;
+    const iso = (ms) => new Date(ms).toISOString();
+    const mas = (x, min) => iso(Date.parse(x) + min * 60000);
+    const AUD = M.AUDITORAS_DEMO;
+    const sinTildes = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z]/g, '');
+    const miles = (x) => String(x || '').replace(/\D/g, '').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+    // Práctica de los pedidos → [clave, práctica, [[código, cantidad]], especialidad, diagnóstico, adjuntos que la acompañan]
+    const CASOS = {
+      'Resonancia magnética de rodilla': ['rmn', 'Resonancia magnética de rodilla', [['340201', 1]], 'Traumatología', 'Gonalgia derecha con derrame (M25.46)', ['estudio', 'historia']],
+      'Tomografía de abdomen y pelvis': ['tac', 'Tomografía de abdomen y pelvis', [['340204', 1]], 'Gastroenterología', 'Dolor abdominal a estudiar (R10.4)', ['historia']],
+      'Ecografía abdominal': ['eco_abd', 'Ecografía abdominal', [['180101', 1]], 'Gastroenterología', 'Dolor abdominal recurrente (R10.4)', ['historia']],
+      'Videocolonoscopía': ['vcc', 'Videocolonoscopía', [['200302', 1]], 'Gastroenterología', 'Control por antecedentes familiares (Z80.0)', ['historia', 'derivacion']],
+      'Cirugía de cataratas': ['cataratas', 'Cirugía de cataratas', [['030204', 1]], 'Oftalmología', 'Catarata senil (H25.9)', ['estudio']],
+      'Kinesiología (10 sesiones)': ['kine', 'Kinesiología (10 sesiones)', [['250110', 10]], 'Traumatología', 'Lumbalgia mecánica (M54.5)', ['estudio', 'derivacion']],
+      'Prótesis de cadera': ['protesis', 'Prótesis de cadera', [['120501', 1]], 'Traumatología', 'Coxartrosis avanzada (M16.1)', ['estudio', 'historia']],
+      'Holter de 24 horas': ['holter', 'Holter de 24 horas', [['170103', 1]], 'Cardiología', 'Arritmia a estudiar (I49.9)', ['estudio']],
+      'Ergometría': ['ergometria', 'Ergometría', [['170102', 1]], 'Cardiología', 'Hipertensión arterial en control (I10)', ['historia', 'estudio']],
+      'Polisomnografía': ['psg', 'Polisomnografía', [['330201', 1]], 'Neumonología', 'Apneas del sueño a estudiar (G47.3)', ['historia']],
+      'Audífonos': ['audifonos', 'Audífonos', [['700110', 1]], 'Otorrinolaringología', 'Hipoacusia bilateral (H90.3)', ['estudio']],
+      'Medicamento de alto costo (oncológico)': ['alto_costo', 'Medicamento de alto costo (oncológico)', [['990201', 1]], 'Oncología', 'Tratamiento oncológico en curso (Z51.1)', ['historia', 'estudio']]
+    };
+    M.CASOS_DEMO.forEach((c) => { if (!CASOS[c[1]]) CASOS[c[1]] = c; });
+    // Lo que se observó → lo que falta, exactamente
+    const FALTA = {
+      'Falta la orden médica firmada y sellada.': ['Orden sin firma del médico', 'Orden sin sello o matrícula'],
+      'Falta el informe de la radiografía previa.': ['Falta estudio previo'],
+      'La orden tiene más de 30 días: pedí una nueva.': ['Orden vencida (más de 30 días)'],
+      'Falta la cantidad de sesiones en la orden.': ['Falta la cantidad de sesiones'],
+      'Falta el diagnóstico en la orden.': ['Falta diagnóstico']
+    };
+    const RECHAZO = { 'La práctica no está cubierta por el plan.': 'Práctica no cubierta por el PMO ni por el plan', 'Superó el tope anual de sesiones del plan.': 'Supera el tope anual de sesiones' };
+    const NOTAS_MEDICO = ['Alta complejidad: necesita el visto bueno del Médico Auditor antes de autorizar.', 'El diagnóstico no justifica la práctica pedida: que lo evalúe el Médico Auditor.', 'Repite un estudio hecho hace menos de 6 meses: consultar criterio médico.', 'Medicación de alto costo: requiere el visto bueno médico y el protocolo.'];
+    const afiliado = (x) => db.afiliados.find((a) => a.id === x.afiliadoId) || null;
+    const prestadorDe = (x) => db.prestadores.find((p) => p.id === x.prestadorId) || null;
+    /* Pedidos recientes de la Mesa: que cada tarjeta tenga varios para abrir y probar (las tres empresas y los tres
+       canales; sin tomar, tomados por Sofía y por Camila, urgentes, en auditoría médica y observados). Van a personas
+       con la credencial activa, sin un caso en Legales y sin otro pedido abierto. */
+    const conAbierto = new Set(db.autorizaciones.filter((x) => M.ABIERTAS.includes(x.estado)).map((x) => x.afiliadoId));
+    const pool = { care: [], celius: [], myc: [] };
+    db.afiliados.filter((a) => a.estado === 'activo' && a.nombre !== 'Convenio' && !conAbierto.has(a.id) && juridico.estadoAfiliado(db, a.id, hoy).nivel === 'ninguno').forEach((a) => {
+      const e = prest.empresaAfiliado(db, a);
+      cred.miembros(a).forEach((m) => { if (credAlta.coberturaPersona(db, a, m.miembroId, hoy).habilitado) (pool[e] || pool.care).push({ a, m }); });
+    });
+    // Los titulares primero, y una sola persona por grupo hasta agotar los grupos
+    Object.keys(pool).forEach((e) => { pool[e].sort((x, y) => (y.m.titular ? 1 : 0) - (x.m.titular ? 1 : 0)); });
+    const usados = new Set();
+    const persona = (empresa, familiar) => {
+      for (const e of [empresa, 'care', 'celius', 'myc']) {
+        const l = pool[e] || [];
+        const libre = (x) => !usados.has(x.m.miembroId) && (familiar ? !x.m.titular : true);
+        const r = l.find((x) => libre(x) && !usados.has(`g:${x.a.id}`)) || l.find(libre) || (familiar ? l.find((x) => !usados.has(x.m.miembroId)) : null);
+        if (r) { usados.add(r.m.miembroId); usados.add(`g:${r.a.id}`); return r; }
+      }
+      return null;
+    };
+    const prestadoresDe = (empresa, clave) => {
+      const l = db.prestadores.filter((p) => p.tipo !== 'Red de Farmacia' && (!p.unidades || p.unidades.includes(empresa)));
+      const nombre = (p) => `${p.nombreFantasia || ''} ${p.razonSocial || ''}`;
+      const re = clave === 'laboratorio' ? /laborator/i : /^(rx|mamografia|eco_abd|eco_tir|rmn)$/.test(clave) ? /im[aá]gen|diagn/i : null;
+      const ok = re ? l.filter((p) => re.test(nombre(p))) : [];
+      return (ok.length ? ok : l)[0] || null;
+    };
+    let nn = db.autorizaciones.reduce((mx, x) => Math.max(mx, Number(String(x.numero || '').replace(/\D/g, '')) || 0), 0);
+    const NUEVOS = [
+      { caso: 'laboratorio', estado: 'pendiente', canal: 'app', empresa: 'care', min: 48 },
+      { caso: 'rx', estado: 'pendiente', canal: 'web', empresa: 'celius', min: 125, urgente: true },
+      { caso: 'mamografia', estado: 'pendiente', canal: 'mail', empresa: 'myc', min: 190 },
+      { caso: 'eco_tir', estado: 'pendiente', canal: 'app', empresa: 'care', min: 22 * 60, familiar: true },
+      { caso: 'ergometria', estado: 'pendiente', canal: 'mail', empresa: 'celius', min: 26 * 60, urgente: true, toma: 1 },
+      { caso: 'holter', estado: 'pendiente', canal: 'web', empresa: 'myc', min: 27 * 60, toma: 1 },
+      { caso: 'especialista', estado: 'pendiente', canal: 'app', empresa: 'care', min: 29 * 60, toma: 0 },
+      { caso: 'kine', estado: 'pendiente', canal: 'web', empresa: 'celius', min: 31 * 60 },
+      { caso: 'rmn', estado: 'en_auditoria', canal: 'web', empresa: 'myc', min: 44 * 60, auditora: 0 },
+      { caso: 'psico', estado: 'en_auditoria', canal: 'mail', empresa: 'care', min: 50 * 60, auditora: 1, familiar: true },
+      { caso: 'fono', estado: 'observada', canal: 'app', empresa: 'myc', min: 70 * 60, auditora: 1, observacion: 'Falta la cantidad de sesiones en la orden.' },
+      { caso: 'laboratorio', estado: 'observada', canal: 'mail', empresa: 'celius', min: 75 * 60, auditora: 0, observacion: 'Falta la orden médica firmada y sellada.' },
+      { caso: 'eco_abd', estado: 'observada', canal: 'web', empresa: 'care', min: 96 * 60, auditora: 1, observacion: 'Falta el diagnóstico en la orden.' }
+    ];
+    NUEVOS.forEach((o) => {
+      const sel = persona(o.empresa, o.familiar);
+      if (!sel) return;
+      const c = M.CASOS_DEMO.find((x) => x[0] === o.caso);
+      const empresa = prest.empresaAfiliado(db, sel.a);
+      const pr = prestadoresDe(empresa, o.caso);
+      const en = iso(Math.max(inicioDia - 5 * 86400000, ahora - (o.min + ent(0, 9)) * 60000));
+      db.autorizaciones.push({
+        id: id('aut'), numero: `AUT-${String(++nn).padStart(6, '0')}`, afiliadoId: sel.a.id, miembroId: sel.m.miembroId, beneficiario: sel.m.titular ? `${sel.a.nombre} ${sel.a.apellido}` : sel.m.nombre,
+        practica: c[1], codigo: c[2].map((x) => x[0]).join(', '), prestadorId: pr ? pr.id : null, origen: o.canal, urgente: !!o.urgente, estado: o.estado, solicitadaEn: en, resueltaEn: null,
+        vence: null, observacion: o.observacion || '', observacionAfiliado: '', adjuntos: [], historial: [{ estado: 'pendiente', en, por: 'App del afiliado' }], creadoEn: en,
+        _canal: o.canal, _toma: o.toma, _auditora: o.auditora
+      });
+    });
+
+    // Ningún pedido entra «en el futuro»: los de hoy a una hora que todavía no llegó pasan a un rato antes de ahora
+    db.autorizaciones.forEach((x) => {
+      if (!(Date.parse(x.solicitadaEn) > ahora - 15 * 60000)) return;
+      const antes = x.solicitadaEn;
+      const nuevo = iso(Math.max(inicioDia + 60000, ahora - ent(25, 170) * 60000));
+      (x.historial || []).forEach((h) => { if (h.en === antes) h.en = nuevo; });
+      if (x.creadoEn === antes) x.creadoEn = nuevo;
+      x.solicitadaEn = nuevo;
+    });
+    const lista = db.autorizaciones.slice().sort((a, b) => String(a.solicitadaEn).localeCompare(String(b.solicitadaEn)));
+    let turno = 0;
+    // Cada práctica ambulatoria, con un prestador de la empresa que la hace (laboratorio, imágenes, rehabilitación, consultorios)
+    const RUBROS = [
+      [/laborator|an[aá]lisis/i, /laborator|an[aá]lisis cl[ií]nicos|bioqu[ií]mica/i],
+      [/resonancia|tomograf/i, /alta complejidad en im[aá]genes/i],
+      [/radiograf|mamograf|ecograf|densitometr/i, /im[aá]gen|rayos|radiolog/i],
+      [/kinesio|fonoaudio|rehabilit/i, /rehabilitaci[oó]n/i],
+      [/ergometr|holter|electrocardio|ecocardio/i, /policl[ií]nico|centro m[eé]dico/i],
+      [/psico|consulta|especialista/i, /consultorios|centro m[eé]dico|policl[ií]nico/i]
+    ];
+    const usoRubro = {};
+    const acomodarPrestador = (x, empresa) => {
+      const i = RUBROS.findIndex(([re]) => re.test(x.practica || ''));
+      if (i < 0) return;
+      const nombreP = (p) => `${p.nombreFantasia || ''} ${p.razonSocial || ''}`;
+      const cubre = (p) => p && p.estado !== 'Baja' && (!p.unidades || p.unidades.includes(empresa));
+      const actual = db.prestadores.find((p) => p.id === x.prestadorId);
+      if (cubre(actual) && RUBROS[i][1].test(nombreP(actual))) return;
+      const l = db.prestadores.filter((p) => cubre(p) && RUBROS[i][1].test(nombreP(p)));
+      if (!l.length) return;
+      usoRubro[i] = (usoRubro[i] || 0) + 1;
+      x.prestadorId = l[(usoRubro[i] - 1) % l.length].id;
+    };
+
+    lista.forEach((x) => {
+      const a = afiliado(x);
+      const empresa = a ? prest.empresaAfiliado(db, a) : 'care';
+      const plan = a ? cred.plan(db, a) : null;
+      const m = a ? (cred.miembros(a).find((y) => y.miembroId === x.miembroId) || cred.miembros(a)[0]) : null;
+      const caso = CASOS[x.practica] || [`otro_${x.id}`, x.practica, [[String(x.codigo || '').replace(/\D/g, '').slice(0, 6) || 'S/C', 1]], 'Clínica médica', x.diagnostico || 'A evaluar por el especialista', ['historia']];
+      const derivada = x.area === 'Internaciones';
+      if (!derivada && !(x.area !== 'Legales' && intern && intern.requiereInternacion(x))) acomodarPrestador(x, empresa);
+      // Canal de ingreso: lo que mandó un prestador entra por la casilla; los pedidos del afiliado, por la App, la web o el mail
+      const canal = x._canal || (x.origen === 'prestador' ? 'mail' : ['mostrador', 'telefono'].includes(x.origen) ? 'app' : (() => { const r = rnd(); return r < 0.55 ? 'app' : r < 0.8 ? 'web' : 'mail'; })());
+      const email = (a && a.email) || (a ? `${sinTildes(a.nombre)}.${sinTildes(a.apellido)}@correo-demo.com.ar` : 'afiliado@correo-demo.com.ar');
+      const observada = x.estado === 'observada' ? (FALTA[x.observacion] || ['Falta diagnóstico']) : null;
+      const dia = fechas.dia(x.solicitadaEn);
+      const ej = M.datosEjemplo({
+        caso, canal, empresa, paciente: x.beneficiario, dni: miles(m ? m.dni : ''), cobertura: `${prest.nombreEmpresa(empresa)} · ${plan ? plan.nombre : ''}`, fecha: dia,
+        fechaOrden: observada && observada.includes('Orden vencida (más de 30 días)') ? fechas.sumarDias(dia, -45) : fechas.sumarDias(dia, -ent(0, 6)), rnd, emailAfiliado: email,
+        sinFirma: !!(observada && observada.includes('Orden sin firma del médico')), sinEstudio: !!(observada && observada.includes('Falta estudio previo'))
+      });
+      if (x.origen === 'prestador') {
+        const p = prestadorDe(x);
+        ej.ingreso.remitente = `autorizaciones@${sinTildes(p ? (p.nombreFantasia || p.razonSocial) : 'prestador').slice(0, 24) || 'prestador'}-demo.com.ar`;
+        ej.ingreso.asunto = `Solicitud de autorización: ${x.practica} — ${x.beneficiario}`;
+        ej.documentacion.forEach((d) => { if (d.tipo === 'orden') d.origen = 'medico'; });
+      }
+      Object.assign(x, { empresa, ingreso: ej.ingreso, documentacion: ej.documentacion, medicoSolicitante: x.medicoSolicitante || ej.medicoSolicitante });
+      if (!x.practicas) x.practicas = ej.practicas;
+      if (!x.diagnostico) x.diagnostico = ej.diagnostico;
+      const orden = ej.documentacion.find((d) => d.tipo === 'orden');
+      if (observada && observada.includes('Falta diagnóstico')) { x.diagnostico = 'La orden no trae diagnóstico (se pidió al médico)'; if (orden) orden.datos.diagnostico = ''; }
+      if (observada && observada.includes('Falta la cantidad de sesiones') && orden) orden.datos.lineas = orden.datos.lineas.map((l) => l.replace(/ x \d+$/, ''));
+      x.codigo = x.practicas.map((p) => p.codigo).join(', ');
+      const ingreso = { estado: 'pendiente', en: x.solicitadaEn, por: canal === 'mail' ? `Casilla de autorizaciones (${ej.ingreso.remitente})` : canal === 'web' ? 'Portal web' : x.origen === 'mostrador' ? 'Mostrador (en nombre del afiliado)' : x.origen === 'telefono' ? 'Asistente telefónico' : 'App del afiliado' };
+      const reqInt = x.area !== 'Legales' && intern && intern.requiereInternacion(x);
+      if (derivada || (reqInt && x.estado === 'pendiente')) {
+        // Los derivados siguen su circuito (Internaciones); los de internación sin tomar esperan que alguien los derive
+        x.historial = [ingreso].concat((x.historial || []).slice(1));
+        return;
+      }
+      const yo = x._auditora != null ? AUD[x._auditora] : AUD[(turno++ + ent(0, 1)) % 2];
+      const tomaMax = Math.max(Date.parse(x.solicitadaEn) + 60000, ahora - 2 * 60000);
+      if (x.estado === 'pendiente') { x.historial = [ingreso]; return; }
+      let tomadaEn = mas(x.solicitadaEn, ent(6, 95));
+      if (Date.parse(tomadaEn) > tomaMax) tomadaEn = iso(tomaMax);
+      const toma = { estado: 'pendiente', en: tomadaEn, por: yo.nombre, porId: yo.id, accion: 'toma', nota: `En atención por ${yo.nombre}.` };
+      if (x.estado === 'en_auditoria') {
+        let derivadaEn = mas(tomadaEn, ent(8, 50));
+        if (Date.parse(derivadaEn) > ahora - 60000) derivadaEn = iso(Math.max(Date.parse(tomadaEn) + 30000, ahora - 60000));
+        const nota = reqInt ? 'Requiere cirugía: el Médico Auditor revisa la indicación antes de derivarla a Internaciones y cirugías.' : pick(NOTAS_MEDICO);
+        Object.assign(x, { toma: { porId: yo.id, por: yo.nombre, en: tomadaEn }, auditoriaMedica: { derivadaEn, por: yo.nombre, porId: yo.id, nota } });
+        x.historial = [ingreso, toma, { estado: 'en_auditoria', en: derivadaEn, por: yo.nombre, porId: yo.id, tomadaEn, decision: 'auditoria_medica', accion: 'deriva_medico', motivo: nota, nota: 'Necesita el visto bueno del Médico Auditor.' }];
+        return;
+      }
+      if (reqInt && ['aprobada', 'rechazada'].includes(x.estado)) {
+        let derivadaEn = mas(tomadaEn, ent(5, 40));
+        let fin = x.resueltaEn || mas(derivadaEn, ent(600, 2800));
+        if (Date.parse(fin) <= Date.parse(derivadaEn) + 30 * 60000) fin = mas(derivadaEn, ent(240, 1400));
+        if (Date.parse(fin) > ahora - 60000) { fin = iso(ahora - 60000); if (Date.parse(derivadaEn) >= Date.parse(fin)) derivadaEn = iso(Math.max(Date.parse(tomadaEn) + 30000, Date.parse(fin) - 60000)); }
+        const aprobada = x.estado === 'aprobada';
+        Object.assign(x, { area: 'Internaciones', resueltaEn: fin, toma: null });
+        x.historial = [ingreso, toma,
+          { estado: 'pendiente', en: derivadaEn, por: yo.nombre, porId: yo.id, accion: 'deriva_int', nota: 'Requiere internación o cirugía: derivada a Internaciones y cirugías.' },
+          { estado: x.estado, en: fin, por: 'Internaciones y cirugías', nota: aprobada ? 'Cirugía programada con el prestador: autorización aprobada.' : `Rechazada: ${x.observacion || 'no corresponde la cobertura.'}` }];
+        return;
+      }
+      // Resueltos y observados: la resolución queda después de la toma (y nunca en el futuro)
+      let resueltaEn = x.resueltaEn || x.observadaEn || mas(tomadaEn, ent(20, 240));
+      if (Date.parse(resueltaEn) <= Date.parse(tomadaEn) + 5 * 60000) resueltaEn = mas(tomadaEn, ent(12, 180));
+      if (Date.parse(resueltaEn) > ahora - 60000) resueltaEn = iso(Math.max(Date.parse(tomadaEn) + 60000, ahora - 60000));
+      const envio = M.envioPorCanal(x, resueltaEn);
+      const paso = { en: resueltaEn, por: yo.nombre, porId: yo.id, tomadaEn };
+      if (x.estado === 'observada') {
+        x.observacion = `Pedido observado: ${observada.join(' · ')}.`;
+        Object.assign(x, { pedidos: observada, observadaEn: resueltaEn, resueltaEn: null, vence: null, aviso: envio, toma: { porId: yo.id, por: yo.nombre, en: tomadaEn } });
+        x.historial = [ingreso, toma, Object.assign({ estado: 'observada', decision: 'observar', accion: 'observa', motivo: observada.join(' · '), nota: `${envio.destino}.` }, paso)];
+        return;
+      }
+      if (x.estado === 'aprobada') {
+        const hoyRes = fechas.dia(resueltaEn);
+        const vence = fechas.sumarDias(hoyRes, M.VIGENCIA_BONO_DIAS);
+        const codigo = M.bonoNuevo(db, empresa, hoyRes, rnd);
+        Object.assign(x, {
+          resueltaEn, resolvio: 'humano', vence, observacion: '', pedidos: [], bono: { codigo, vence, emitidoEn: resueltaEn, vigenciaDias: M.VIGENCIA_BONO_DIAS }, aviso: envio,
+          resolucion: { decision: 'autorizar', nombre: 'Autorizada', por: yo.nombre, porId: yo.id, tomadaEn, resueltaEn, motivo: '', bono: codigo, vence, envio, vistoBueno: '' }
+        });
+        x.historial = [ingreso, toma, Object.assign({ estado: 'aprobada', decision: 'autorizar', accion: 'resuelve', nota: `Bono ${codigo} vigente hasta el ${vence.split('-').reverse().join('/')}. ${envio.destino}.` }, paso)];
+        return;
+      }
+      if (x.estado === 'rechazada') {
+        const motivo = RECHAZO[x.observacion] || 'Práctica no cubierta por el PMO ni por el plan';
+        Object.assign(x, {
+          resueltaEn, resolvio: 'humano', motivoRechazo: motivo, observacion: `${motivo}.`, pedidos: [], aviso: envio,
+          resolucion: { decision: 'rechazar', nombre: 'Rechazada', por: yo.nombre, porId: yo.id, tomadaEn, resueltaEn, motivo, detalle: '', envio, bono: null, vence: null }
+        });
+        x.historial = [ingreso, toma, Object.assign({ estado: 'rechazada', decision: 'rechazar', accion: 'resuelve', motivo, nota: `${envio.destino}.` }, paso)];
+      }
+    });
+
+    /* Abiertos: sin tomar, tomados por Sofía y tomados por Camila (la compañera ve el candado) */
+    const ambulatorios = () => db.autorizaciones.filter((x) => x.area !== 'Internaciones' && x.area !== 'Legales' && !(intern && intern.requiereInternacion(x)));
+    const pendientes = ambulatorios().filter((x) => x.estado === 'pendiente' && Date.parse(x.solicitadaEn) < ahora - 20 * 60000).sort((a, b) => String(a.solicitadaEn).localeCompare(String(b.solicitadaEn)));
+    const tomar = (x, yo, min) => {
+      let en = mas(x.solicitadaEn, min);
+      if (Date.parse(en) > ahora - 3 * 60000) en = iso(Math.max(Date.parse(x.solicitadaEn) + 60000, ahora - 3 * 60000));
+      x.toma = { porId: yo.id, por: yo.nombre, en };
+      x.historial = (x.historial || []).concat([{ estado: 'pendiente', en, por: yo.nombre, porId: yo.id, accion: 'toma', nota: `En atención por ${yo.nombre}.` }]);
+    };
+    const marcados = pendientes.filter((x) => x._toma != null);
+    if (marcados.length) marcados.forEach((x) => tomar(x, AUD[x._toma], ent(10, 40)));
+    else { pendientes.slice(0, 2).forEach((x) => tomar(x, AUD[1], ent(10, 40))); pendientes.slice(2, 3).forEach((x) => tomar(x, AUD[0], ent(10, 40))); }
+
+    /* Urgentes abiertas: al menos dos */
+    const abiertos = ambulatorios().filter((x) => M.ABIERTAS.includes(x.estado));
+    const urgentes = abiertos.filter((x) => x.urgente).length;
+    abiertos.filter((x) => !x.urgente && !x.toma && x.estado === 'pendiente').slice(0, Math.max(0, 2 - urgentes)).forEach((x) => { x.urgente = true; });
+
+    /* Canal: que cada bandeja abierta muestre App, Mail y Web */
+    ['pendiente', 'observada', 'en_auditoria'].forEach((estado) => {
+      const l = abiertos.filter((x) => x.estado === estado && x.origen !== 'prestador');
+      ['mail', 'web'].forEach((c, k) => {
+        if (l.some((x) => M.canalDe(x) === c) || !l[k + 1]) return;
+        const x = l[k + 1];
+        const a = afiliado(x);
+        const email = (a && a.email) || 'afiliado@correo-demo.com.ar';
+        const empresa = x.empresa;
+        x.ingreso = c === 'mail'
+          ? { canal: 'mail', casilla: M.CASILLAS_DEMO[empresa] || M.CASILLAS_DEMO.care, remitente: email, asunto: `Pedido de autorización: ${x.practica} — ${x.beneficiario}`, adjuntos: (x.documentacion || []).length }
+          : { canal: 'web', portal: M.PORTALES_DEMO[empresa] || M.PORTALES_DEMO.care, email, formulario: 'Formulario «Pedir una autorización»' };
+        if (x.historial && x.historial[0]) x.historial[0].por = c === 'mail' ? `Casilla de autorizaciones (${email})` : 'Portal web';
+        if (x.aviso) x.aviso = M.envioPorCanal(x, x.aviso.en);
+      });
+    });
+
+    /* Topes de kinesiología: un consumo previo dentro del tope y otro que se pasa */
+    const anio = String(hoy).slice(0, 4);
+    const enElAnio = (dias) => { const d = fechas.sumarDias(hoy, -dias); return d.slice(0, 4) === anio ? d : `${anio}-01-01`; };
+    const antesDeAhora = (dia, hhmm, margen) => iso(Math.min(Date.parse(`${dia}T${hhmm}:00.000Z`), ahora - margen * 60000));
+    let n = db.autorizaciones.reduce((mx, x) => Math.max(mx, Number(String(x.numero || '').replace(/\D/g, '')) || 0), 0);
+    const kinePrevia = (x, sesiones, dias, yo) => {
+      const resueltaDia = enElAnio(dias);
+      const solicitadaEn = antesDeAhora(resueltaDia, '12:20', 90);
+      const tomadaEn = antesDeAhora(resueltaDia, '13:05', 60);
+      const resueltaEn = antesDeAhora(resueltaDia, '13:40', 30);
+      const vence = fechas.sumarDias(resueltaDia, M.VIGENCIA_BONO_DIAS);
+      const empresa = x.empresa || 'care';
+      const codigo = M.bonoNuevo(db, empresa, resueltaDia, rnd);
+      const prev = {
+        id: id('aut'), numero: `AUT-${String(++n).padStart(6, '0')}`, afiliadoId: x.afiliadoId, miembroId: x.miembroId, beneficiario: x.beneficiario,
+        practica: `Kinesiología (${sesiones} sesiones)`, codigo: '250110', practicas: [{ codigo: '250110', nombre: 'Kinesiología · sesión de rehabilitación', cantidad: sesiones }],
+        prestadorId: x.prestadorId || null, origen: 'app', urgente: false, estado: 'aprobada', solicitadaEn, resueltaEn, vence, observacion: '', observacionAfiliado: '', adjuntos: [], empresa,
+        medicoSolicitante: x.medicoSolicitante, diagnostico: 'Lumbalgia mecánica (M54.5)', creadoEn: solicitadaEn
+      };
+      const ej = M.datosEjemplo({ caso: CASOS['Kinesiología (10 sesiones)'], canal: 'app', empresa, paciente: x.beneficiario, dni: '', cobertura: prest.nombreEmpresa(empresa), fecha: resueltaDia, rnd });
+      prev.ingreso = ej.ingreso;
+      prev.documentacion = ej.documentacion;
+      const envio = M.envioPorCanal(prev, resueltaEn);
+      Object.assign(prev, {
+        resolvio: 'humano', bono: { codigo, vence, emitidoEn: resueltaEn, vigenciaDias: M.VIGENCIA_BONO_DIAS }, aviso: envio,
+        resolucion: { decision: 'autorizar', nombre: 'Autorizada', por: yo.nombre, porId: yo.id, tomadaEn, resueltaEn, motivo: '', bono: codigo, vence, envio, vistoBueno: '' },
+        historial: [{ estado: 'pendiente', en: solicitadaEn, por: 'App del afiliado' }, { estado: 'pendiente', en: tomadaEn, por: yo.nombre, porId: yo.id, accion: 'toma', nota: `En atención por ${yo.nombre}.` },
+          { estado: 'aprobada', en: resueltaEn, por: yo.nombre, porId: yo.id, tomadaEn, decision: 'autorizar', accion: 'resuelve', nota: `Bono ${codigo} vigente hasta el ${vence.split('-').reverse().join('/')}. ${envio.destino}.` }]
+      });
+      db.autorizaciones.push(prev);
+    };
+    const kineAbiertas = ambulatorios().filter((x) => M.ABIERTAS.includes(x.estado) && /kinesi/i.test(x.practica));
+    const completar = (x, usadas, dias, yo) => { const c = M.consumo(db, x, hoy); const falta = usadas - (c ? c.usadas : 0); if (falta > 0) kinePrevia(x, falta, dias, yo); };
+    const joaquin = kineAbiertas.find((x) => /Joaquín Ponce/.test(x.beneficiario)) || kineAbiertas[0];
+    if (joaquin) completar(joaquin, 10, 40, AUD[0]);
+    const otra = kineAbiertas.find((x) => x !== joaquin && x.miembroId !== (joaquin && joaquin.miembroId) && (M.consumo(db, x, hoy) || { usadas: 0 }).usadas <= 20);
+    if (otra) completar(otra, 20, 75, AUD[1]);
+    db.autorizaciones.forEach((x) => { delete x._canal; delete x._toma; delete x._auditora; });
   }
 
   /* ---------- Comparador entre empresas: lo que cada empresa negoció aparte con prestadores compartidos ----------

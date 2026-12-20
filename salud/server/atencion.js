@@ -21,10 +21,13 @@
      GET  /api/atencion/tele/:id/historia              registros y consultas previas (solo quien atiende y con consentimiento)
      POST /api/atencion/tele/:id/finalizar · /ausente
      POST /api/atencion/autorizaciones/:id/leer        Auditoría vuelve a leer la orden con IA (no resuelve sola)
-   Órdenes médicas (también manuscritas): al recibir la foto, la autorización queda
-   «leyendo»; Claude la pasa a texto en segundo plano (server/agente.js · leerOrden)
-   y js/core/ordenes.js arma el semáforo: verde se aprueba, rojo se rechaza (solo
-   causas ciertas), amarillo va a la consola de auditoría con lo que no se pudo leer.
+   Órdenes médicas (también manuscritas): los pedidos los toman y resuelven las
+   auditoras en la Mesa de entradas (server/mesa-autorizaciones.js). Solo si Dirección
+   activa la Auditoría IA (config.autorizaciones.auditoriaIA, desactivada por defecto),
+   al recibir la foto la autorización queda «leyendo»; Claude la pasa a texto en
+   segundo plano (server/agente.js · leerOrden) y js/core/ordenes.js arma el semáforo:
+   verde se aprueba, rojo se rechaza (solo causas ciertas), amarillo va a la consola.
+   La App recibe el pedido sin los datos internos de la Mesa (MA.paraAfiliado).
    Video: LiveKit (token JWT propio, LIVEKIT_URL/API_KEY/API_SECRET). Sin configurar, la sala es de demostración.
    ========================================================================== */
 'use strict';
@@ -36,6 +39,8 @@ const C = require('../js/core/credenciales.js');
 const O = require('../js/core/ordenes.js');
 // Padrón General: una credencial suspendida por documentación o dada de baja no habilita prestaciones
 const CA = require('../js/core/credenciales-alta.js');
+// Mesa de entradas: la Auditoría IA (lectura automática de la orden) está desactivada salvo que Dirección la active
+const MA = require('../js/core/mesa-autorizaciones.js');
 const { fechas } = require('../js/core/calculos.js');
 
 /**
@@ -104,7 +109,8 @@ function crearAtencion(o) {
     if (!TIPOS_ORDEN.includes(tipo)) throw Object.assign(new Error('Subí la orden como foto (JPG, PNG, WEBP) o PDF.'), { status: 400 });
     const doc = o.guardarArchivo(buf, { entidad: 'autorizacion', entidadId: aut.id, nombre: String(orden.nombre || 'orden-medica').slice(0, 120), tipo, categoria: 'Orden médica', subidoPor: quien ? quien.usuario : 'App del afiliado' });
     aut.adjuntos = (aut.adjuntos || []).concat([doc.id]);
-    aut.lectura = O.lecturaEstado('leyendo');
+    // Con la Auditoría IA desactivada (lo habitual), la orden queda adjunta para las auditoras de la Mesa de entradas
+    if (MA.iaActiva(o.db())) aut.lectura = O.lecturaEstado('leyendo');
     return doc;
   }
   /**
@@ -159,7 +165,7 @@ function crearAtencion(o) {
         titular: { nombre: `${a.nombre} ${a.apellido}`, numero: a.numero, plan: (L('planes').find((p) => p.id === a.planId) || {}).nombre || '' },
         pacientes: A.pacientes(db, a, hoy), consentimiento: A.consentimiento(a), textosConsentimiento: A.CONSENTIMIENTO_TEXTO,
         credenciales: C.tarjetas(db, a, hoy).map((t) => ({ nombre: t.nombre, estado: t.estado, vencimiento: t.vencimiento })),
-        autorizaciones: A.autorizacionesDe(db, a.id).slice(0, 5),
+        autorizaciones: A.autorizacionesDe(db, a.id).slice(0, 5).map(MA.paraAfiliado),
         consultas: activa.map((c) => consultaVista(c, a)),
         legal: e.nivel === 'ninguno' ? null : { nivel: e.nivel, mensaje: 'Tu caso está siendo atendido por el área de Legales. Tus trámites se derivan directamente a ese equipo.' },
         triage: { motivos: A.MOTIVOS, alarmas: { humano: A.ALARMAS.humano.map((x) => ({ id: x.id, texto: x.texto })), mascota: A.ALARMAS.mascota.map((x) => ({ id: x.id, texto: x.texto })) } }
@@ -168,7 +174,7 @@ function crearAtencion(o) {
     if (r === 'cartilla' && req.method === 'GET') {
       return json(res, 200, A.cartilla(db, { consulta: url.searchParams.get('q') || '', zona: url.searchParams.get('zona') || '', plan: (L('planes').find((p) => p.id === a.planId) || {}).nombre || '', limite: 20 }));
     }
-    if (r === 'autorizaciones' && req.method === 'GET') return json(res, 200, { autorizaciones: A.autorizacionesDe(db, a.id) });
+    if (r === 'autorizaciones' && req.method === 'GET') return json(res, 200, { autorizaciones: A.autorizacionesDe(db, a.id).map(MA.paraAfiliado) });
     if (r === 'autorizaciones' && req.method === 'POST') {
       if (o.limitado(`app-aut:${a.id}`, 20, 24 * 3600000)) return fail(res, 429, 'Pediste muchas autorizaciones hoy.');
       const b = await readJsonBody(req, 15 * 1024 * 1024);
@@ -190,7 +196,7 @@ function crearAtencion(o) {
       L('autorizaciones').push(aut);
       o.guardar();
       o.registrar(quien, 'autorización pedida', { coleccion: 'autorizaciones', id: aut.id, registro: `${aut.numero} · ${aut.practica}${aut.area ? ' · derivada a Legales' : ''}` });
-      json(res, 201, { autorizacion: aut, derivadaLegales: !!aut.area });
+      json(res, 201, { autorizacion: MA.paraAfiliado(aut), derivadaLegales: !!aut.area });
       if (aut.lectura) leerDespues(aut.id, { resolver: true });
       return undefined;
     }
@@ -209,8 +215,8 @@ function crearAtencion(o) {
       Object.assign(aut, { estado: 'pendiente', observacion: '', pedidos: [] });
       o.guardar();
       o.registrar(quien, 'orden médica nueva', { coleccion: 'autorizaciones', id: aut.id, registro: aut.numero });
-      json(res, 200, { autorizacion: aut });
-      leerDespues(aut.id, { resolver: true });
+      json(res, 200, { autorizacion: MA.paraAfiliado(aut) });
+      if (aut.lectura && aut.lectura.estado === 'leyendo') leerDespues(aut.id, { resolver: true });
       return undefined;
     }
     if (r === 'consentimiento' && req.method === 'POST') {
@@ -292,6 +298,7 @@ function crearAtencion(o) {
     const rl = ruta.match(/^autorizaciones\/([\w-]+)\/leer$/);
     if (rl && req.method === 'POST') {
       if (!p.autorizacionesEscribe) return fail(res, 403, 'Solo Auditoría prestacional puede volver a leer una orden.');
+      if (!MA.iaActiva(o.db())) return fail(res, 409, 'La Auditoría IA está desactivada: los pedidos los resuelven las auditoras desde la Mesa de entradas.');
       const aut = L('autorizaciones').find((x) => x.id === rl[1]);
       if (!aut) return fail(res, 404, 'No existe esa autorización.');
       if (!(aut.adjuntos || []).length) return fail(res, 400, 'La autorización no tiene la orden adjunta.');

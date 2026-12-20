@@ -235,7 +235,8 @@
       modulos: ['prestacional'],
       escritura: true,
       configuracion: false,
-      prestacional: { ve: ['autorizaciones'], opera: ['autorizaciones'] },
+      // Con el directorio de prestadores (nombre, tipo, zona y empresas) para ver el prestador elegido, sin contratos ni valores
+      prestacional: { ve: ['autorizaciones'], opera: ['autorizaciones'], directorio: true },
       inicio: 'autorizaciones',
       menu: [
         { titulo: 'Autorizaciones (ambulatorio)', items: ['autorizaciones'] },

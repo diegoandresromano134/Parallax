@@ -85,7 +85,8 @@
     if (!TIPOS_IMAGEN.concat(['application/pdf']).includes(file.type)) throw new Error('Subí la orden como foto (JPG, PNG, WEBP) o PDF.');
     const doc = await datos.subirArchivo(file, { entidad: 'autorizacion', entidadId: aut.id, categoria: 'Orden médica' });
     aut.adjuntos = (aut.adjuntos || []).concat([doc.id]);
-    aut.lectura = O.lecturaEstado('leyendo');
+    // Con la Auditoría IA desactivada (lo habitual), la orden queda adjunta para las auditoras de la Mesa de entradas
+    if (iaActiva()) aut.lectura = O.lecturaEstado('leyendo');
     return doc;
   }
   /**
@@ -116,6 +117,10 @@
     datos.refrescar();
   }
   const leerDespues = (autId, file) => { setTimeout(() => { leerOrdenDemo(autId, file).catch(() => {}); }, 900); };
+  /** ¿Está activada la Auditoría IA? (Desactivada por defecto: config.autorizaciones.auditoriaIA.) */
+  function iaActiva() { return !!(SALUD.mesaAut && SALUD.mesaAut.iaActiva(db())); }
+  /** Lo que ve el afiliado de su pedido (sin los datos internos de la Mesa de entradas). */
+  const paraAfiliado = (x) => (SALUD.mesaAut ? SALUD.mesaAut.paraAfiliado(x) : x);
   const appDemo = (id) => ({
     async inicio() {
       reacomodarFila();
@@ -125,14 +130,14 @@
       return {
         titular: { nombre: `${a.nombre} ${a.apellido}`, numero: a.numero, plan: plan(a) }, pacientes: A.pacientes(d, a, hoy()), consentimiento: A.consentimiento(a), textosConsentimiento: A.CONSENTIMIENTO_TEXTO,
         credenciales: C.tarjetas(d, a, hoy()).map((t) => ({ nombre: t.nombre, estado: t.estado, vencimiento: t.vencimiento })),
-        autorizaciones: A.autorizacionesDe(d, a.id).slice(0, 5),
+        autorizaciones: A.autorizacionesDe(d, a.id).slice(0, 5).map(paraAfiliado),
         consultas: L('consultasTele').filter((c) => c.afiliadoId === a.id && ['en_espera', 'en_curso', 'programada'].includes(c.estado)).map(conPos),
         legal: e.nivel === 'ninguno' ? null : { nivel: e.nivel, mensaje: 'Tu caso está siendo atendido por el área de Legales. Tus trámites se derivan directamente a ese equipo.' },
         triage: { motivos: A.MOTIVOS, alarmas: { humano: A.ALARMAS.humano.map((x) => ({ id: x.id, texto: x.texto })), mascota: A.ALARMAS.mascota.map((x) => ({ id: x.id, texto: x.texto })) } }
       };
     },
     async cartilla(q, zona) { return A.cartilla(db(), { consulta: q, zona, plan: plan(titular(id)), limite: 20 }); },
-    async autorizaciones() { return { autorizaciones: A.autorizacionesDe(db(), id) }; },
+    async autorizaciones() { return { autorizaciones: A.autorizacionesDe(db(), id).map(paraAfiliado) }; },
     async pedirAutorizacion(b) {
       const a = titular(id);
       const d = db();
@@ -149,8 +154,8 @@
       }
       L('autorizaciones').push(aut);
       datos.refrescar();
-      if (file) leerDespues(aut.id, file);
-      return { autorizacion: aut, derivadaLegales: !!aut.area };
+      if (file && aut.lectura) leerDespues(aut.id, file);
+      return { autorizacion: paraAfiliado(aut), derivadaLegales: !!aut.area };
     },
     async nuevaFoto(aid, b) {
       const aut = L('autorizaciones').find((x) => x.id === aid && x.afiliadoId === id);
@@ -161,8 +166,8 @@
       if (aut.estado !== 'pendiente') aut.historial = (aut.historial || []).concat([{ estado: 'pendiente', en: new Date().toISOString(), por: 'Foto nueva desde la App' }]);
       Object.assign(aut, { estado: 'pendiente', observacion: '', pedidos: [] });
       datos.refrescar();
-      leerDespues(aut.id, b.ordenArchivo);
-      return { autorizacion: aut };
+      if (aut.lectura && aut.lectura.estado === 'leyendo') leerDespues(aut.id, b.ordenArchivo);
+      return { autorizacion: paraAfiliado(aut) };
     },
     async consentir(b) { const c = A.consentir(titular(id), b, o()); datos.refrescar(); return { consentimiento: c }; },
     async registros() { return { registros: L('registrosSalud').filter((x) => x.afiliadoId === id).sort((x, y) => String(y.fecha).localeCompare(String(x.fecha))), consentimiento: A.consentimiento(titular(id)) }; },
@@ -230,6 +235,7 @@
    */
   async function releerOrden(autId) {
     if (datos.modo === 'servidor') return conRecarga(api(`autorizaciones/${encodeURIComponent(autId)}/leer`, { json: {} }));
+    if (!iaActiva()) return fallar('La Auditoría IA está desactivada: los pedidos los resuelven las auditoras desde la Mesa de entradas.');
     const aut = L('autorizaciones').find((x) => x.id === autId);
     const doc = aut && (datos.completa.documentos || []).find((d) => d.id === ((aut.lectura || {}).documentoId || (aut.adjuntos || [])[(aut.adjuntos || []).length - 1]));
     const url = doc && await datos.urlArchivo(doc);

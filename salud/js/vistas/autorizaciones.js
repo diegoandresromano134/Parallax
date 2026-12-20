@@ -3,7 +3,20 @@
    ---------------------------------------------------------------------------
    Dos pestañas:
 
-   1. Auditoría IA (#autorizaciones) · «humano en el medio»
+   1. Mesa de entradas (#autorizaciones, la principal) · operación humana
+      Los pedidos que entran por la App del afiliado, la casilla de
+      autorizaciones (Mail) o el portal web, con su canal en cada fila. Las
+      auditoras toman cada pedido (toma exclusiva: la compañera ve el
+      candado), lo abren completo (afiliado, cobertura, detalle médico,
+      orden y estudios adjuntos) y lo autorizan con bono, lo observan, lo
+      pasan a auditoría médica, lo derivan a Internaciones o lo rechazan.
+      Cada paso queda en el historial con nombre y hora (js/mesa-autorizaciones-ui.js,
+      js/core/mesa-autorizaciones.js, server/mesa-autorizaciones.js).
+
+   2. Auditoría IA (#autorizaciones-ia) · desactivada por defecto
+      Activación futura (config.autorizaciones.auditoriaIA): mientras está
+      apagada, las órdenes no se leen solas y esta pestaña es una vista
+      previa con casos de ejemplo. Cuando se active, funciona así:
       El afiliado sube la foto de la orden o la receta desde la App (también
       manuscrita). Claude la pasa a texto, dato por dato y práctica por
       práctica, con la confianza de cada lectura; lo que no puede leer lo marca
@@ -30,10 +43,6 @@
       tales. Las decisiones se guardan en la autorización y el afiliado las
       ve en la App (con «Subir una foto nueva» si se le pidió).
 
-   2. Mesa de entradas (#autorizaciones-entradas)
-      Todos los pedidos (App, mostrador, prestadores y asistente telefónico),
-      con o sin orden leída. Auditoría los aprueba (con vigencia), los observa
-      o los rechaza; el afiliado ve el estado en la App y por teléfono.
    ========================================================================== */
 (function (root) {
   'use strict';
@@ -203,12 +212,12 @@
     <text x="130" y="794" font-size="28" ${MANO}>${x(o.diagnostico)}</text>
     <text x="700" y="902" font-size="30" text-anchor="end" ${MANO}>${x(o.fecha)}</text>
     ${o.mancha ? '<ellipse cx="689" cy="891" rx="19" ry="16" fill="#1f3a8f" opacity=".62"/><ellipse cx="701" cy="899" rx="7" ry="5" fill="#1f3a8f" opacity=".45"/>' : ''}
-    <path d="M190 1000c18-46 40-50 32-4s26-34 48-14 18 34 42-6 38-12 58 6c12 10 30-8 54-16" fill="none" stroke="#1f3a8f" stroke-width="2.6" stroke-linecap="round"/>
+    ${o.sinFirma ? '' : `<path d="M190 1000c18-46 40-50 32-4s26-34 48-14 18 34 42-6 38-12 58 6c12 10 30-8 54-16" fill="none" stroke="#1f3a8f" stroke-width="2.6" stroke-linecap="round"/>
     <g transform="rotate(${s.giro} ${s.x + 165} ${s.y + 37})" opacity=".72">
       <rect x="${s.x}" y="${s.y}" width="330" height="74" rx="6" fill="none" stroke="#2546a8" stroke-width="2.5"/>
       <text x="${s.x + 165}" y="${s.y + 32}" font-size="19" font-weight="700" text-anchor="middle" font-family="Arial,sans-serif" fill="#2546a8">${x(o.medico)}</text>
       <text x="${s.x + 165}" y="${s.y + 56}" font-size="15" text-anchor="middle" font-family="Arial,sans-serif" fill="#2546a8">${x(o.especialidad)} · ${x(o.matricula)}</text>
-    </g>
+    </g>`}
     <text x="80" y="1050" font-size="13" opacity=".6" ${IMP}>Receta válida por 30 días desde su emisión.</text>
   </g>
   <rect width="800" height="1100" fill="url(#luz)"/>
@@ -543,11 +552,15 @@
     });
   }
 
+  /** ¿Está activada la Auditoría IA? (Desactivada por defecto: los pedidos los resuelven las auditoras en la Mesa.) */
+  const iaActiva = () => !!(SALUD.mesaAut && SALUD.mesaAut.iaActiva({ config: datos.config() }));
   function reales() {
     const todas = datos.all('autorizaciones').filter((x) => x.lectura && x.area !== 'Legales' && x.area !== 'Internaciones');
+    // Con la Auditoría IA apagada, ningún pedido real pasa por la consola: los toma la Mesa de entradas
+    const ia = iaActiva();
     return {
-      pendientes: todas.filter((x) => ABIERTAS_IA.includes(x.estado) && x.lectura.estado !== 'leyendo').map(casoReal),
-      leyendo: todas.filter((x) => ABIERTAS_IA.includes(x.estado) && x.lectura.estado === 'leyendo'),
+      pendientes: ia ? todas.filter((x) => ABIERTAS_IA.includes(x.estado) && x.lectura.estado !== 'leyendo').map(casoReal) : [],
+      leyendo: ia ? todas.filter((x) => ABIERTAS_IA.includes(x.estado) && x.lectura.estado === 'leyendo') : [],
       historial: todas.filter((x) => (['aprobada', 'rechazada'].includes(x.estado) && deHoy(x.resueltaEn)) || (x.estado === 'observada' && deHoy(ultimo(x.historial).en))).map(filaReal)
         .concat(datos.all('autorizaciones').filter((x) => x.lectura && x.area === 'Internaciones' && x.derivada && deHoy(x.derivada.en)).map(filaDerivada))
     };
@@ -1185,76 +1198,11 @@
   }
 
   /* ======================================================================
-     9. Mesa de entradas: todos los pedidos de la App, el mostrador, los
-        prestadores y el asistente telefónico (colección «autorizaciones»)
+     9. Mesa de entradas: la arma js/mesa-autorizaciones-ui.js (toma exclusiva,
+        detalle completo, canal de ingreso y resolución trazable)
      ====================================================================== */
-  const prestador = (id) => { const p = id && datos.get('prestadores', id); return p ? p.nombreFantasia || p.razonSocial : ''; };
-  const badgeMesa = (x) => { if (x.area === 'Internaciones' && x.derivada && ABIERTAS.includes(x.estado)) return ui.badge('Derivado a Internaciones', 'grad'); const e = A.ESTADOS_AUT[x.estado] || A.ESTADOS_AUT.pendiente; return ui.badge(e.nombre, e.tono); };
-  const derivadaInt = (x) => x.area === 'Internaciones';
-  const ABIERTAS = ['pendiente', 'en_auditoria', 'observada'];
-  const lecturaMesa = (x) => {
-    const l = x.lectura;
-    if (!l) return '';
-    if (l.estado === 'leyendo') return '<span class="sub-line">Leyendo la orden con IA…</span>';
-    const sem = x.semaforo && x.semaforo.color;
-    return `<span class="sub-line">${sem ? `${punto(sem)} ` : ''}${l.estado === 'lista' ? `Orden leída con IA${sem ? ` · semáforo ${sem}` : ''}` : 'Orden sin lectura automática'}${x.resolvio === 'ia' ? ' · resuelta sola' : ''}</span>`;
-  };
-
-  function resolverMesa(x, estadoNuevo) {
-    const cob = coberturaAut(x);
-    if (estadoNuevo === 'aprobada' && bloqueada(cob)) { ui.toast(`No se puede aprobar: la credencial de ${x.beneficiario} está bloqueada en el Padrón General (${cob.texto}).`, 'warn'); return null; }
-    const titulos = { en_auditoria: 'Pasar a auditoría médica', aprobada: 'Aprobar la autorización', observada: 'Observar: pedir lo que falta', rechazada: 'Rechazar la autorización' };
-    const campos = estadoNuevo === 'aprobada' ? [{ name: 'vence', label: 'Vigente hasta', type: 'date', required: true }] : estadoNuevo === 'en_auditoria' ? [] : [{ name: 'observacion', label: estadoNuevo === 'observada' ? 'Qué falta (lo ve el afiliado)' : 'Motivo (lo ve el afiliado)', type: 'textarea', required: true }];
-    const aplicar = (v = {}) => {
-      const ahora = new Date().toISOString();
-      datos.update('autorizaciones', x.id, { estado: estadoNuevo, vence: estadoNuevo === 'aprobada' ? v.vence : x.vence || null, observacion: v.observacion != null ? v.observacion : estadoNuevo === 'aprobada' ? '' : x.observacion, resueltaEn: ['aprobada', 'rechazada'].includes(estadoNuevo) ? ahora : x.resueltaEn, resolvio: ['aprobada', 'rechazada'].includes(estadoNuevo) ? 'humano' : x.resolvio || null, historial: (x.historial || []).concat([{ estado: estadoNuevo, en: ahora, por: yo() }]) });
-      ui.toast(`${x.numero}: ${A.ESTADOS_AUT[estadoNuevo].nombre.toLowerCase()}.`);
-    };
-    if (!campos.length) return aplicar();
-    return ui.modal({ title: titulos[estadoNuevo], sub: `${esc(x.numero)} · ${esc(x.practica)} · ${esc(x.beneficiario)}`, size: 'narrow', body: ui.form(campos, { vence: fx.sumarDias(h.hoy(), O.VIGENCIA_AUTORIZACION_DIAS) }), onSubmit: (v) => aplicar(v) });
-  }
-
-  function mesaHTML(ctx) {
-    const st = ctx.state;
-    const filtro = st.filtro || 'abiertas';
-    const todas = datos.all('autorizaciones');
-    // Las derivadas a Internaciones y cirugías salen de las bandejas del ambulatorio (quedan en «Derivadas»)
-    const ambulatorio = todas.filter((x) => !derivadaInt(x));
-    const pasa = (x) => (filtro === 'derivadas' ? derivadaInt(x) : filtro === 'todas' ? true : !derivadaInt(x) && (filtro === 'abiertas' ? ABIERTAS.includes(x.estado) : x.estado === filtro));
-    const l = todas.filter((x) => pasa(x) && h.coincide(st.q || '', x.numero, x.practica, x.beneficiario, prestador(x.prestadorId)))
-      .sort((a, b) => (b.urgente ? 1 : 0) - (a.urgente ? 1 : 0) || String(a.solicitadaEn).localeCompare(String(b.solicitadaEn)));
-    const n = (e) => ambulatorio.filter((x) => x.estado === e).length;
-    const aDerivar = ambulatorio.filter((x) => ABIERTAS.includes(x.estado) && x.area !== 'Legales' && requiereInt(x)).length;
-    return `${aDerivar ? `<div class="note mb">${icon('bed', 'i-sm')}<div><strong>${aDerivar === 1 ? '1 pedido requiere' : `${aDerivar} pedidos requieren`} internación o cirugía.</strong> No se autorizan como ambulatorio: derivalos con «Derivar a Internaciones y Cirugías».</div></div>` : ''}<div class="grid grid-kpi">
-        ${ui.kpi({ label: 'Recibidas', value: h.num(n('pendiente')), hint: 'Sin revisar', ic: 'inbox', tone: n('pendiente') ? 'magenta' : '' })}
-        ${ui.kpi({ label: 'En auditoría', value: h.num(n('en_auditoria')), hint: 'Revisión médica', ic: 'stethoscope' })}
-        ${ui.kpi({ label: 'Observadas', value: h.num(n('observada')), hint: 'Esperando documentación', ic: 'alert' })}
-        ${ui.kpi({ label: 'Urgentes abiertas', value: h.num(ambulatorio.filter((x) => x.urgente && ABIERTAS.includes(x.estado)).length), hint: 'Se resuelven en el día', ic: 'siren' })}
-      </div>
-      <div class="toolbar">${h.buscador(st.q || '', 'Buscar N.º, práctica, afiliado o prestador…')}
-        <select class="select sm" data-change="filtro" aria-label="Estado">${[['abiertas', 'Abiertas'], ['pendiente', 'Recibidas'], ['en_auditoria', 'En auditoría'], ['observada', 'Observadas'], ['aprobada', 'Aprobadas'], ['rechazada', 'Rechazadas'], ['derivadas', 'Derivadas a Internaciones'], ['todas', 'Todas']].map(([k, t]) => `<option value="${k}"${filtro === k ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
-      ${ui.table({
-        cols: [
-          { label: 'Pedido', primary: true, cell: (x) => `<strong>${esc(x.practica)}</strong>${x.urgente ? ` ${ui.badge('Urgente', 'magenta')}` : ''}${x.area === 'Legales' ? ` ${ui.badge('Caso en Legales', 'magenta')}` : ''}${!derivadaInt(x) && x.area !== 'Legales' && ABIERTAS.includes(x.estado) && requiereInt(x) ? ` ${ui.badge('Requiere internación o cirugía', 'magenta', true)}` : ''}<span class="sub-line">${esc(x.numero)} · ${esc(A.ORIGENES_AUT[x.origen] || x.origen)} · ${h.fecha(h.dia(x.solicitadaEn))} (hace ${A.diasDesde(x.solicitadaEn, h.hoy())} días)</span>${lecturaMesa(x)}` },
-          { label: 'Para', cell: (x) => { const cob = coberturaAut(x); return `${esc(x.beneficiario)}${cob ? `<span class="sub-line">${chipCob(cob)}</span>` : ''}`; } },
-          { label: 'Prestador', cell: (x) => esc(prestador(x.prestadorId) || '—') },
-          { label: 'Estado', cell: (x) => `${badgeMesa(x)}${x.observacion ? `<span class="sub-line">${esc(x.observacion)}</span>` : ''}${x.estado === 'aprobada' && x.vence ? `<span class="sub-line">Vigente hasta ${h.fecha(x.vence)}</span>` : ''}` },
-          { label: '', cls: 'num', cell: (x) => {
-            if (derivadaInt(x)) return `<span class="muted small">${icon('bed', 'i-sm')} La sigue Internaciones y cirugías${x.derivada && x.derivada.numero ? ` (${esc(x.derivada.numero)})` : ''}</span>`;
-            const abierta = ABIERTAS.includes(x.estado);
-            const aDerivar = abierta && x.area !== 'Legales' && !!requiereInt(x);
-            const opera = datos.escribe('autorizaciones') && abierta;
-            const consola = x.lectura && x.lectura.estado !== 'leyendo' && ABIERTAS_IA.includes(x.estado) && x.area !== 'Legales' ? `<a class="btn btn-xs" href="#autorizaciones" data-action="ver-consola" data-id="${esc(x.id)}">${icon('scan', 'i-sm')} Consola</a>` : '';
-            const derivarBtn = opera && x.area !== 'Legales' ? `<button class="btn btn-xs${aDerivar ? ' btn-primary' : ' btn-ghost'}" data-action="derivar-mesa" data-id="${esc(x.id)}" title="Lo que requiere internación o cirugía lo gestiona Internaciones y cirugías">${icon('bed', 'i-sm')} ${aDerivar ? 'Derivar a Internaciones y Cirugías' : 'Derivar'}</button>` : '';
-            const aprobar = aDerivar ? '' : bloqueada(coberturaAut(x)) ? `<button class="btn btn-xs btn-primary" disabled title="${esc(`Credencial bloqueada en el Padrón General (${coberturaAut(x).texto}): no se pueden autorizar prestaciones.`)}">Aprobar</button>` : `<button class="btn btn-xs btn-primary" data-action="estado" data-id="${esc(x.id)}" data-e="aprobada">Aprobar</button>`;
-            return `<div class="row nowrap">${consola}${opera ? `${x.estado === 'pendiente' && !aDerivar ? `<button class="btn btn-xs" data-action="estado" data-id="${esc(x.id)}" data-e="en_auditoria">Auditoría</button>` : ''}${derivarBtn}${aprobar}<button class="btn btn-xs" data-action="estado" data-id="${esc(x.id)}" data-e="observada">Observar</button><button class="btn btn-xs btn-ghost" data-action="estado" data-id="${esc(x.id)}" data-e="rechazada">Rechazar</button>` : ''}</div>`;
-          } }
-        ],
-        rows: l.slice(0, 300),
-        empty: 'No hay autorizaciones con ese filtro.',
-        emptyIcon: 'file-check'
-      })}`;
-  }
+  const MESA = () => SALUD.mesaAutUI;
+  const MA = () => SALUD.mesaAut;
 
   /* ======================================================================
      10. Atajos de teclado (solo con la consola abierta y sin escribir)
@@ -1292,15 +1240,20 @@
     accesible: () => datos.veArea('autorizaciones'),
     sinAcceso: 'Las autorizaciones ambulatorias las opera el sector de Autorizaciones. Lo que requiere internación o cirugía lo gestiona Internaciones y cirugías.',
     render(ctx) {
-      const enMesa = ctx.sub === 'entradas';
-      const abiertasMesa = datos.all('autorizaciones').filter((x) => ABIERTAS.includes(x.estado) && !derivadaInt(x)).length;
+      // La Mesa de entradas es la pestaña principal; la Auditoría IA queda segunda (desactivada por defecto)
+      const enMesa = ctx.sub !== 'ia';
+      const abiertasMesa = datos.all('autorizaciones').filter((x) => MA().ABIERTAS.includes(x.estado) && !MA().derivadaInt(x)).length;
+      const ia = iaActiva();
       const cobertura = PUI() ? PUI().tarjetaCobertura(ctx.state, { clave: 'aut', titulo: '¿Tiene cobertura? Buscar por DNI o CUIL/CUIT', ayuda: 'Confirmá la cobertura del paciente antes de emitir la orden. Aparece solo esa persona: el padrón no se lista acá.' }) : '';
-      return `${h.pagina({ titulo: 'Autorizaciones ambulatorias', sub: enMesa ? 'Pedidos de la App, el mostrador, los prestadores y el asistente telefónico. El afiliado sigue el estado en la App y por teléfono.' : 'Órdenes y recetas leídas con IA (también manuscritas): la IA resuelve lo legible y simple, y deriva a una persona lo que no pudo leer o es complejo.' })}
+      return `${h.pagina({ titulo: 'Autorizaciones ambulatorias', sub: enMesa ? 'Mesa de entradas: los pedidos que llegan por la App del afiliado, el mail y la web. Cada auditora toma el pedido, lo revisa completo y lo resuelve; el afiliado recibe la respuesta por el mismo canal.' : 'Órdenes y recetas leídas con IA (también manuscritas): la IA resuelve lo legible y simple, y deriva a una persona lo que no pudo leer o es complejo.' })}
         ${h.avisoDemo()}
         <div class="note mb au-ambulatorio">${icon('info', 'i-sm')}<div><strong>Solo ambulatorio:</strong> laboratorios, consultas de especialistas, radiografías, ecografías, estudios y prácticas sin internación ni cirugía. Lo que requiere internación o cirugía se deriva con «Derivar a Internaciones y Cirugías».</div></div>
         <div class="au-cobertura-top">${cobertura}</div>
-        ${ui.tabs([{ id: '', label: 'Auditoría IA', href: '#autorizaciones', n: estado().pendientes.length || null }, { id: 'entradas', label: 'Mesa de entradas', href: '#autorizaciones-entradas', n: abiertasMesa || null }], enMesa ? 'entradas' : '')}
-        ${enMesa ? mesaHTML(ctx) : consolaHTML(ctx)}`;
+        <nav class="tabs au-solapas" role="tablist">
+          <a class="tab${enMesa ? ' is-active' : ''}" role="tab" aria-selected="${enMesa}" href="#autorizaciones">Mesa de entradas${abiertasMesa ? ` <span class="n">${abiertasMesa}</span>` : ''}</a>
+          <a class="tab${enMesa ? '' : ' is-active'}" role="tab" aria-selected="${!enMesa}" href="#autorizaciones-ia">Auditoría IA${ia ? (estado().pendientes.length ? ` <span class="n">${estado().pendientes.length}</span>` : '') : ' <span class="au-solapa-tag">Desactivada por defecto · Activación futura</span>'}</a>
+        </nav>
+        ${enMesa ? MESA().html(ctx) : `${ia ? '' : `<div class="note mb au-vista-previa">${icon('info', 'i-sm')}<div><strong>Auditoría IA desactivada por defecto (activación futura).</strong> Los pedidos los toman y los resuelven las auditoras en la Mesa de entradas; la IA no lee ni resuelve ninguna orden. Esto es una vista previa: los casos son de ejemplo y no cambian ningún pedido.</div></div>`}${consolaHTML(ctx)}`}`;
     },
 
     /** Después de cada render: visor (zoom y arrastre), foto real y vínculo dato ↔ zona de la foto. */
@@ -1308,7 +1261,9 @@
       const st = ctx.state;
       // Mientras haya órdenes leyéndose en el servidor, se consulta más seguido
       clearTimeout(sondeo);
-      if (datos.modo === 'servidor' && ctx.sub !== 'entradas' && estado().leyendo.length) sondeo = setTimeout(() => datos.sincronizar(), 4000);
+      if (datos.modo === 'servidor' && ctx.sub === 'ia' && estado().leyendo.length) sondeo = setTimeout(() => datos.sincronizar(), 4000);
+      // Mesa de entradas con el servidor: se actualiza seguido para ver lo que toma la compañera
+      else if (datos.modo === 'servidor' && ctx.sub !== 'ia') sondeo = setTimeout(() => datos.sincronizar(), 20000);
       const caso = casoAbierto(st);
       if (caso && caso.docId && urls[caso.docId] === undefined) cargarImagen(ctx, caso);
       const lienzo = document.getElementById('au-lienzo');
@@ -1410,7 +1365,7 @@
         const hs = document.getElementById('au-historial');
         if (hs && el.classList.contains('au-kpi')) hs.scrollIntoView({ block: 'start', behavior: 'smooth' });
       },
-      'ver-consola': (el, e, ctx) => { Object.assign(ctx.state, { casoId: el.dataset.id, visor: null }); ctx.ir('autorizaciones'); },
+      'ver-consola': (el, e, ctx) => { Object.assign(ctx.state, { casoId: el.dataset.id, visor: null }); ctx.ir('autorizaciones-ia'); },
       // Visor
       'zoom-mas': conVisor((st) => zoomEn(st, ZOOM.paso, 0, 0, true)),
       'zoom-menos': conVisor((st) => zoomEn(st, 1 / ZOOM.paso, 0, 0, true)),
@@ -1508,8 +1463,14 @@
       }),
       rechazar: conCaso((caso, ctx) => { if (puedeDecidir()) rechazar(ctx, caso); }),
       'pedir-info': conCaso((caso, ctx) => { if (puedeDecidir()) pedirInfo(ctx, caso); }),
-      // Mesa de entradas
-      estado: (el) => { const x = datos.get('autorizaciones', el.dataset.id); if (x) resolverMesa(x, el.dataset.e); }
+      // Mesa de entradas: tarjetas que filtran, tomar, liberar, abrir el pedido completo, resolver y simular ingreso
+      'mesa-tarjeta': (el, e, ctx) => MESA().acciones['mesa-tarjeta'](el, e, ctx),
+      'mesa-abrir': (el, e, ctx) => MESA().acciones['mesa-abrir'](el, e, ctx),
+      'mesa-resolver': (el, e, ctx) => MESA().acciones['mesa-resolver'](el, e, ctx),
+      'mesa-tomar': (el, e, ctx) => MESA().acciones['mesa-tomar'](el, e, ctx),
+      'mesa-liberar': (el, e, ctx) => MESA().acciones['mesa-liberar'](el, e, ctx),
+      'mesa-reasignar': (el, e, ctx) => MESA().acciones['mesa-reasignar'](el, e, ctx),
+      'mesa-simular': (el, e, ctx) => MESA().acciones['mesa-simular'](el, e, ctx)
     },
 
     cambios: {
@@ -1519,7 +1480,9 @@
         trabajo(ctx.state, caso).controles[el.dataset.i] = el.checked;
         refrescar(ctx.state);
       },
-      filtro: (el, e, ctx) => { ctx.state.filtro = el.value; ctx.render(); }
+      'mesa-filtro': (el, e, ctx) => MESA().cambios['mesa-filtro'](el, e, ctx),
+      'mesa-canal': (el, e, ctx) => MESA().cambios['mesa-canal'](el, e, ctx),
+      'mesa-operador': (el, e, ctx) => MESA().cambios['mesa-operador'](el, e, ctx)
     },
 
     entradas: Object.assign(
@@ -1564,5 +1527,5 @@
      · cargarDatosPendientes() es el único punto a cambiar para sumar otra
        fuente (por ejemplo, órdenes que mandan los prestadores por correo).
      ====================================================================== */
-  SALUD.consolaAutorizaciones = { cargarDatosPendientes, revisar, casoReal };
+  SALUD.consolaAutorizaciones = { cargarDatosPendientes, revisar, casoReal, fotoOrden, derivarMesa };
 })(window);

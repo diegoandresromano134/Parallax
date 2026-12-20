@@ -1,5 +1,7 @@
 # Autorizaciones con lectura de órdenes por IA
 
+> **Desactivada por defecto (activación futura).** Con `config.autorizaciones.auditoriaIA` apagado, el pedido con foto no se lee ni se resuelve solo: entra a la Mesa de entradas y lo resuelve una auditora ([autorizaciones-mesa.md](autorizaciones-mesa.md)). La relectura responde 409 y la consola se ve como vista previa con casos de ejemplo. Lo que sigue describe el circuito con la IA encendida.
+
 Órdenes y recetas médicas (también **escritas a mano**) que el afiliado sube desde la App. La IA las pasa a texto, dato por dato y práctica por práctica, con la confianza de cada lectura. Lo que no puede leer **no lo completa**: lo marca como «no se pudo leer» y el caso va a una persona, que lo ve en la foto original.
 
 ```

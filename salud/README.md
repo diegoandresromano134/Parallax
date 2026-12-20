@@ -57,13 +57,13 @@ Tablero que se adapta al rol: ingresos, egresos, resultado, **siniestralidad**, 
 - **Liquidación de facturas** (ambulatorio e internación): el detalle se sube (IA), se pega desde Excel o se carga a mano; cada prestación se valoriza con el **valor de convenio aprobado vigente a su fecha** y se calculan los débitos (valor superior, sin convenio, sin autorización, duplicados y auditorías). Las internaciones necesitan su auditoría compartida. Al aprobarla, la factura neta de débitos pasa a **Facturas de gastos** para pagarla y entra en el costo prestacional y la siniestralidad.
   - **Cobertura a la fecha de la práctica**, no la del token de hoy: cada línea muestra «Activo el 14/11/2026» en verde o «Baja previa — Debitar» en rojo, según el alta y la baja del padrón. Un botón debita juntas las prácticas sin cobertura.
   - Los débitos y no conformes de Auditoría médica se leen ahí, sin editarlos. Liquidación no edita convenios ni valores.
-- **Autorizaciones · Lectura de órdenes con IA (también escritas a mano).** El afiliado saca una foto de la orden o la receta desde la App (Trámites → Pedir autorización); no hace falta que escriba la práctica. Claude la pasa a texto renglón por renglón, con la confianza de cada dato y de cada práctica. Lo que no puede leer **no lo completa**: lo marca «no se pudo leer» y el caso va a una persona, que lo ve en la foto. El código decide con un **semáforo**:
+- **Autorizaciones · Lectura de órdenes con IA (también escritas a mano) — desactivada por defecto, para una activación futura.** Mientras está apagada, el pedido con foto entra a la Mesa de entradas y lo resuelve una auditora. Encendida: el afiliado saca una foto de la orden o la receta desde la App (Trámites → Pedir autorización); no hace falta que escriba la práctica. Claude la pasa a texto renglón por renglón, con la confianza de cada dato y de cada práctica. Lo que no puede leer **no lo completa**: lo marca «no se pudo leer» y el caso va a una persona, que lo ve en la foto. El código decide con un **semáforo**:
   - **verde**, legible, cubierta, vigente y del paciente correcto: se autoriza sola (vence a los 60 días);
   - **rojo**, solo con causas ciertas (afiliado suspendido o de baja, o todas las prácticas excluidas leídas con seguridad): se rechaza sola;
   - **amarillo**, todo lo demás (partes ilegibles o dudosas, alta complejidad, oncología, DNI que no coincide, orden vencida, foto mala): decide una persona.
 
   Sin IA configurada o si la lectura falla, el caso va a auditoría: nunca se aprueba nada sin lectura. El afiliado ve en la App «esto es lo que entendimos de tu orden» y, si le piden otra foto, la sube desde ahí.
-- **Autorizaciones · Consola de auditoría (humano en el medio).**
+- **Autorizaciones · Consola de auditoría (humano en el medio).** Es la segunda solapa, «Auditoría IA» («Desactivada por defecto · Activación futura»); apagada, se ve como vista previa con casos de ejemplo.
   - Arriba, tres contadores del día: **Autorizadas**, **Pendientes de revisión** y **Rechazadas**, con cuántas resolvió la IA y cuántas auditoría.
   - La **bandeja** lista los amarillos (urgentes primero). Al abrir uno, la consola se parte **50 / 50**:
     - a la izquierda, la **foto original** con zoom (botones, Ctrl + rueda, pellizco, doble clic), arrastre, rotación y las **marcas de dónde leyó la IA**: verde, amarillo si duda y rojo si no pudo leer;
@@ -82,7 +82,13 @@ Tablero que se adapta al rol: ingresos, egresos, resultado, **siniestralidad**, 
   - Cada decisión pasa al **historial del día** con quién la tomó y las **correcciones hechas a la lectura** (la IA leyó «X», quedó «Y»), y se abre solo el próximo caso. Atajos: **A** aprobar, **R** rechazar, **F** pedir foto, **J / K** casos, **+ / −** zoom, **Esc** volver.
   - Con el servidor, la bandeja muestra los pedidos reales. En la demostración se suman casos de ejemplo, entre ellos una orden de laboratorio a mano con un análisis ilegible.
   - Detalle técnico (lectura, semáforo, API y límites): [docs/autorizaciones-ia.md](docs/autorizaciones-ia.md).
-- **Autorizaciones · Mesa de entradas.** Los pedidos reales de la App, el mostrador, los prestadores y el asistente telefónico. Auditoría los pasa a revisión, los **aprueba** (con vigencia), los **observa** (qué falta) o los **rechaza** (con motivo). El afiliado ve el estado en la App y el asistente telefónico lo informa.
+- **Autorizaciones · Mesa de entradas (la solapa principal).** Los pedidos que entran por la **App**, el **Mail** (la casilla de autorizaciones de Care Salud, Celius o MyC) o la **Web** (el portal de cada empresa), con el canal en cada fila y en el filtro.
+  - **Cuatro tarjetas que filtran la tabla:** Recibidas a autorizar, En auditoría, Observadas y Urgentes abiertas (la elegida queda marcada y el desplegable muestra lo mismo).
+  - **Toma exclusiva** entre las dos auditoras de cada empresa: «Tomar pedido» lo deja a su nombre con la hora; la compañera ve el candado «Tomado por …» y no lo puede tomar, autorizar, observar ni rechazar. Lo libera quien lo tomó, o Dirección lo reasigna. Sin tomarlo, no se resuelve.
+  - **Detalle completo** con un clic en la fila o «Abrir pedido»: canal, urgencia, ingreso, afiliado y cobertura (con el papel exacto que le falta), prácticas con código y cantidad, médico y matrícula, diagnóstico, prestador, tope anual («Kinesiología: 10 sesiones usadas de 25 anuales»), los adjuntos con vista ampliada y la línea de tiempo.
+  - **Decisiones:** Autorizar (bono o código con 30 días de vigencia y aviso por el canal de origen), Observar (qué falta, tildado o escrito), Derivar a Auditoría Médica (con nota), Derivar a Internaciones y Cirugías y Rechazar (motivo concreto). Cada paso queda con nombre y apellido, hora de toma, hora de resolución, decisión y motivo; no se borra.
+  - En la demostración: «Operando como» (Sofía Méndez o Camila Rojas) para probar el bloqueo y «Simular ingreso (App / Mail / Web)».
+  - Detalle técnico: [docs/autorizaciones-mesa.md](docs/autorizaciones-mesa.md).
 - **Autorizaciones · Solo ambulatorio.** Laboratorios, consultas de especialistas, radiografías, ecografías y estudios. Arriba, un buscador por **DNI o CUIL/CUIT** confirma la cobertura de esa persona antes de emitir la orden, sin mostrar el padrón. Lo que requiere internación o cirugía no se aprueba ahí: el botón **«Derivar a Internaciones y Cirugías»** lo pasa a ese sector.
 - **Internaciones y cirugías.** El sector que opera con hospitales y sanatorios, separado por empresa: pedidos derivados, cirugías programadas y de urgencia, ingresos por guardia, sanatorio, habitación o UTI, médico tratante, diagnóstico, días autorizados y prórrogas, materiales y prótesis, y egresos. Programar la cirugía o registrar el ingreso deja aprobada la autorización de origen. Tiene su propio buscador de cobertura por DNI o CUIL/CUIT.
 - Detalle técnico (estructura de datos, flujo de la IA, componentes y endpoints): [docs/prestacional-convenios.md](docs/prestacional-convenios.md).
@@ -478,6 +484,7 @@ salud/
   js/core/rrhh.js               Convenios (Sanidad y otros) y plantillas legales
   js/core/prestacional.js       Prestadores: valor vigente, comparativos, valorización, aprobaciones, empresas, zonas y cobertura a la fecha
   js/core/internaciones.js      Internaciones y cirugías: derivación, ingreso, prórrogas, egreso, cobertura puntual y Monitor
+  js/core/mesa-autorizaciones.js Mesa de entradas: canal, toma exclusiva, resolución trazable, bono, topes y validación
   js/core/valores-zona.js       Buscador de valores y consumo por zona: consumo, ranking y ahorro
   js/core/comparador-empresas.js Comparador entre empresas: valores por empresa, brecha, ahorro, renegociaciones y propuesta
   js/core/chat.js               Chat: presencia (verde, amarillo, rojo), permisos y tipos de archivo
@@ -512,8 +519,10 @@ salud/
   js/fichas-servicio.js         Fichas: servidor o demostración (subida con progreso, acciones, normativa)
   js/padron-servicio.js         Importador del padrón: vista previa en el navegador y confirmación (servidor o demostración)
   js/internaciones-servicio.js  Internaciones y cobertura puntual: servidor o demostración
+  js/autorizaciones-servicio.js Mesa de entradas: servidor o demostración («Operando como» y «Simular ingreso»)
   js/prestacional-ui.js         Solapas por empresa y tarjeta de cobertura por DNI o CUIL/CUIT
   js/comparador-ui.js           Comparador entre empresas (IA): tarjetas, filtros, oportunidades, tabla, estado y propuesta
+  js/mesa-autorizaciones-ui.js  Mesa de entradas: tarjetas que filtran, tabla, toma, detalle del pedido y adjuntos
   js/video-ejemplo.js           Video corto de ejemplo para la videollamada del broker (solo en el modo demostración)
   js/firma-afiliado.js          Firma del afiliado: documentos, código, trazo, selfie y constancia
   js/app.js                     Enrutador y armazón
@@ -530,6 +539,7 @@ salud/
   server/fichas.js              Ventas: middleware del embudo, archivos pesados y en espera, lectura con IA, firmas, Clave Fiscal, QR y aprobación
   server/padron.js              Padrón ARCA/SSS: relee el archivo, aplica el lote y lo guarda en el historial
   server/internaciones.js       Internaciones y cirugías: cobertura puntual, derivación desde Autorizaciones y acciones del sector
+  server/mesa-autorizaciones.js Mesa de entradas: tomar, liberar, reasignar y resolver
   server/eventos.js             Eventos y webhooks firmados (outbox con reintentos)
   server/normativa.js           Consulta normativa: búsqueda híbrida y respuesta con citas
   server/pdf.js                 PDF sin dependencias (contrato, DDJJ, formulario con QR)
