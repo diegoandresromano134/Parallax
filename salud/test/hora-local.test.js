@@ -15,6 +15,7 @@ const path = require('path');
 const { fechas, embudo } = require('../js/core/calculos.js');
 const F = require('../js/core/firmas.js');
 const A = require('../js/core/atencion.js');
+const J = require('../js/core/juridico.js');
 const modelo = require('../js/core/modelo.js');
 
 const NOCHE = '2026-12-20T01:55:00.000Z'; // 19/12/2026 22:55 en la Argentina
@@ -65,6 +66,29 @@ test('los contadores del día y del mes usan el día local del instante', () => 
   assert.equal(embudo(crm, '2026-11').ganadasMes, 1);
   assert.equal(embudo(crm, '2026-12').ganadasMes, 0);
   assert.equal(embudo(crm, '2026-11').cicloPromedioDias, 10, 'del 20/11 al 30/11');
+});
+
+test('el expediente que se abre desde una notificación de la noche empieza ese mismo día', () => {
+  let k = 0;
+  const nuevoId = (p) => `${p}_${++k}`;
+  // Cédula que llega por el buzón el 19/12/2026 a las 22:30 de Argentina
+  const n = J.nuevaNotificacion(modelo.baseVacia(), { origen: 'cedula', asunto: 'Cédula de notificación', texto: 'Se intima a contestar dentro del plazo de 5 días.' }, { nuevoId, ahora: '2026-12-20T01:30:00.000Z' });
+  assert.equal(n.plazoRespuesta, '2026-12-24', 'el plazo para responder ya contaba desde el día local');
+  const e = J.expedienteDesde(n, { nuevoId, hoy: '2026-12-21' });
+  assert.equal(e.fechaInicio, '2026-12-19', 'con el día UTC el expediente empezaba el 20');
+  assert.equal(e.plazos[0].fecha, '2026-12-24');
+  assert.equal(e.actuaciones[0].fecha, '2026-12-21', 'la actuación de inicio es del día en que Legales lo abre');
+  const abrir = (recibidaEn) => J.expedienteDesde({ id: 'ntl_x', tipo: 'amparo', origen: 'email', recibidaEn }, { nuevoId, hoy: '2026-12-21' }).fechaInicio;
+  // 23:59 todavía es el 19; a las 00:00 ya es el 20; de día coinciden
+  assert.equal(abrir('2026-12-20T02:59:59.999Z'), '2026-12-19');
+  assert.equal(abrir('2026-12-20T03:00:00.000Z'), '2026-12-20');
+  assert.equal(abrir('2026-12-19T13:00:00.000Z'), '2026-12-19');
+  // Fin de mes y fin de año
+  assert.equal(abrir('2026-12-01T01:30:00.000Z'), '2026-11-30');
+  assert.equal(abrir('2027-01-01T02:30:00.000Z'), '2026-12-31');
+  // Una fecha simple queda igual; sin fecha, el día en que se abre (antes quedaba «undefined»)
+  assert.equal(abrir('2026-12-18'), '2026-12-18');
+  for (const x of [undefined, null, '']) assert.equal(abrir(x), '2026-12-21', String(x));
 });
 
 test('ninguna pantalla recorta la fecha o la hora de un instante guardado', () => {

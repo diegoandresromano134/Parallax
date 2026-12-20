@@ -215,7 +215,7 @@ vuelve a «alerta» o a «ninguno» (se recalcula, no hay que acordarse de destr
 - **Expedientes:** búsqueda por carátula, número, juzgado, afiliado, empleado o prestador.
 - **Buzón:**
   - cada notificación con lo detectado, por qué se identificó y el plazo;
-  - acciones: «Tomarla», «Corregir datos», «Abrir expediente» (con todo precargado), «Vincular a uno existente» y «Archivar»;
+  - acciones: «Tomarla», «Corregir datos», «Abrir expediente» (con todo precargado; la fecha de inicio es el día, en hora local, en que llegó la notificación), «Vincular a uno existente» y «Archivar»;
   - carga manual de cartas documento, que pasan por la misma detección.
 - **Plazos:** vencimientos procesales de expedientes y notificaciones, lo vencido primero.
 - **Detalle del expediente:** partes con enlaces al legajo, las credenciales, el convenio o el legajo del empleado; medida vigente; plazos tildables; actuaciones; notificaciones vinculadas y escritos.

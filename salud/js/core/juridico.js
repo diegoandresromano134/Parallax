@@ -196,7 +196,8 @@
     const t = TIPOS[n.tipo] || TIPOS.otro;
     return {
       // El N.º de la carta documento o de la cédula no es el del expediente: queda en la actuación
-      id: nuevoId('exp'), tipo: n.tipo, caratula: `${t.nombre} · ${n.remitente || n.asunto || ORIGENES[n.origen] || ''}`.replace(/ · $/, ''), numero: '', fuero: '', juzgado: '', estado: 'Iniciado', fechaInicio: String(n.recibidaEn).slice(0, 10) || hoy,
+      // El inicio es el día local en que llegó la notificación (recortar el instante UTC daba el día siguiente entre las 21 y las 24 h)
+      id: nuevoId('exp'), tipo: n.tipo, caratula: `${t.nombre} · ${n.remitente || n.asunto || ORIGENES[n.origen] || ''}`.replace(/ · $/, ''), numero: '', fuero: '', juzgado: '', estado: 'Iniciado', fechaInicio: fechas.dia(n.recibidaEn) || hoy,
       partes: { afiliadoId: n.afiliadoId || null, miembroId: n.miembroId || null, prestadorId: n.prestadorId || null, personalId: n.personalId || null, contraparte: n.remitente || '' },
       objeto: '', medida: { tipo: t.bloquea ? 'bloqueo' : 'alerta', desde: hoy, hasta: '', detalle: t.bloquea ? 'Mantener la cobertura sin cambios hasta nueva orden.' : '' },
       responsable: usuario, montoReclamado: 0, prevision: 'Posible',
