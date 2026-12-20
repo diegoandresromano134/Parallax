@@ -18,7 +18,8 @@
   const esc = h.esc;
   const svc = () => SALUD.vozServicio;
   const TABS = ['probar', 'config'];
-  const fechaHora = (iso) => (iso ? `${h.fecha(String(iso).slice(0, 10))} ${new Date(iso).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Argentina/Buenos_Aires' })}` : '—');
+  const AR = 'America/Argentina/Buenos_Aires';
+  const fechaHora = (iso) => (iso ? `${new Date(iso).toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: AR })} ${new Date(iso).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: AR })}` : '—');
   const dur = (s) => (s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : '—');
   const afiliado = (id) => (id ? datos.all('afiliados').find((a) => a.id === id) : null);
   const nombre = (a) => (a ? `${a.apellido}, ${a.nombre}` : '');

@@ -41,7 +41,7 @@
   const norm = (s) => String(s == null ? '' : s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   const falla = (status, message) => Object.assign(new Error(message), { status });
   const pesos = (n) => `$ ${Math.round(num(n)).toLocaleString('es-AR')}`;
-  const fmt = (iso) => { const p = String(iso || '').slice(0, 10).split('-'); return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : ''; };
+  const fmt = (iso) => { const p = fechas.dia(iso).split('-'); return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : ''; };
   const minuscula = (s) => { const t = String(s || ''); return t.charAt(0).toLowerCase() + t.slice(1); };
   const etiquetaPeriodo = (p) => (/^\d{4}-\d{2}$/.test(String(p || '')) ? fechas.etiqueta(p) : String(p || ''));
 

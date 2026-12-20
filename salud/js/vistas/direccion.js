@@ -85,7 +85,7 @@
     const k = st.clave;
     if (!k) return `<div class="note mb">${icon('lock', 'i-sm')}<div>Consultando tu firma…</div></div>`;
     if (!k.tiene) return `<div class="note mb is-magenta">${icon('lock', 'i-sm')}<div class="grow"><strong>Todavía no creaste tu firma.</strong> Elegí un PIN de firma (al menos 6 caracteres, distinto de tu contraseña) e indicá tu matrícula. Tu clave privada queda cifrada con ese PIN: nadie más puede firmar por vos.</div><button class="btn btn-sm btn-primary" data-action="crear-firma">${icon('plus', 'i-sm')} Crear mi firma</button></div>`;
-    return `<div class="note mb">${icon('check-circle', 'i-sm')}<div class="grow">Tu firma: <strong>${esc(k.nombre)}</strong> · ${esc(k.matricula)} · huella <span class="mono">${esc(k.huella)}</span> · creada el ${h.fecha(String(k.creada).slice(0, 10))}</div><button class="btn btn-xs btn-ghost" data-action="crear-firma">Cambiar PIN</button></div>`;
+    return `<div class="note mb">${icon('check-circle', 'i-sm')}<div class="grow">Tu firma: <strong>${esc(k.nombre)}</strong> · ${esc(k.matricula)} · huella <span class="mono">${esc(k.huella)}</span> · creada el ${h.fecha(h.dia(k.creada))}</div><button class="btn btn-xs btn-ghost" data-action="crear-firma">Cambiar PIN</button></div>`;
   }
 
   /* ---------- Revisión del documento ---------- */

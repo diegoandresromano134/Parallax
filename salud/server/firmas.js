@@ -22,6 +22,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const F = require('../js/core/firmas.js');
+const { fechas } = require('../js/core/calculos.js');
 const prest = require('../js/core/prestacional.js');
 const modelo = require('../js/core/modelo.js');
 
@@ -161,7 +162,7 @@ function crearFirmas(o) {
     f.historial.push({ evento: 'observado', por: user.usuario, en, detalle: t.slice(0, 200) });
     if (f.tipo === 'liquidacion') {
       const q = L('liquidaciones').find((x) => x.id === f.refId);
-      if (q) Object.assign(q, { estado: 'Observada', observaciones: `Observación de la Dirección médica (${en.slice(0, 10).split('-').reverse().join('/')}): ${t}` });
+      if (q) Object.assign(q, { estado: 'Observada', observaciones: `Observación de la Dirección médica (${fechas.fechaHora(fechas.dia(en))}): ${t}` });
     }
     o.guardar();
     o.registrar(user, 'observación de la Dirección médica', { coleccion: 'firmas', id: f.id, registro: `${f.resumen.contraparte} · ${t.slice(0, 60)}` });

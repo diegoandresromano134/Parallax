@@ -35,7 +35,7 @@
   const puedeOperar = () => (datos.puede('comercial') && datos.rolInfo.escritura && !(datos.rolInfo.lectura || []).includes('comercial')) || SALUD.modelo.operaCredenciales(datos.usuario);
   const badgeEstado = (e) => `<span class="badge cred-badge tono-${(C.ESTADOS[e] || C.ESTADOS.sin_emitir).tono}">${esc(C.etiqueta(e))}</span>`;
   const empresa = () => (datos.config().empresa || {}).nombre || '';
-  const fechaHora = (iso) => (iso ? `${h.fecha(iso.slice(0, 10))} ${iso.slice(11, 16)}` : '—');
+  const fechaHora = (iso) => h.fechaHora(iso);
   const nombreTitular = (a) => (a ? `${a.apellido}, ${a.nombre}` : '—');
   const credPorId = (id) => datos.all('credenciales').find((c) => c.id === id) || null;
   const nombreDeCred = (c) => {
@@ -51,7 +51,7 @@
   /* ---------- Encabezado e indicadores ---------- */
   function kpis(r) {
     const hoy = h.hoy();
-    const val = datos.all('validacionesCredencial').filter((v) => String(v.fecha).slice(0, 10) === hoy);
+    const val = datos.all('validacionesCredencial').filter((v) => h.dia(v.fecha) === hoy);
     return `<div class="grid grid-kpi">
       ${ui.kpi({ label: 'Credenciales activas', value: h.num(r.activas), hint: `${h.num(r.titulares)} titulares en el padrón`, ic: 'id-card' })}
       ${ui.kpi({ label: 'Por vencer', value: h.num(r.porVencer), hint: `En los próximos ${C.config(datos.db).avisoPrevioDias} días`, ic: 'clock', tone: r.porVencer ? 'magenta' : '' })}
@@ -243,7 +243,7 @@
     const porFecha = new Map();
     hechas.forEach((r) => { const k = `${r.fecha}|${r.por}`; if (!porFecha.has(k)) porFecha.set(k, Object.assign({}, r, { n: 0 })); porFecha.get(k).n += 1; });
     const filas = Array.from(porFecha.values()).map((r) => ({ fecha: r.fecha, texto: `Renovada por ${r.por}${r.medio ? ` · ${r.medio}` : ''}`, detalle: `${r.n} ${r.n === 1 ? 'credencial' : 'credenciales'} · antes vencía ${h.fecha(r.vencimientoAnterior)}`, estado: ui.badge('Renovada', 'cyan') }))
-      .concat(sols.filter((s) => s.estado !== 'aprobada').map((s) => ({ fecha: s.creadoEn.slice(0, 10), texto: `Pedido desde ${ORIGEN[s.origen] || s.origen}`, detalle: s.motivoRechazo || '', estado: s.estado === 'pendiente' ? ui.badge('Pendiente', 'magenta') : ui.badge(s.estado === 'rechazada' ? 'Rechazado' : 'Reemplazado', 'outline') })))
+      .concat(sols.filter((s) => s.estado !== 'aprobada').map((s) => ({ fecha: h.dia(s.creadoEn), texto: `Pedido desde ${ORIGEN[s.origen] || s.origen}`, detalle: s.motivoRechazo || '', estado: s.estado === 'pendiente' ? ui.badge('Pendiente', 'magenta') : ui.badge(s.estado === 'rechazada' ? 'Rechazado' : 'Reemplazado', 'outline') })))
       .sort((x, y) => String(y.fecha).localeCompare(String(x.fecha)));
     return ui.table({ cols: [{ label: 'Fecha', cell: (r) => h.fecha(r.fecha) }, { label: 'Detalle', primary: true, cell: (r) => `${esc(r.texto)}<span class="sub-line">${esc(r.detalle)}</span>` }, { label: 'Estado', cell: (r) => r.estado }], rows: filas, empty: 'Sin renovaciones.', emptyIcon: 'history' });
   }
@@ -276,7 +276,7 @@
           { label: 'Titular', primary: true, cell: (x) => linkTitular(x.a) },
           { label: 'Plan', cell: (x) => `${esc(planDe(x.alta))}<span class="sub-line">Ficha ${esc(x.alta.fichaNumero || '—')}</span>` },
           { label: 'Requisitos del plan', cell: (x) => AUI().chipsRequisitos(x.est) },
-          { label: 'Habilitación', cell: (x) => `${AUI().indicador(x.a)}${x.est.activa ? `<span class="sub-line">Activa desde el ${h.fecha(x.alta.activadaEl || String(x.alta.activadaEn).slice(0, 10))}</span>` : ''}` },
+          { label: 'Habilitación', cell: (x) => `${AUI().indicador(x.a)}${x.est.activa ? `<span class="sub-line">Activa desde el ${h.fecha(x.alta.activadaEl || h.dia(x.alta.activadaEn))}</span>` : ''}` },
           { label: '', cls: 'acciones', cell: (x) => (opera() && !x.est.activa && x.est.regla.requisitos.includes('cuota') && !x.alta.cuota && x.a.estado === 'activo' && !(x.est.requisitos.find((r) => r.id === 'cuota') || {}).ok ? `<button class="btn btn-sm btn-primary" data-action="cred-cuota" data-af="${esc(x.a.id)}">${icon('coins', 'i-sm')} Confirmar 1.ª cuota</button>` : `<a class="btn btn-sm btn-ghost" href="#credenciales-${esc(x.a.id)}">${icon('id-card', 'i-sm')} Legajo</a>`) }
         ],
         rows: filas,

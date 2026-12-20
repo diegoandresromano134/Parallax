@@ -148,9 +148,9 @@
       const hoy = h.hoy();
       const emb = calc.embudo(datos.db, h.periodoActual());
       const meta = (datos.config().crm || {}).metaCapitasMes || 0;
-      const capGanadas = util.sum(datos.where('oportunidades', (o) => o.etapa === 'ganado' && o.cerradaEn && calc.fechas.periodo(o.cerradaEn) === h.periodoActual()), (o) => o.capitas || 1);
+      const capGanadas = util.sum(datos.where('oportunidades', (o) => o.etapa === 'ganado' && o.cerradaEn && h.dia(o.cerradaEn).slice(0, 7) === h.periodoActual()), (o) => o.capitas || 1);
       const ops = datos.all('oportunidades').filter((o) => (!st.vendedor || o.vendedorId === st.vendedor) && (!st.origen || o.origen === st.origen) && h.coincide(st.q, o.nombre, o.empresa, o.telefono, o.email, o.notas));
-      const visibles = (etapa) => ops.filter((o) => o.etapa === etapa && (!cerrada(o) || !o.cerradaEn || o.cerradaEn.slice(0, 10) >= calc.fechas.sumarDias(hoy, -45)));
+      const visibles = (etapa) => ops.filter((o) => o.etapa === etapa && (!cerrada(o) || !o.cerradaEn || h.dia(o.cerradaEn) >= calc.fechas.sumarDias(hoy, -45)));
       const puede = datos.escribe('oportunidades');
       const card = (o) => `<button type="button" class="kcard${o.proximaFecha && o.proximaFecha < hoy && !cerrada(o) ? ' is-late' : ''}" data-action="ficha" data-id="${o.id}" draggable="${puede}" data-drag="${o.id}">
           <span class="t">${esc(o.empresa || o.nombre)}</span>
@@ -211,7 +211,7 @@
       editar: (el) => SALUD.forms.oportunidad(el.dataset.id),
       ficha: (el) => ficha(el.dataset.id),
       preguntar: (el) => SALUD.vistas.asistente.preguntar(el.dataset.q),
-      exportar: () => h.csv('oportunidades.csv', [['Contacto', 'Empresa', 'Teléfono', 'Email', 'Origen', 'Etapa', 'Plan', 'Cápitas', 'Valor mensual', 'Asesor', 'Próxima acción', 'Fecha', 'Motivo de pérdida', 'Creada', 'Cerrada']].concat(datos.all('oportunidades').map((o) => [o.nombre, o.empresa || '', o.telefono || '', o.email || '', o.origen || '', etapaNombre(o.etapa), h.nombre.plan(o.planId), o.capitas || 1, h.csvNum(o.valorMensual), h.nombre.persona(o.vendedorId), o.proximaAccion || '', o.proximaFecha ? h.fecha(o.proximaFecha) : '', o.motivoPerdida || '', o.creadoEn ? h.fecha(o.creadoEn.slice(0, 10)) : '', o.cerradaEn ? h.fecha(o.cerradaEn.slice(0, 10)) : ''])))
+      exportar: () => h.csv('oportunidades.csv', [['Contacto', 'Empresa', 'Teléfono', 'Email', 'Origen', 'Etapa', 'Plan', 'Cápitas', 'Valor mensual', 'Asesor', 'Próxima acción', 'Fecha', 'Motivo de pérdida', 'Creada', 'Cerrada']].concat(datos.all('oportunidades').map((o) => [o.nombre, o.empresa || '', o.telefono || '', o.email || '', o.origen || '', etapaNombre(o.etapa), h.nombre.plan(o.planId), o.capitas || 1, h.csvNum(o.valorMensual), h.nombre.persona(o.vendedorId), o.proximaAccion || '', o.proximaFecha ? h.fecha(o.proximaFecha) : '', o.motivoPerdida || '', o.creadoEn ? h.fecha(h.dia(o.creadoEn)) : '', o.cerradaEn ? h.fecha(h.dia(o.cerradaEn)) : ''])))
     },
     cambios: {
       vendedor: (el, e, ctx) => { ctx.state.vendedor = el.value; ctx.render(); },

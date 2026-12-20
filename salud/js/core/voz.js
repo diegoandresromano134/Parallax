@@ -66,8 +66,9 @@
   /* ---------- Cómo se dicen las cosas ---------- */
   const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
   function fechaHablada(iso, hoy) {
-    if (!iso) return '';
-    const [y, m, d] = String(iso).slice(0, 10).split('-').map(Number);
+    const dia = fechas.dia(iso); // un instante guardado en UTC se dice con su día local
+    if (!dia) return '';
+    const [y, m, d] = dia.split('-').map(Number);
     return `${d} de ${MESES[m - 1]}${hoy && String(hoy).slice(0, 4) === String(y) ? '' : ` de ${y}`}`;
   }
   /** «laura.fernandez@gmail.com» → «laura punto fernandez arroba gmail punto com» (la voz lo lee bien). */
@@ -324,8 +325,8 @@ Una o dos frases por turno y de a un dato por vez. Fechas habladas («el 18 de o
   /** Indicadores del registro de llamadas. */
   function resumen(db, hoy = fechas.hoy()) {
     const l = L(db, 'llamadas');
-    const deHoy = l.filter((x) => String(x.inicio).slice(0, 10) === hoy);
-    const ult30 = l.filter((x) => fechas.dias(String(x.inicio).slice(0, 10), hoy) <= 30);
+    const deHoy = l.filter((x) => fechas.dia(x.inicio) === hoy);
+    const ult30 = l.filter((x) => fechas.dias(fechas.dia(x.inicio), hoy) <= 30);
     const pct = (n, d) => (d ? Math.round((n / d) * 100) : 0);
     return {
       hoy: deHoy.length,

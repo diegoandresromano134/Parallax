@@ -66,7 +66,7 @@
   function pantallaCredencial(st, a, tarjetas, solicitud) {
     const vencidas = tarjetas.filter((t) => t.estado === 'vencida');
     const banner = st.offline
-      ? `<div class="app-banner is-offline">${icon('wifi', 'i-sm')} Sin conexión · mostrando la credencial guardada${st.cache ? ` el ${h.fecha(st.cache.guardado.slice(0, 10))} ${st.cache.guardado.slice(11, 16)}` : ''}</div>`
+      ? `<div class="app-banner is-offline">${icon('wifi', 'i-sm')} Sin conexión · mostrando la credencial guardada${st.cache ? ` el ${h.fechaHora(st.cache.guardado)}` : ''}</div>`
       : solicitud && solicitud.estado === 'pendiente' ? `<div class="app-banner">${icon('clock', 'i-sm')} Recibimos tus datos. Te avisamos cuando se reactive la credencial.</div>`
         : solicitud && solicitud.estado === 'rechazada' && vencidas.length ? `<div class="app-banner is-error">${icon('alert', 'i-sm')} No pudimos validar tus datos: ${esc(solicitud.motivoRechazo || '')}<button class="app-btn" data-action="app-renovar">Volver a enviar</button></div>`
           : vencidas.length ? `<div class="app-banner is-error">${icon('alert', 'i-sm')} ${vencidas.length === tarjetas.length ? 'Tu credencial venció.' : `${vencidas.length} ${vencidas.length === 1 ? 'credencial venció' : 'credenciales vencieron'}.`} Actualizá tus datos para reactivarla.<button class="app-btn" data-action="app-renovar">Actualizar mis datos</button></div>` : '';

@@ -109,7 +109,7 @@
     return L(db, 'autorizaciones').filter((x) => x.afiliadoId === afiliadoId).sort((a, b) => String(b.solicitadaEn).localeCompare(String(a.solicitadaEn)));
   }
   /** Días hábiles aproximados desde la solicitud (para «lleva 3 días en auditoría»). */
-  const diasDesde = (iso, hoy) => Math.max(0, fechas.dias(String(iso).slice(0, 10), hoy));
+  const diasDesde = (iso, hoy) => Math.max(0, fechas.dias(fechas.dia(iso), hoy));
   /** Nueva solicitud de autorización (App, mostrador, teléfono). */
   function nuevaAutorizacion(db, { afiliadoId, miembroId, beneficiario, practica, codigo = '', prestadorId = null, origen = 'app', observacionAfiliado = '', adjuntos = [], urgente = false }, { nuevoId, ahora = new Date().toISOString() }) {
     const n = L(db, 'autorizaciones').length + 1;

@@ -292,6 +292,7 @@ Entrá a `http://localhost:3100`. Si no definís `SALUD_ADMIN_PASSWORD`, el serv
 | Variable | Para qué | Por defecto |
 |---|---|---|
 | `PORT` | Puerto | `3100` |
+| `TZ` | Zona horaria del servidor: el «hoy» de vencimientos y plazos, y las fechas de los textos que arma (avisos y nombre del respaldo). Los registros se guardan en UTC; las pantallas muestran la fecha y la hora en la zona de quien las mira, y el PDF firmado de la DDJJ, siempre en hora de Argentina | `America/Argentina/Buenos_Aires` |
 | `SALUD_DATA_DIR` | Carpeta de datos (base, usuarios, archivos, conversaciones, respaldos) | `salud/data` |
 | `SALUD_ADMIN_USER` / `SALUD_ADMIN_PASSWORD` | Usuario de dirección inicial | `admin` / aleatoria |
 | `SALUD_ADMIN_NOMBRE` | Nombre del Administrador Principal (firma los override de Fichas a su nombre) | `Dirección` |

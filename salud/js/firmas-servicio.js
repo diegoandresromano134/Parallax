@@ -134,7 +134,7 @@
       const en = new Date().toISOString();
       Object.assign(f, { estado: 'observada', observacion: { texto: t, por: usuario().usuario, nombre: usuario().nombre, en } });
       f.historial.push({ evento: 'observado', por: usuario().usuario, en, detalle: t.slice(0, 200) });
-      if (f.tipo === 'liquidacion') { const q = L('liquidaciones').find((x) => x.id === f.refId); if (q) Object.assign(q, { estado: 'Observada', observaciones: `Observación de la Dirección médica (${en.slice(0, 10).split('-').reverse().join('/')}): ${t}` }); }
+      if (f.tipo === 'liquidacion') { const q = L('liquidaciones').find((x) => x.id === f.refId); if (q) Object.assign(q, { estado: 'Observada', observaciones: `Observación de la Dirección médica (${SALUD.calculos.fechas.fechaHora(SALUD.calculos.fechas.dia(en))}): ${t}` }); }
       datos.refrescar();
       return { firma: f };
     },
@@ -163,7 +163,7 @@
   /* ---------- Piezas de pantalla compartidas (liquidaciones, compras, bandeja) ---------- */
   const { ui, icon, util } = SALUD;
   const esc = util.esc;
-  const fechaHora = (iso) => (iso ? `${String(iso).slice(0, 10).split('-').reverse().join('/')} ${String(iso).slice(11, 16)}` : '—');
+  const fechaHora = (iso) => SALUD.calculos.fechas.fechaHora(iso) || '—';
   const badge = (estado) => { const e = F.ESTADOS[estado] || F.ESTADOS.sin_enviar; return `<span class="badge cred-badge tono-${e.tono}">${esc(e.etiqueta)}</span>`; };
   /** Recuadro de firma para la ficha de una liquidación o una compra. */
   function recuadro(tipo, refId, { puedeEnviar = false, accionEnviar = 'enviar-firma', accionRetirar = 'retirar-firma' } = {}) {

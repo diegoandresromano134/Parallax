@@ -30,6 +30,12 @@
     pct: (n) => (n == null || !Number.isFinite(n) ? '—' : `${fmtPct.format(n)} %`),
     num: (n) => util.num(n),
     fecha: (s) => util.fmtDate(s),
+    /** Día local (AAAA-MM-DD) de un instante guardado en UTC; una fecha simple queda igual. */
+    dia: (x) => calc.fechas.dia(x),
+    /** Hora local (HH:MM) de un instante guardado. */
+    hora: (x) => calc.fechas.hora(x),
+    /** «19/12/2026 22:55» en la hora local de quien mira; «—» si no hay fecha. */
+    fechaHora: (x) => calc.fechas.fechaHora(x) || '—',
     mes: (p) => calc.fechas.etiqueta(p),
     /** «Nov 26»: corto para ejes y columnas. */
     mesCorto: (p) => { const [y, m] = p.split('-'); const n = calc.fechas.MESES[Number(m) - 1] || ''; return `${n.charAt(0).toUpperCase()}${n.slice(1, 3)} ${y.slice(2)}`; },

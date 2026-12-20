@@ -150,7 +150,7 @@
   function resumen(db, hoy = fechas.hoy()) {
     const fs = L(db, 'firmas');
     const mes = hoy.slice(0, 7);
-    const firmadasMes = fs.filter((f) => f.estado === 'firmada' && String(f.firma && f.firma.firmadoEn).slice(0, 7) === mes);
+    const firmadasMes = fs.filter((f) => f.estado === 'firmada' && fechas.dia(f.firma && f.firma.firmadoEn).slice(0, 7) === mes);
     return {
       pendientes: fs.filter((f) => f.estado === 'pendiente').length,
       montoPendiente: r2(fs.filter((f) => f.estado === 'pendiente').reduce((s, f) => s + num(f.resumen && f.resumen.importe), 0)),
@@ -227,7 +227,7 @@
       porProv.set(k, x);
     });
     // Validaciones de credenciales (identidad del afiliado en el prestador), últimos 30 días
-    const val = L(db, 'validacionesCredencial').filter((v) => String(v.fecha).slice(0, 10) >= fechas.sumarDias(hoy, -30));
+    const val = L(db, 'validacionesCredencial').filter((v) => fechas.dia(v.fecha) >= fechas.sumarDias(hoy, -30));
     return {
       meses: porMes,
       prestadores,

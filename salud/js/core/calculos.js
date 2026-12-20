@@ -33,6 +33,36 @@
 
   const fechas = {
     hoy(d = new Date()) { return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; },
+    /* Los instantes se guardan en UTC («2026-12-20T01:55:00.000Z»). Para mostrarlos o compararlos
+       con «hoy» se usa la hora local: en la Argentina, ese instante es el 19/12/2026 a las 22:55.
+       Recortar el texto (slice) daría el día y la hora de Greenwich, 3 horas adelantados. */
+    /** Date de un instante con hora; null si es una fecha simple («2026-12-19») o no es válido. */
+    instante(x) {
+      if (x instanceof Date) return Number.isNaN(x.getTime()) ? null : x;
+      const s = x == null ? '' : String(x);
+      if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(s)) return null;
+      const d = new Date(s);
+      return Number.isNaN(d.getTime()) ? null : d;
+    },
+    /** Día local (AAAA-MM-DD) de un instante; una fecha simple queda igual; vacío si no es una fecha. */
+    dia(x) {
+      const d = fechas.instante(x);
+      if (d) return fechas.hoy(d);
+      const s = x == null ? '' : String(x);
+      return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : '';
+    },
+    /** Hora local (HH:MM) de un instante; vacío si es una fecha sin hora. */
+    hora(x) {
+      const d = fechas.instante(x);
+      return d ? `${pad(d.getHours())}:${pad(d.getMinutes())}` : '';
+    },
+    /** «19/12/2026 22:55»: fecha y hora locales de un instante (solo la fecha si no tiene hora; vacío si no hay fecha). */
+    fechaHora(x) {
+      const d = fechas.dia(x);
+      if (!d) return '';
+      const hh = fechas.hora(x);
+      return `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}${hh ? ` ${hh}` : ''}`;
+    },
     periodo(f) {
       if (!f) return fechas.periodo(fechas.hoy());
       return typeof f === 'string' ? f.slice(0, 7) : `${f.getFullYear()}-${pad(f.getMonth() + 1)}`;
@@ -631,7 +661,7 @@
       e.capitas += num(o.capitas) || 1;
       e.ponderado = r2(e.ponderado + (num(o.valorMensual) * (o.probabilidad != null ? num(o.probabilidad) : ETAPAS_PROB[o.etapa] || 0)) / 100);
     });
-    const cerradas = ops.filter((o) => o.cerradaEn && fechas.periodo(o.cerradaEn) === periodo);
+    const cerradas = ops.filter((o) => o.cerradaEn && fechas.dia(o.cerradaEn).slice(0, 7) === periodo);
     const ganadas = cerradas.filter((o) => o.etapa === 'ganado');
     const perdidas = cerradas.filter((o) => o.etapa === 'perdido');
     const abiertas = ops.filter((o) => o.etapa !== 'ganado' && o.etapa !== 'perdido');
@@ -640,7 +670,7 @@
       const v = (porVendedor[o.vendedorId || 'sin-asignar'] = porVendedor[o.vendedorId || 'sin-asignar'] || { ganadas: 0, capitas: 0, valorMensual: 0 });
       v.ganadas += 1; v.capitas += num(o.capitas) || 1; v.valorMensual = r2(v.valorMensual + num(o.valorMensual));
     });
-    const ciclos = L(db, 'oportunidades').filter((o) => o.etapa === 'ganado' && o.cerradaEn && o.creadoEn).map((o) => fechas.dias(String(o.creadoEn).slice(0, 10), String(o.cerradaEn).slice(0, 10)));
+    const ciclos = L(db, 'oportunidades').filter((o) => o.etapa === 'ganado' && o.cerradaEn && o.creadoEn).map((o) => fechas.dias(fechas.dia(o.creadoEn), fechas.dia(o.cerradaEn)));
     return {
       etapas,
       abiertas: abiertas.length,

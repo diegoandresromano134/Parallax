@@ -97,8 +97,8 @@
       ${datos.modo === 'servidor' ? ui.table({
         cols: [
           { label: 'Prestador', primary: true, cell: (a) => `${esc(nombre(a.prestadorId))}<span class="sub-line mono">${esc(a.prefijo)}…</span>` },
-          { label: 'Creada', cell: (a) => `${h.fecha(String(a.creadoEn).slice(0, 10))}<span class="sub-line">${esc(a.creadoPor || '')}</span>` },
-          { label: 'Último uso', cell: (a) => (a.ultimoUso ? `${h.fecha(a.ultimoUso.slice(0, 10))} ${a.ultimoUso.slice(11, 16)}` : '<span class="muted">Nunca</span>') },
+          { label: 'Creada', cell: (a) => `${h.fecha(h.dia(a.creadoEn))}<span class="sub-line">${esc(a.creadoPor || '')}</span>` },
+          { label: 'Último uso', cell: (a) => (a.ultimoUso ? h.fechaHora(a.ultimoUso) : '<span class="muted">Nunca</span>') },
           { label: 'Estado', cell: (a) => (a.activo ? ui.badge('Activa', 'cyan') : ui.badge('Revocada', 'outline')) },
           { label: '', cls: 'acciones', cell: (a) => (a.activo ? `<button class="btn btn-sm btn-ghost" data-action="revocar" data-prefijo="${esc(a.prefijo)}">Revocar</button>` : '') }
         ],
@@ -144,7 +144,7 @@
         </div>
         ${h.tarjeta({ titulo: 'Últimas validaciones', ic: 'history', flush: true, cuerpo: ui.table({
           cols: [
-            { label: 'Hora', cell: (v) => `${h.fecha(String(v.fecha).slice(0, 10))} ${String(v.fecha).slice(11, 16)}` },
+            { label: 'Hora', cell: (v) => h.fechaHora(v.fecha) },
             { label: 'Credencial', cell: (v) => `<span class="mono">${esc(v.numero || '—')}</span>` },
             { label: 'Quién', cell: (v) => esc(v.prestadorNombre || v.usuario || '') },
             { label: 'Método', cell: (v) => (v.metodo === 'qr' ? 'QR' : 'Token') },

@@ -28,7 +28,7 @@
   const hoy = () => h.hoy();
   /** Dirección y los usuarios con permiso explícito de Credenciales; el resto, solo lectura. */
   const opera = () => SALUD.modelo.operaCredenciales(datos.usuario);
-  const fechaHora = (iso) => (iso ? `${h.fecha(String(iso).slice(0, 10))} ${String(iso).slice(11, 16)}` : '—');
+  const fechaHora = (iso) => h.fechaHora(iso);
   const nombreTitular = (a) => (a ? `${a.apellido || ''}, ${a.nombre || ''}`.replace(/^, |, $/g, '') : '—');
   const miembroDe = (a, id) => (a ? C.miembros(a).find((m) => m.miembroId === id) || null : null);
   const TONO_BADGE = { verde: 'cyan', ambar: 'amber', rojo: 'magenta', gris: 'outline' };
@@ -75,7 +75,7 @@
   }
   /** Requisitos del plan, uno por renglón (✓ cumplido / reloj pendiente). */
   function listaRequisitos(est) {
-    return `<ul class="cred-req">${est.requisitos.map((r) => `<li class="${r.ok ? 'is-ok' : 'is-falta'}">${icon(r.ok ? 'check-circle' : 'clock', 'i-sm')}<div><strong>${esc(r.nombre)}</strong><span>${r.ok ? esc([r.detalle, r.en ? h.fecha(String(r.en).slice(0, 10)) : '', r.por ? `por ${r.por}` : ''].filter(Boolean).join(' · ')) : esc(r.falta)}</span></div></li>`).join('')}</ul>`;
+    return `<ul class="cred-req">${est.requisitos.map((r) => `<li class="${r.ok ? 'is-ok' : 'is-falta'}">${icon(r.ok ? 'check-circle' : 'clock', 'i-sm')}<div><strong>${esc(r.nombre)}</strong><span>${r.ok ? esc([r.detalle, r.en ? h.fecha(h.dia(r.en)) : '', r.por ? `por ${r.por}` : ''].filter(Boolean).join(' · ')) : esc(r.falta)}</span></div></li>`).join('')}</ul>`;
   }
   /** Requisitos en chips cortos (tabla de altas). */
   const chipsRequisitos = (est) => `<span class="cred-req-chips">${est.requisitos.map((r) => `<span class="${r.ok ? 'is-ok' : 'is-falta'}" title="${esc(r.ok ? r.detalle || r.nombre : r.falta)}">${r.ok ? '✓' : '○'} ${esc(r.nombre)}</span>`).join('')}</span>`;
@@ -161,7 +161,7 @@
     const filas = CA.historialDe(db(), a.id).slice(0, limite);
     return ui.table({
       cols: [
-        { label: 'Fecha y hora', cell: (x) => `${h.fecha(String(x.en).slice(0, 10))}<span class="sub-line mono">${esc(String(x.en).slice(11, 16))}</span>` },
+        { label: 'Fecha y hora', cell: (x) => `${h.fecha(h.dia(x.en))}<span class="sub-line mono">${esc(h.hora(x.en))}</span>` },
         { label: 'Cambio', primary: true, cell: (x) => `${esc(CA.ACCIONES[x.accion] || x.accion)}<span class="sub-line">${esc(x.detalle || '')}</span>` },
         { label: 'Integrante', cell: (x) => esc((miembroDe(a, x.miembroId) || {}).nombre || '—') },
         { label: 'Usuario', cell: (x) => esc(x.por || '—') },
@@ -306,7 +306,7 @@
     const servidor = datos.modo === 'servidor';
     ui.modal({
       title: 'Link del afiliado (vista previa)',
-      sub: `Es lo que ve ${esc(a.nombre)} al abrir el enlace del mail o del WhatsApp: sin usuario ni clave, entra con el DNI del titular (${esc(a.dni || '—')}) y ve solo los papeles que faltan. ${servidor ? `Este enlace vence el ${h.fecha(String(r.vence).slice(0, 10))}.` : 'En la demostración, lo que subas queda cargado en la base de ejemplo.'}`,
+      sub: `Es lo que ve ${esc(a.nombre)} al abrir el enlace del mail o del WhatsApp: sin usuario ni clave, entra con el DNI del titular (${esc(a.dni || '—')}) y ve solo los papeles que faltan. ${servidor ? `Este enlace vence el ${h.fecha(h.dia(r.vence))}.` : 'En la demostración, lo que subas queda cargado en la base de ejemplo.'}`,
       size: 'narrow',
       noFooter: true,
       noAutofocus: true,

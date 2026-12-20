@@ -1014,7 +1014,7 @@ async function handleApi(req, res, url) {
   }
   if (p === 'respaldo' && req.method === 'GET') {
     registrar(user, 'descarga de respaldo');
-    return send(res, 200, JSON.stringify(db), { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="gestion-salud-${new Date().toISOString().slice(0, 10)}.json"` });
+    return send(res, 200, JSON.stringify(db), { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="gestion-salud-${calcFechas.hoy()}.json"` });
   }
 
   return fail(res, 404, 'Ruta no encontrada.');

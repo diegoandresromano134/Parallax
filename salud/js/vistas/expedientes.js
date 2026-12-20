@@ -24,7 +24,7 @@
     prestador: (id) => { const p = id && datos.all('prestadores').find((x) => x.id === id); return p ? p.nombreFantasia || p.razonSocial : ''; },
     personal: (id) => { const p = id && datos.all('personal').find((x) => x.id === id); return p ? `${p.apellido}, ${p.nombre}` : ''; }
   };
-  const fechaHora = (iso) => (iso ? `${h.fecha(String(iso).slice(0, 10))} ${String(iso).slice(11, 16)}` : '—');
+  const fechaHora = (iso) => h.fechaHora(iso);
   const badgePrioridad = (p) => ui.badge(p === 'alta' ? 'Prioridad alta' : p === 'media' ? 'Media' : 'Baja', p === 'alta' ? 'magenta' : 'outline');
   const badgeEstadoNotif = (e) => ui.badge(J.ESTADOS_NOTIF[e] || e, e === 'nueva' ? 'magenta' : e === 'en_curso' ? 'grad' : 'outline');
   const medidaBadge = (e) => (J.medidaVigente(e, h.hoy()) ? ui.badge('Bloqueo · medida cautelar', 'magenta', true) : e.medida && e.medida.tipo === 'alerta' ? ui.badge('Alerta', 'outline') : '');

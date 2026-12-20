@@ -53,6 +53,14 @@ const err = (status, message, extra) => Object.assign(new Error(message), { stat
 const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
 const hoyAR = () => new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
 const fechaAR = (s) => { const d = String(s || hoyAR()).slice(0, 10); return `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`; };
+/** «19/12/2026 22:55»: un instante guardado en UTC, en hora de Argentina (UTC−3, como hoyAR). */
+const fechaHoraAR = (iso) => {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return String(iso || '');
+  const d = new Date(t - 3 * 3600000);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${p(d.getUTCDate())}/${p(d.getUTCMonth() + 1)}/${d.getUTCFullYear()} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
+};
 const fmt$ = (n) => `$ ${Number(n || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 /* ---------- Esquemas de lectura con IA (Vision) por tipo de documento ---------- */
@@ -534,7 +542,7 @@ function crearFichas(o) {
     fr.hashEslabon = V.hashEslabon(fr);
     L('firmasFicha').push(fr);
     // La DDJJ firmada (con sus respuestas, el campo final y la huella del sello) queda en el legajo
-    const pdf = crearPdf({ titulo: 'Declaración jurada de salud · firmada', subtitulo: `${V.unidadDe(f).nombre} · Ficha ${f.numero} · ${fechaAR()}`, bloques: ddjjBloques(f, f.ddjj.afiliado, { firmada: true }).concat([{ kv: [['Firmó', `${t.nombre} ${t.apellido} · DNI ${t.dni}`], ['Aclaración', aclaracion], ['Fecha y hora', fr.firmadoEn], ['IP', evidencia.ip], ['Dispositivo', evidencia.dispositivo.plataforma || evidencia.userAgent.slice(0, 60)], ['Hash del documento', fr.hashDocumento], ['Hash de la evidencia', fr.hashEvidencia], ['Hash del eslabón', fr.hashEslabon]] }]), pie: `Ficha ${f.numero} · sello ${fr.huella}` });
+    const pdf = crearPdf({ titulo: 'Declaración jurada de salud · firmada', subtitulo: `${V.unidadDe(f).nombre} · Ficha ${f.numero} · ${fechaAR()}`, bloques: ddjjBloques(f, f.ddjj.afiliado, { firmada: true }).concat([{ kv: [['Firmó', `${t.nombre} ${t.apellido} · DNI ${t.dni}`], ['Aclaración', aclaracion], ['Fecha y hora', `${fechaHoraAR(fr.firmadoEn)} (hora de Argentina) · ${fr.firmadoEn}`], ['IP', evidencia.ip], ['Dispositivo', evidencia.dispositivo.plataforma || evidencia.userAgent.slice(0, 60)], ['Hash del documento', fr.hashDocumento], ['Hash de la evidencia', fr.hashEvidencia], ['Hash del eslabón', fr.hashEslabon]] }]), pie: `Ficha ${f.numero} · sello ${fr.huella}` });
     guardarGenerado(f, 'ddjj_firmada', `DDJJ de salud ${f.numero} (firmada).pdf`, pdf);
     Object.assign(f.firmaAfiliado, { estado: 'firmada', firmadaEn: ahora(), otp: null, tokenHash: null, hashEslabon: fr.hashEslabon });
     const dif = V.diferenciasDdjj(f);
