@@ -38,7 +38,69 @@
   const AMBITOS = ['Ambulatorio', 'Internación', 'Ambos'];
   const TIPOS_ITEM = ['Consulta', 'Práctica', 'Módulo', 'Día de internación', 'Honorario', 'Gastos', 'Medicamento', 'Material descartable', 'Prótesis', 'Otro'];
   const RESULTADOS_AUDITORIA = ['Conforme', 'Con observaciones', 'No conforme'];
-  const MOTIVOS_DEBITO = ['Valor superior al convenio', 'Práctica sin valor en el convenio', 'Sin autorización previa', 'Prestación duplicada', 'Días de internación no justificados', 'Práctica no realizada o no documentada', 'Débito de auditoría', 'Ajuste manual', 'Otro'];
+  const MOTIVOS_DEBITO = ['Valor superior al convenio', 'Práctica sin valor en el convenio', 'Sin autorización previa', 'Prestación duplicada', 'Días de internación no justificados', 'Práctica no realizada o no documentada', 'Afiliado sin cobertura a la fecha de la práctica', 'Débito de auditoría', 'Ajuste manual', 'Otro'];
+  const MOTIVO_SIN_COBERTURA = 'Afiliado sin cobertura a la fecha de la práctica';
+
+  /* ---------- Empresas y zonas de la red ---------- */
+  /** Las tres empresas del grupo. Un prestador puede atender a una, dos o las tres (sin dato: las tres). */
+  const EMPRESAS = [{ id: 'care', nombre: 'Care Salud' }, { id: 'celius', nombre: 'Celius' }, { id: 'myc', nombre: 'MyC' }];
+  const EMPRESAS_ANTERIORES = { celsius: 'celius', mic: 'myc' };
+  const idEmpresa = (u) => { const k = sinTildes(u).replace(/[^a-z]/g, ''); const x = EMPRESAS_ANTERIORES[k] || k; return EMPRESAS.some((e) => e.id === x) ? x : (k === 'caresalud' ? 'care' : ''); };
+  const nombreEmpresa = (u) => { const e = EMPRESAS.find((x) => x.id === idEmpresa(u)); return e ? e.nombre : ''; };
+  const unidadesDe = (p) => { const u = Array.isArray(p && p.unidades) ? p.unidades.map(idEmpresa).filter(Boolean) : []; return u.length ? Array.from(new Set(u)) : EMPRESAS.map((e) => e.id); };
+  /** Zonas geográficas de la red (Buscador de valores y consumo por zona). */
+  const ZONAS = ['CABA', 'Zona Sur', 'Zona Oeste', 'Zona Norte', 'Interior'];
+  const PARTIDOS_ZONA = {
+    'Zona Sur': ['avellaneda', 'lanus', 'lomas de zamora', 'banfield', 'temperley', 'quilmes', 'bernal', 'berazategui', 'florencio varela', 'almirante brown', 'adrogue', 'burzaco', 'esteban echeverria', 'monte grande', 'ezeiza', 'wilde', 'sarandi', 'gerli', 'remedios de escalada'],
+    'Zona Oeste': ['la matanza', 'san justo', 'ramos mejia', 'moron', 'haedo', 'castelar', 'ituzaingo', 'hurlingham', 'merlo', 'moreno', 'tres de febrero', 'caseros', 'ciudadela', 'gonzalez catan', 'laferrere', 'padua'],
+    'Zona Norte': ['vicente lopez', 'olivos', 'florida', 'munro', 'san isidro', 'martinez', 'beccar', 'acassuso', 'san fernando', 'tigre', 'pacheco', 'general pacheco', 'san martin', 'villa ballester', 'pilar', 'escobar', 'malvinas argentinas', 'jose c. paz', 'san miguel']
+  };
+  /** Zona de un prestador: la cargada (si es una de las cinco) o la que corresponde a su localidad o partido. */
+  function zonaDe(p) {
+    if (!p) return 'Interior';
+    const z = sinTildes(p.zona);
+    const exacta = ZONAS.find((x) => sinTildes(x) === z);
+    if (exacta) return exacta;
+    if (/oeste/.test(z)) return 'Zona Oeste';
+    if (/sur/.test(z)) return 'Zona Sur';
+    if (/norte/.test(z)) return 'Zona Norte';
+    if (/interior/.test(z)) return 'Interior';
+    const lugar = [p.partido, p.localidad].map(sinTildes);
+    const enZona = Object.keys(PARTIDOS_ZONA).find((k) => lugar.some((l) => l && PARTIDOS_ZONA[k].includes(l)));
+    if (enZona) return enZona;
+    const prov = sinTildes(p.provincia || 'CABA');
+    if (!prov || /caba|capital|ciudad aut/.test(prov)) return 'CABA';
+    return 'Interior';
+  }
+
+  /* ---------- Prácticas comparables entre prestadores ---------- */
+  /**
+   * Cada práctica agrupa sus códigos del nomenclador (por prefijo) y toma uno de referencia para comparar el
+   * valor convenido de cada prestador (el mismo código en todos, para que la comparación sea justa).
+   */
+  const PRACTICAS_ZONA = [
+    { id: 'rx', nombre: 'Radiografías', referencia: '32.01.01', referenciaNombre: 'Radiografía de tórax (frente y perfil)', prefijos: ['32.01.'], palabras: ['radiografia', 'radiologia', 'rayos', 'rx', 'placa'] },
+    { id: 'lab', nombre: 'Laboratorios', referencia: '66.01.01', referenciaNombre: 'Hemograma completo', prefijos: ['66.'], palabras: ['laboratorio', 'analisis', 'sangre', 'hemograma', 'bioquimica', 'orina'] },
+    { id: 'eco', nombre: 'Ecografías', referencia: '34.02.01', referenciaNombre: 'Ecografía abdominal', prefijos: ['34.02.'], palabras: ['ecografia', 'eco', 'ultrasonido', 'doppler'] },
+    { id: 'rmn', nombre: 'Resonancias / TAC', referencia: '34.04.01', referenciaNombre: 'Resonancia magnética de rodilla', prefijos: ['34.03.', '34.04.'], palabras: ['resonancia', 'rmn', 'tomografia', 'tac', 'tc'] },
+    { id: 'consulta', nombre: 'Consultas especialistas', referencia: '42.01.01', referenciaNombre: 'Consulta médica en consultorio', prefijos: ['42.01.'], palabras: ['consulta', 'especialista', 'medico', 'consultorio', 'guardia'] },
+    { id: 'kine', nombre: 'Kinesiología', referencia: '25.01.01', referenciaNombre: 'Kinesiología (sesión)', prefijos: ['25.01.'], palabras: ['kinesiologia', 'kinesio', 'rehabilitacion', 'fisioterapia', 'sesion'] },
+    { id: 'mamo', nombre: 'Mamografías', referencia: '36.01.01', referenciaNombre: 'Mamografía bilateral', prefijos: ['36.01.'], palabras: ['mamografia', 'mamas'] },
+    { id: 'ecg', nombre: 'Electrocardiogramas', referencia: '17.01.01', referenciaNombre: 'Electrocardiograma', prefijos: ['17.01.'], palabras: ['electrocardiograma', 'ecg', 'cardiologia'] }
+  ];
+  const practicaZona = (id) => PRACTICAS_ZONA.find((x) => x.id === id) || null;
+  /** Práctica comparable de un código del nomenclador (o null si no es de las que compara el buscador). */
+  function practicaDeCodigo(codigo) {
+    const k = normCodigo(codigo);
+    return PRACTICAS_ZONA.find((x) => x.prefijos.some((pre) => k.startsWith(normCodigo(pre)))) || null;
+  }
+  /** Prácticas que coinciden con un texto (nombre, palabras clave o el código de referencia), sin tildes. */
+  function buscarPracticas(texto) {
+    const t = sinTildes(texto).trim();
+    if (!t) return PRACTICAS_ZONA.slice();
+    const k = normCodigo(texto);
+    return PRACTICAS_ZONA.filter((x) => sinTildes(x.nombre).includes(t) || x.palabras.some((w) => w.startsWith(t) || t.startsWith(w)) || sinTildes(x.referenciaNombre).includes(t) || (k.length >= 2 && /^\d/.test(k) && x.prefijos.some((pre) => k.startsWith(normCodigo(pre)) || normCodigo(pre).startsWith(k))));
+  }
 
   /** Lista de un catálogo: la base más lo agregado, sin lo quitado. */
   function catalogo(db, id, base) {
@@ -169,7 +231,13 @@
   function consumoPorCodigo(db, prestadorId, meses = 6, hoy = fechas.hoy()) {
     const desde = fechas.sumarMeses(fechas.periodo(hoy), -meses);
     const out = {};
-    L(db, 'liquidaciones').filter((q) => q.prestadorId === prestadorId && q.periodo >= desde).forEach((q) => (q.lineas || []).forEach((l) => { const k = normCodigo(l.codigo); out[k] = (out[k] || 0) + (num(l.cantidad) || 1); }));
+    if (Array.isArray(db && db.liquidaciones)) {
+      L(db, 'liquidaciones').filter((q) => q.prestadorId === prestadorId && q.periodo >= desde).forEach((q) => (q.lineas || []).forEach((l) => { const k = normCodigo(l.codigo); out[k] = (out[k] || 0) + (num(l.cantidad) || 1); }));
+    } else {
+      // Sin acceso a las liquidaciones (Prestadores y convenios): el consumo por zona que se anota al aprobarlas,
+      // en el código de referencia de cada práctica.
+      L(db, 'consumosPrest').filter((c) => c.prestadorId === prestadorId && c.periodo >= desde).forEach((c) => { const pz = practicaZona(c.practica); if (!pz) return; const k = normCodigo(pz.referencia); out[k] = (out[k] || 0) + num(c.cantidad); });
+    }
     return { meses, porCodigo: out };
   }
 
@@ -241,6 +309,130 @@
   /* ---------- Liquidación de facturas ---------- */
   /** Clave para reconocer a un afiliado escrito de distintas formas: su número (3 dígitos o más) o su nombre sin importar el orden. */
   const claveAfiliado = (s) => { const t = String(s || ''); const n = t.replace(/[.\-/]/g, '').match(/\d{3,}/g); return n ? n.join('') : sinTildes(t).split(/[^a-zñ]+/).filter((x) => x.length > 1).sort().join(' '); };
+  /* ---------- Cobertura del afiliado a la fecha de la práctica (Liquidación de facturas) ---------- */
+  /**
+   * Personas del padrón para cruzar las líneas de una factura: los afiliados completos o, para quien no ve
+   * Afiliados (Liquidación de facturas), el historial mínimo que manda el servidor (solo los que aparecen en
+   * las facturas: número, nombre, DNI, CUIL, alta y baja; sin cuotas ni datos de contacto).
+   */
+  function personasCobertura(db) {
+    if (Array.isArray(db && db.afiliados) && db.afiliados.length) return db.afiliados;
+    return L(db, 'historialCobertura');
+  }
+  const digitos = (v) => String(v == null ? '' : v).replace(/\D/g, '');
+  const dniDe = (v) => { const d = digitos(v); return d.length === 11 ? String(Number(d.slice(2, 10))) : d ? String(Number(d)) : ''; };
+  const palabras = (t) => sinTildes(t).split(/[^a-zñ]+/).filter((x) => x.length > 1);
+  /**
+   * A quién se refiere el texto de una línea («AF-010231 · Pérez, Juan», un DNI, un CUIL o el nombre). Por número
+   * de afiliado, CUIL/CUIT o DNI (del titular o de un familiar) y, si no trae números, por nombre y apellido; si el
+   * nombre coincide con más de una persona, no se elige ninguna. Devuelve { afiliado, integrante, por } o null.
+   */
+  function personaDeLinea(personas, texto) {
+    const t = String(texto || '');
+    const lista = Array.isArray(personas) ? personas : [];
+    // Número de afiliado: «AF-010231», «AF 10231» o el de un convenio corporativo, «AF-C00002».
+    const claveAf = (v) => { const m = String(v || '').match(/AF-?\s*([A-Z]?)0*(\d{1,})/i); return m ? `${m[1].toUpperCase()}${m[2]}` : ''; };
+    const af = t.match(/AF-?\s*[A-Z]?\d{3,}/i);
+    if (af) {
+      const k = claveAf(af[0]);
+      const a = lista.find((x) => claveAf(x.numero) === k);
+      if (a) return { afiliado: a, integrante: null, por: 'número de afiliado' };
+    }
+    const numeros = (t.replace(/(\d)[.\-\s](?=\d)/g, '$1').match(/\d{7,11}/g) || []);
+    for (const n of numeros) {
+      const cuil = n.length === 11;
+      const dni = dniDe(n);
+      for (const a of lista) {
+        if (cuil ? digitos(a.cuit) === n : dniDe(a.dni) === dni) return { afiliado: a, integrante: null, por: cuil ? 'CUIL/CUIT' : 'DNI' };
+        const i = (a.integrantes || []).find((x) => (cuil ? digitos(x.cuit) === n : dniDe(x.dni) === dni));
+        if (i) return { afiliado: a, integrante: i, por: cuil ? 'CUIL/CUIT' : 'DNI' };
+      }
+    }
+    const pt = new Set(palabras(t.replace(/AF-?\s*[A-Z]?\d+/gi, '')));
+    if (pt.size < 2) return null;
+    const contiene = (nombre) => { const w = palabras(nombre); return w.length >= 2 && w.every((x) => pt.has(x)); };
+    const hallados = [];
+    lista.forEach((a) => {
+      if (contiene(`${a.apellido || ''} ${a.nombre || ''}`)) hallados.push({ afiliado: a, integrante: null, por: 'nombre' });
+      (a.integrantes || []).forEach((i) => { if (contiene(i.nombre)) hallados.push({ afiliado: a, integrante: i, por: 'nombre' }); });
+    });
+    return hallados.length === 1 ? hallados[0] : null;
+  }
+  const dmy = (iso) => (iso ? String(iso).slice(0, 10).split('-').reverse().join('/') : '');
+  /**
+   * ¿Tenía cobertura la persona en la fecha de la práctica? Se mira el alta y la baja del grupo familiar en el
+   * padrón (no el token ni la credencial de hoy). La baja corre desde el día siguiente a su fecha.
+   */
+  function coberturaEnFecha(personas, texto, fecha) {
+    const r = personaDeLinea(personas, texto);
+    const f = String(fecha || '').slice(0, 10);
+    if (!r) return { estado: 'no_identificado', tono: 'gris', debitar: false, texto: 'No identificado — Revisar', detalle: 'No se encontró a la persona en el padrón con el dato de la factura.' };
+    const a = r.afiliado;
+    const quien = r.integrante ? `${r.integrante.nombre} (grupo de ${a.apellido || ''}${a.nombre ? `, ${a.nombre}` : ''})` : `${a.apellido || ''}${a.nombre ? `, ${a.nombre}` : ''}`;
+    const base = { afiliadoId: a.id, numero: a.numero || '', quien, por: r.por };
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(f)) return Object.assign(base, { estado: 'sin_fecha', tono: 'gris', debitar: false, texto: 'Sin fecha de práctica — Revisar', detalle: 'La línea no tiene la fecha en que se hizo la práctica.' });
+    if (a.alta && f < String(a.alta).slice(0, 10)) return Object.assign(base, { estado: 'sin_alta', tono: 'rojo', debitar: true, texto: 'Sin alta a esa fecha — Debitar', detalle: `Alta en el padrón el ${dmy(a.alta)}.` });
+    if (a.baja && f > String(a.baja).slice(0, 10)) return Object.assign(base, { estado: 'baja', tono: 'rojo', debitar: true, texto: 'Baja previa — Debitar', detalle: `Baja en el padrón el ${dmy(a.baja)}${a.motivoBaja ? ` (${a.motivoBaja})` : ''}.` });
+    if (a.estado === 'baja' && !a.baja) return Object.assign(base, { estado: 'revisar', tono: 'gris', debitar: false, texto: 'De baja sin fecha — Revisar', detalle: 'El padrón lo da de baja pero no tiene la fecha: confirmala antes de pagar.' });
+    return Object.assign(base, { estado: 'activo', tono: 'verde', debitar: false, texto: `Activo el ${dmy(f)}`, detalle: a.alta ? `Alta en el padrón el ${dmy(a.alta)}.` : '' });
+  }
+  /** Cobertura de cada línea de una liquidación (mismo orden que sus líneas). */
+  const coberturaLineas = (db, liq, personas = personasCobertura(db)) => (liq && liq.lineas ? liq.lineas : []).map((l) => coberturaEnFecha(personas, l.afiliado, l.fecha));
+  /**
+   * Historial mínimo de cobertura para quien no ve Afiliados: las personas que aparecen en las facturas (y todas
+   * las que comparten el nombre, así una coincidencia dudosa sigue siéndolo), sin cuotas ni datos de contacto.
+   */
+  function historialCoberturaPara(db) {
+    const lista = L(db, 'afiliados');
+    const ids = new Set();
+    L(db, 'liquidaciones').forEach((q) => (q.lineas || []).forEach((l) => {
+      const r = personaDeLinea(lista, l.afiliado);
+      if (r) { ids.add(r.afiliado.id); return; }
+      const pt = new Set(palabras(String(l.afiliado || '').replace(/AF-?\s*\d+/gi, '')));
+      if (pt.size < 2) return;
+      lista.forEach((a) => {
+        const nombres = [`${a.apellido || ''} ${a.nombre || ''}`].concat((a.integrantes || []).map((i) => i.nombre));
+        if (nombres.some((n) => { const w = palabras(n); return w.length >= 2 && w.every((x) => pt.has(x)); })) ids.add(a.id);
+      });
+    }));
+    return lista.filter((a) => ids.has(a.id)).map((a) => ({ id: a.id, numero: a.numero || '', apellido: a.apellido || '', nombre: a.nombre || '', dni: a.dni || '', cuit: a.cuit || '', alta: a.alta || '', baja: a.baja || '', motivoBaja: a.motivoBaja || '', estado: a.estado || '', integrantes: (a.integrantes || []).map((i) => ({ nombre: i.nombre || '', dni: i.dni || '', cuit: i.cuit || '' })) }));
+  }
+
+  /* ---------- Consumo por práctica comparable (lo suma cada liquidación aprobada) ---------- */
+  /** Empresa del afiliado: la de su ficha o la de su plan; sin dato, Care Salud. */
+  function empresaAfiliado(db, a) {
+    if (!a) return 'care';
+    const directa = idEmpresa(a.unidad);
+    if (directa) return directa;
+    const plan = L(db, 'planes').find((p) => p.id === a.planId);
+    return (plan && idEmpresa(plan.unidad)) || 'care';
+  }
+  /**
+   * Filas de consumo de una liquidación: por mes de la práctica y práctica comparable, la cantidad, lo pagado
+   * (facturado menos débitos) y cuántas fueron de cada empresa (según el afiliado). Las demás prácticas no entran.
+   */
+  function consumoDeLiquidacion(db, liq, v = valorizar(db, liq)) {
+    const personas = L(db, 'afiliados');
+    const filas = new Map();
+    (liq.lineas || []).forEach((l, i) => {
+      const pr = practicaDeCodigo(l.codigo);
+      if (!pr) return;
+      const periodo = /^\d{4}-\d{2}/.test(String(l.fecha || '')) ? String(l.fecha).slice(0, 7) : liq.periodo;
+      const x = (v.lineas || []).find((y) => y.indice === i) || {};
+      const cant = num(l.cantidad) || 1;
+      const pagado = Math.max(0, num(l.importe) - num(x.debito));
+      const r = personaDeLinea(personas, l.afiliado);
+      const emp = empresaAfiliado(db, r && r.afiliado);
+      const k = `${periodo}|${pr.id}`;
+      const f = filas.get(k) || { periodo, prestadorId: liq.prestadorId, practica: pr.id, cantidad: 0, importe: 0, porUnidad: {}, origen: 'liquidacion', liquidacionId: liq.id };
+      f.cantidad += cant;
+      f.importe = r2(f.importe + pagado);
+      f.porUnidad[emp] = (f.porUnidad[emp] || 0) + cant;
+      filas.set(k, f);
+    });
+    return Array.from(filas.values());
+  }
+
   /** Auditorías del prestador para un período (las no aplicadas o aplicadas en esta misma liquidación). */
   const auditoriasDe = (db, liq) => L(db, 'auditorias').filter((a) => a.prestadorId === liq.prestadorId && a.periodo === liq.periodo && (!a.liquidacionId || a.liquidacionId === liq.id));
 
@@ -339,6 +531,8 @@
     } });
     ops.push({ op: 'update', col: 'liquidaciones', id: liq.id, patch: { estado: 'Aprobada', aprobadaPor: usuario, aprobadaEn: new Date().toISOString(), gastoId, valorizacion: { totales: v.totales, ajustes: v.ajustes, lineas: v.lineas.map((l) => ({ indice: l.indice, valorUnitario: l.valorUnitario, importeConvenio: l.importeConvenio, debito: l.debito, motivo: l.motivo, listaNombre: l.listaNombre })), forzada: !!(forzar && v.alertas.sinAuditoria.length) } } });
     v.auditorias.forEach((id) => ops.push({ op: 'update', col: 'auditorias', id, patch: { liquidacionId: liq.id } }));
+    // El consumo de las prácticas comparables suma al Buscador de valores y consumo por zona
+    consumoDeLiquidacion(db, liq, v).forEach((c) => ops.push({ op: 'insert', col: 'consumosPrest', rec: Object.assign({ id: nuevoId('cns') }, c) }));
     return { ops, gastoId, totales: v.totales };
   }
 
@@ -377,7 +571,9 @@
   }
 
   return {
-    TIPOS_PRESTADOR, ESPECIALIDADES, TIPOS_HABILITACION, MODALIDADES, AMBITOS, TIPOS_ITEM, RESULTADOS_AUDITORIA, MOTIVOS_DEBITO,
+    TIPOS_PRESTADOR, ESPECIALIDADES, TIPOS_HABILITACION, MODALIDADES, AMBITOS, TIPOS_ITEM, RESULTADOS_AUDITORIA, MOTIVOS_DEBITO, MOTIVO_SIN_COBERTURA,
+    EMPRESAS, idEmpresa, nombreEmpresa, unidadesDe, ZONAS, zonaDe, PRACTICAS_ZONA, practicaZona, practicaDeCodigo, buscarPracticas,
+    personasCobertura, personaDeLinea, coberturaEnFecha, coberturaLineas, historialCoberturaPara, empresaAfiliado, consumoDeLiquidacion,
     catalogo, tiposPrestador, especialidades, esMedico, nombre,
     importe, normCodigo, leerCsv, detectarColumnas, itemsDesdeFilas, lineasDesdeFilas,
     listasDe, estadoLista, listaEn, valorVigente, anteriorDe, consumoPorCodigo, comparar, aplicarPorcentaje, opsAprobarLista,

@@ -91,7 +91,7 @@ test('órdenes: foto desde la App → lectura con IA → semáforo (verde, amari
   BASE = `http://127.0.0.1:${server.address().port}`;
   t.after(async () => { chat.cerrar(); credenciales.cerrar(); server.closeAllConnections(); server.close(); await esperarRegistro(); fs.rmSync(DATA, { recursive: true, force: true }); });
   const admin = await ingresar('admin', 'clave-de-prueba-1');
-  for (const [u, rol] of [['aud', 'prestaciones'], ['com', 'comercial']]) {
+  for (const [u, rol] of [['aud', 'autorizaciones'], ['com', 'comercial']]) {
     assert.equal((await pedir(admin, '/api/usuarios', { json: { usuario: u, password: `clave-${u}-12345`, rol, nombre: u, email: `${u}@example.com` } })).status, 200);
   }
   const aud = await ingresar('aud', 'clave-aud-12345');
@@ -133,7 +133,7 @@ test('órdenes: foto desde la App → lectura con IA → semáforo (verde, amari
   assert.equal(lista.data.autorizaciones.find((x) => x.id === a1.id).estado, 'aprobada');
   assert.equal((await pedir(null, `/api/app/v1/autorizaciones/${a1.id}/orden`, { json: { orden: foto(9) }, headers: app, sinOrigen: true })).status, 409);
 
-  // 2) Amarillo: una práctica ilegible. Va a auditoría; la foto la ve Prestaciones, Comercial no
+  // 2) Amarillo: una práctica ilegible. Va a auditoría; la foto la ve Autorizaciones, Comercial no
   ia.respuesta = orden({ items: [item('Hmg', 'Hemograma completo', '660001'), item('[ilegible]', '', '', { ilegible: true, confianza: 0.2, nota: 'trazo corrido' })] });
   const r2 = await enviar({ practica: 'Análisis', orden: foto(2) });
   const a2 = await leida(r2.data.autorizacion.id);

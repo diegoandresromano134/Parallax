@@ -27,14 +27,16 @@ El sistema guarda la base en un archivo JSON con escritura atómica y respaldo d
 
 | Colección | Qué guarda | Campos principales |
 |---|---|---|
-| `prestadores` | Legajo del prestador | `codigo`, `tipo`, `especialidad`, `matricula`, `razonSocial`, `nombreFantasia`, `cuit`, `condicionIva`, `iibb`, `estado` (Activo, En alta, Suspendido, Baja), `complejidad`, `camas`, `zona`, domicilio (`domicilio`, `localidad`, `partido`, `provincia`, `cp`), `contacto` {teléfono, email, web, emailFacturacion, responsable}, `banco`, `cbu`, `planes` (cartilla), `proveedorId` (vínculo con Administración) |
+| `prestadores` | Legajo del prestador | `codigo`, `tipo`, `especialidad`, `matricula`, `razonSocial`, `nombreFantasia`, `cuit`, `condicionIva`, `iibb`, `estado` (Activo, En alta, Suspendido, Baja), `complejidad`, `camas`, `zona` (CABA, Zona Sur, Zona Oeste, Zona Norte o Interior), `unidades` (empresas que atiende: care, celius, myc), domicilio (`domicilio`, `localidad`, `partido`, `provincia`, `cp`), `contacto` {teléfono, email, web, emailFacturacion, responsable}, `banco`, `cbu`, `planes` (cartilla), `proveedorId` (vínculo con Administración) |
 | `catalogos` | Menús editables | `id` (`tiposPrestador`, `especialidades`), `agregados[]`, `quitados[]` |
 | `habilitaciones` | Habilitaciones, matrículas, pólizas | `prestadorId`, `tipo`, `organismo`, `numero`, `expediente`, `fechaOtorgamiento`, `vencimiento`, `domicilio`, `alcance`, `documentoId`, `origen` (ia, manual), `revisar`, `observaciones` |
-| `contratosPrest` | Contratos | `prestadorId`, `numero`, `estado`, `modalidad`, `objeto`, `vigenciaDesde`, `vigenciaHasta`, `renovacionAutomatica`, `preavisoDias`, `plazoPagoDias`, `plazoPresentacionDias`, `topeMensual`, `actualizacion`, `documentoId`, `adendas[]` |
+| `contratosPrest` | Contratos | `prestadorId`, `unidad` (empresa del convenio; vacío: todas las del prestador), `numero`, `estado`, `modalidad`, `objeto`, `vigenciaDesde`, `vigenciaHasta`, `renovacionAutomatica`, `preavisoDias`, `plazoPagoDias`, `plazoPresentacionDias`, `topeMensual`, `actualizacion`, `documentoId`, `adendas[]` |
 | `listasValores` | **Versiones** de valores | `prestadorId`, `grupo` (p. ej. «Módulos de internación»), `version`, `estado` (pendiente, aprobada, rechazada), `vigenciaDesde`, `vigenciaHasta`, `items[]` {`codigo`, `descripcion`, `valor`, `ambito`, `tipo`, `requiereAutorizacion`}, `comparativo` (resumen contra la versión anterior), `documentoId` (planilla original), `origen`, `conIA`, `confianza`, `aprobadaPor`, `aprobadaEn` |
 | `legalesPrest` | Comunicaciones formales | `prestadorId`, `fecha`, `sentido` (enviado, recibido), `medio`, `numero`, `asunto`, `estado`, `plazo`, `respondeA`, `resumen`, `archivoId` |
 | `auditorias` | Auditorías | `tipo` (Terreno, Compartida), `prestadorId`, `fecha`, `periodo` (mes de facturación), `ambito`, `afiliado`, `internacion` {ingreso, egreso, diagnóstico, días facturados y reconocidos}, `auditor`, `auditorPrestador`, `resultado`, `hallazgos`, `debitos[]` {código, concepto, importe, motivo}, `actaId`, `liquidacionId` |
 | `liquidaciones` | Facturas de prestadores | `prestadorId`, `periodo`, `tipo` (Ambulatorio, Internación), `estado` (Borrador, En revisión, Aprobada, Pagada), `factura` {tipo, punto de venta, número, fecha, importe}, `lineas[]` {fecha, afiliado, código, descripción, cantidad, importe, autorización, débito manual y motivo}, `documentoId`, `valorizacion` (congelada al aprobar), `gastoId` |
+| `consumosPrest` | Consumo por zona (lo escribe el servidor al aprobar cada liquidación) | `periodo`, `prestadorId`, `practica` (radiografías, laboratorios…), `cantidad`, `importe` (pagado neto de débitos), `porUnidad` {care, celius, myc}, `liquidacionId` |
+| `internaciones` | Internaciones y cirugías (solo el servidor) | Ver [prestacional-sectores.md](prestacional-sectores.md) |
 | `documentos` (general) | Archivos | `entidad: 'prestador'`, `entidadId`, `categoria` (Contrato, Adenda, Habilitación, Planilla de valores, Acta de auditoría, Carta documento, Factura, Detalle de facturación…) |
 
 **Versionado de valores.** Una versión aprobada no se modifica: cuando se aprueba una nueva del mismo `grupo`, la anterior recibe `vigenciaHasta = nuevaDesde − 1 día`. Así cada prestación se valoriza con la versión que regía en su fecha, aunque la liquidación se haga meses después.
@@ -170,13 +172,15 @@ Detalles importantes:
 | `POST /api/ops` | Altas y cambios de prestadores, habilitaciones, contratos, versiones de valores (incluida la aprobación), auditorías, legales y líneas de liquidación | Escritura en el módulo prestacional |
 | `POST /api/prestacional/aprobar-liquidacion` `{id, forzar}` | Revaloriza en el servidor, aprueba, congela los importes, aplica las auditorías del período y crea la factura neta en Facturas de gastos (y el proveedor si no existía) | Escritura en liquidaciones; `forzar` (sin auditorías compartidas) solo Dirección |
 
-Roles: **Prestaciones y auditoría médica** (nuevo) y **Dirección** modifican; **Contabilidad** y **Solo lectura** ven el módulo sin modificarlo (y sin diagnósticos ni hallazgos de auditoría).
+Roles: el módulo se reparte en cinco sectores ([prestacional-sectores.md](prestacional-sectores.md)). **Prestadores y convenios** modifica prestadores, convenios, valores y habilitaciones; **Liquidación de facturas**, las liquidaciones; **Dirección médica / Auditoría médica**, las auditorías de débitos; **Autorizaciones** e **Internaciones y cirugías**, sus pedidos. **Dirección** modifica todo; **Contabilidad** y **Solo lectura** ven el módulo sin modificarlo (y sin diagnósticos ni hallazgos de auditoría).
+
+Rutas de los sectores nuevos (detalle en [prestacional-sectores.md](prestacional-sectores.md)): `GET /api/prestacional/cobertura?doc=…` (cobertura puntual), `POST /api/prestacional/internaciones/derivar` y `POST /api/prestacional/internaciones/accion`.
 
 ## 5. Componentes del frontend
 
 | Componente | Archivo | Qué hace |
 |---|---|---|
-| Padrón de prestadores | `js/vistas/prestadores.js` | Indicadores (activos por tipo, habilitaciones vencidas, valores para aprobar, liquidaciones pendientes), alertas, búsqueda y filtros, tabla con estado de contrato, habilitaciones, valores y débitos |
+| Padrón de prestadores | `js/vistas/prestadores.js` | Solapas por empresa (Care Salud, Celius, MyC), tarjetas por zona, indicadores (activos, convenios vigentes, habilitaciones, valores para aprobar), alertas, búsqueda y filtros por zona, tipo y estado, tabla con zona, empresas, convenio por empresa, habilitaciones y valores (los débitos, solo para quien ve Liquidación) |
 | Formulario de alta (`SALUD.forms.prestador`) | ídem | Tipo y especialidad con menú editable («＋ Agregar otro…»), especialidad y matrícula solo para Médico Particular, datos fiscales, domicilio, contacto, pago y cartilla |
 | Administrador de catálogos | ídem | Agregar o quitar tipos y especialidades |
 | Legajo con pestañas | ídem | Datos · Habilitaciones · Contratos · Valores · Auditorías · Liquidaciones · Legales · Documentación, con indicadores del prestador (facturado 12 meses, % de débito, aumento acumulado) |

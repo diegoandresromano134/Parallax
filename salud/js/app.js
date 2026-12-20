@@ -199,7 +199,13 @@
     // Credenciales: renovaciones pendientes + papeles de la familia esperando validación
     if (db.renovacionesCredencial) contar('#count-credenciales', db.renovacionesCredencial.filter((r) => r.estado === 'pendiente').length + (db.papelesCredencial || []).filter((p) => p.estado === 'recibido').length);
     if (db.notificacionesLegales && datos.puede('legal')) contar('#count-legales', db.notificacionesLegales.filter((n) => n.estado === 'nueva').length);
-    if (db.autorizaciones && datos.puede('prestacional')) contar('#count-autorizaciones', db.autorizaciones.filter((x) => x.estado === 'pendiente').length);
+    // Autorizaciones ambulatorias: los pedidos pendientes (los derivados a Internaciones los cuenta ese sector)
+    if (db.autorizaciones && datos.veArea('autorizaciones')) contar('#count-autorizaciones', db.autorizaciones.filter((x) => x.estado === 'pendiente' && x.area !== 'Internaciones').length);
+    // Internaciones y cirugías: pedidos derivados sin tomar y prórrogas vencidas
+    if (db.internaciones && SALUD.internaciones && datos.operaArea('internaciones')) {
+      const I = SALUD.internaciones;
+      contar('#count-internaciones', db.internaciones.filter((x) => x.estado === 'derivada' || I.prorrogaVencida(x, hoy)).length);
+    }
     if (db.consultasTele && datos.puede('telemedicina')) contar('#count-tele', db.consultasTele.filter((x) => x.estado === 'en_espera').length);
     if (db.fichas && datos.puede('ventas')) {
       const broker = !!(SALUD.modelo.rolDe(datos.rol) || {}).broker;
@@ -209,8 +215,18 @@
     }
     // Auditoría telefónica: las Fichas que esperan la llamada o la revisión de la videollamada del broker
     if (db.fichas && SALUD.telefonica && (SALUD.modelo.esTelefonica(datos.rol) || datos.rol === 'admin')) contar('#count-telefonica', db.fichas.filter((f) => SALUD.telefonica.pendiente(f)).length);
-    if (db.liquidaciones) contar('#count-liquidaciones', db.liquidaciones.filter((q) => q.estado === 'Borrador' || q.estado === 'En revisión').length);
+    if (db.liquidaciones && datos.veArea('liquidacion')) contar('#count-liquidaciones', db.liquidaciones.filter((q) => q.estado === 'Borrador' || q.estado === 'En revisión').length);
   }
+
+  /** Reglas propias de algunos enlaces del menú (data-ver). */
+  const VER_ENLACE = {
+    // Buscador de valores y consumo por zona: Prestadores y convenios, Dirección médica (solo lectura) y Dirección
+    valores: () => modelo.veBuscadorValores(datos.rol),
+    // Validar credencial con el token en vivo: no la usan los sectores de Prestacional
+    validador: () => modelo.usaValidador(datos.rol),
+    // La operación de Internaciones y cirugías; quien solo la consulta tiene el Monitor
+    'opera-internaciones': () => datos.operaArea('internaciones')
+  };
 
   // El texto de un enlace del menú (sin el ícono ni el contador)
   const textoDe = (a) => Array.from(a.childNodes).find((n) => n.nodeType === 3 && n.textContent.trim());
@@ -219,8 +235,11 @@
     const broker = !!datos.rolInfo.broker;
     // Un enlace se ve si el rol tiene su módulo (data-modulo), si es para su rol (data-roles)
     // y si no es del equipo interno cuando entra un broker (data-staff)
+    // En Prestacional, además, el área del enlace (data-area) y algunas reglas propias (data-ver)
     const permitido = (el) => (!el.dataset.modulo || datos.puede(el.dataset.modulo))
       && (!el.dataset.roles || el.dataset.roles.split(' ').includes(datos.rol))
+      && (!el.dataset.area || datos.veArea(el.dataset.area))
+      && (!el.dataset.ver || !VER_ENLACE[el.dataset.ver] || VER_ENLACE[el.dataset.ver]())
       && !(broker && el.hasAttribute('data-staff'));
     // Lo que agregó el menú propio del rol anterior (títulos, orden y nombres) vuelve a como estaba
     nav.querySelectorAll('[data-menu-rol]').forEach((el) => el.remove());

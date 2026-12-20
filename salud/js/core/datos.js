@@ -22,7 +22,11 @@
     contable: { usuario: 'contable', nombre: 'Contabilidad (demo)', rol: 'contable' },
     rrhh: { usuario: 'rrhh', nombre: 'RR. HH. (demo)', rol: 'rrhh' },
     comercial: { usuario: 'comercial', nombre: 'Comercial (demo)', rol: 'comercial' },
-    prestaciones: { usuario: 'prestaciones', nombre: 'Prestaciones (demo)', rol: 'prestaciones' },
+    prestaciones: { usuario: 'prestaciones', nombre: 'Prestadores y convenios (demo)', rol: 'prestaciones' },
+    // Sectores de Prestacional: los mismos nombres que figuran en el historial de ejemplo
+    autorizaciones: { usuario: 'autorizaciones', nombre: 'Lic. Romina Acosta', rol: 'autorizaciones' },
+    internaciones: { usuario: 'internaciones', nombre: 'Lic. Carla Benítez', rol: 'internaciones' },
+    liquidacion: { usuario: 'liquidacion', nombre: 'Cdor. Martín Sosa', rol: 'liquidacion' },
     medico: { usuario: 'medico', nombre: 'Dra. Directora médica (demo)', rol: 'medico' },
     legales: { usuario: 'legales', nombre: 'Dra. Legales (demo)', rol: 'legales' },
     telemedico: { usuario: 'telemedicina', nombre: 'Dr. Guardia virtual (demo)', rol: 'telemedico' },
@@ -110,8 +114,22 @@
     // igual que el servidor, reciben solo las filas ya calculadas
     if (datos.modo === 'demo' && vista !== full && SALUD.credAlta) {
       const rol = modelo.ROLES[datos.usuario.rol] || {};
-      const filas = SALUD.credAlta.padronParaRol(full, rol.modulos || [], SALUD.calculos.fechas.hoy());
+      const hoy = SALUD.calculos.fechas.hoy();
+      const mods = rol.modulos || [];
+      const areas = modelo.areasDe(datos.usuario.rol);
+      let filas = null;
+      // Los sectores de Prestacional no reciben el listado abierto: solo la cobertura de sus pedidos e internaciones
+      if (mods.includes('prestacional') && Array.isArray(areas) && SALUD.internaciones) {
+        filas = SALUD.internaciones.padronDelSector(full, SALUD.credAlta.padronGeneral(full, hoy), areas);
+        if (mods.includes('telemedicina')) {
+          const tele = SALUD.credAlta.padronParaRol(full, ['telemedicina'], hoy) || [];
+          const ya = new Set(filas.map((f) => `${f.afiliadoId}|${f.miembroId}`));
+          filas = filas.concat(tele.filter((f) => !ya.has(`${f.afiliadoId}|${f.miembroId}`)));
+        }
+      } else filas = SALUD.credAlta.padronParaRol(full, mods, hoy);
       if (filas) vista.padronCobertura = filas;
+      // Liquidación de facturas sin Afiliados: el alta y la baja de quienes figuran en las facturas
+      if (!Array.isArray(vista.afiliados) && mods.includes('prestacional') && modelo.veArea(datos.usuario.rol, 'liquidacion') && SALUD.prestacional) vista.historialCobertura = SALUD.prestacional.historialCoberturaPara(full);
       // Y los requisitos del alta para quien ve Credenciales sin las Fichas o sin las cobranzas
       const req = SALUD.credAlta.requisitosParaRol(full, { modulos: rol.modulos || [], ve: modelo.veCredenciales(datos.usuario.rol) }, SALUD.calculos.fechas.hoy());
       if (req) vista.requisitosAltas = req;
@@ -179,6 +197,9 @@
     get rolInfo() { return modelo.rolDe(datos.rol) || {}; },
     puede(modulo) { return modelo.puede(datos.rol, modulo); },
     escribe(col) { return modelo.puedeEscribir(datos.rol, col); },
+    /** Sectores de Prestacional: qué área ve y cuál opera el rol (red, autorizaciones, internaciones, liquidación, auditoría). */
+    veArea(area) { return modelo.puede(datos.rol, 'prestacional') && modelo.veArea(datos.rol, area); },
+    operaArea(area) { return modelo.operaArea(datos.rol, area); },
     get soloLectura() { return !datos.rolInfo.escritura; },
     get pendientes() { return cola.length + (enviando ? 1 : 0); },
 

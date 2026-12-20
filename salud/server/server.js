@@ -47,6 +47,8 @@ const { crearFichas } = require('./fichas.js');
 const { crearEventos } = require('./eventos.js');
 const { crearNormativa } = require('./normativa.js');
 const { crearPadron } = require('./padron.js');
+const { crearInternaciones } = require('./internaciones.js');
+const internacionesCore = require('../js/core/internaciones.js');
 const whatsappFichas = require('./whatsapp.js');
 const juridicoCore = require('../js/core/juridico.js');
 const credAlta = require('../js/core/credenciales-alta.js');
@@ -408,6 +410,7 @@ Object.assign(internosEventos, fichas.internos);
 const normativa = crearNormativa({ db: () => db, guardar: saveDb, registrar, uid, limitado: limited, dir: path.join(DATA_DIR, 'normativa'), agente, http: { json, fail, readJsonBody } });
 /* ---------- Afiliados: importador de altas y bajas del padrón (ARCA / SSS) ---------- */
 const padron = crearPadron({ db: () => db, guardar: saveDb, registrar, uid, limitado: limited, http: { json, fail, readJsonBody } });
+const internaciones = crearInternaciones({ db: () => db, aplicar: aplicarSistema, guardar: saveDb, registrar, uid, limitado: limited, http: { json, fail, readJsonBody } });
 const urlPublica = (req) => process.env.SALUD_URL_PUBLICA || `${String(req.headers['x-forwarded-proto'] || 'http').split(',')[0]}://${req.headers.host}`;
 
 /* ---------- Archivos estáticos ---------- */
@@ -711,7 +714,8 @@ async function handleApi(req, res, url) {
     return credenciales.apiPanel(req, res, url, p.slice('credenciales/'.length), user, {
       comercial,
       escribe: comercial && rol.escritura && !(rol.lectura || []).includes('comercial'),
-      valida: rol.escritura && (comercial || modelo.puede(user.rol, 'prestacional')),
+      // Validar la credencial con el token en vivo: no la usan los sectores de Prestacional (cobertura puntual o por fecha)
+      valida: rol.escritura && modelo.usaValidador(user.rol) && (comercial || modelo.puede(user.rol, 'prestacional')),
       admin: user.rol === 'admin',
       prestacionalEscribe: modelo.puedeEscribir(user.rol, 'prestadores'),
       // Altas, papeles, tilde manual y bajas: Dirección, el área operativa de Credenciales o un usuario con el permiso explícito
@@ -748,9 +752,23 @@ async function handleApi(req, res, url) {
       const ids = new Set([].concat((db.expedientes || []).map((e) => e.partes && e.partes.afiliadoId), (db.notificacionesLegales || []).map((n) => n.afiliadoId)).filter(Boolean));
       v.afiliados = v.afiliados.map((a) => { if (!ids.has(a.id)) return a; const e = juridicoCore.estadoAfiliado(db, a.id); return e.nivel === 'ninguno' ? a : Object.assign({}, a, { estadoLegal: { nivel: e.nivel, motivo: juridicoCore.motivoPublico(e) } }); });
     }
-    // Padrón General con la cobertura de cada persona para quien no ve Afiliados (Prestacional y Telemedicina)
-    const padronCob = credAlta.padronParaRol(db, rol.modulos, calcFechas.hoy());
+    // Padrón General con la cobertura de cada persona para quien no ve Afiliados (Prestacional y Telemedicina).
+    // Los sectores de Prestacional no reciben el listado abierto: solo la cobertura de sus propios pedidos e
+    // internaciones (y Dirección médica, la de sus pacientes de telemedicina).
+    const hoyAr = calcFechas.hoy();
+    const areas = modelo.areasDe(user.rol);
+    let padronCob = null;
+    if (rol.modulos.includes('prestacional') && Array.isArray(areas)) {
+      padronCob = internacionesCore.padronDelSector(db, credAlta.padronGeneral(db, hoyAr), areas);
+      if (rol.modulos.includes('telemedicina')) {
+        const tele = credAlta.padronParaRol(db, ['telemedicina'], hoyAr) || [];
+        const ya = new Set(padronCob.map((f) => `${f.afiliadoId}|${f.miembroId}`));
+        padronCob = padronCob.concat(tele.filter((f) => !ya.has(`${f.afiliadoId}|${f.miembroId}`)));
+      }
+    } else padronCob = credAlta.padronParaRol(db, rol.modulos, hoyAr);
     if (padronCob) v.padronCobertura = padronCob;
+    // Liquidación de facturas sin Afiliados: el alta y la baja de quienes figuran en las facturas (cobertura a la fecha de cada práctica)
+    if (!Array.isArray(v.afiliados) && rol.modulos.includes('prestacional') && modelo.veArea(user.rol, 'liquidacion')) v.historialCobertura = prest.historialCoberturaPara(db);
     // Requisitos del alta para quien ve Credenciales sin las Fichas o sin las cobranzas (ya calculados)
     const reqAltas = credAlta.requisitosParaRol(db, { modulos: rol.modulos, ve: modelo.veCredenciales(user.rol) }, calcFechas.hoy());
     if (reqAltas) v.requisitosAltas = reqAltas;
@@ -936,6 +954,7 @@ async function handleApi(req, res, url) {
       return fail(res, e.status === 400 || e.status === 503 ? e.status : 502, e.status === 400 || e.status === 503 ? e.message : `No se pudo leer el documento: ${e.message}`);
     }
   }
+  if (p === 'prestacional/cobertura' || p.startsWith('prestacional/internaciones/')) return internaciones.api(req, res, url, p.slice('prestacional/'.length), user);
   if (p === 'prestacional/aprobar-liquidacion' && req.method === 'POST') {
     // Ya no se aprueba directo: la aprobación es la firma del Director médico
     return fail(res, 409, 'Las liquidaciones se aprueban con la firma del Director médico: enviala a firmar desde la liquidación.');

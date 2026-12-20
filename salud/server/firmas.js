@@ -77,13 +77,14 @@ function crearFirmas(o) {
 
   /* ---------- Permisos ---------- */
   const escribeRef = (user, tipo) => modelo.puedeEscribir(user.rol, tipo === 'liquidacion' ? 'liquidaciones' : 'gastos');
-  const veRef = (user, tipo) => modelo.puede(user.rol, 'direccionMedica') || modelo.puede(user.rol, tipo === 'liquidacion' ? 'prestacional' : 'finanzas');
+  // Las liquidaciones las ve Dirección médica y, de Prestacional, solo quien ve la Liquidación de facturas
+  const veRef = (user, tipo) => modelo.puede(user.rol, 'direccionMedica') || (tipo === 'liquidacion' ? modelo.puede(user.rol, 'prestacional') && modelo.veArea(user.rol, 'liquidacion') : modelo.puede(user.rol, 'finanzas'));
   const firma = (id) => L('firmas').find((f) => f.id === id) || null;
 
   /* ---------- Enviar a firma ---------- */
   function enviar(user, { tipo, refId, mensaje = '', forzar = false }) {
     if (!['liquidacion', 'compra'].includes(tipo)) throw err(400, 'Tipo de documento inválido.');
-    if (!escribeRef(user, tipo)) throw err(403, tipo === 'liquidacion' ? 'Solo Prestaciones envía liquidaciones a firmar.' : 'Solo Finanzas envía compras a firmar.');
+    if (!escribeRef(user, tipo)) throw err(403, tipo === 'liquidacion' ? 'Solo Liquidación de facturas envía liquidaciones a firmar.' : 'Solo Finanzas envía compras a firmar.');
     const db = o.db();
     let opts = {};
     if (tipo === 'liquidacion') {

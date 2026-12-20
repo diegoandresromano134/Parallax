@@ -36,7 +36,9 @@
     prestacional: {
       nombre: 'Prestacional',
       corto: 'Prestacional',
-      colecciones: ['prestadores', 'habilitaciones', 'contratosPrest', 'listasValores', 'legalesPrest', 'auditorias', 'liquidaciones', 'catalogos', 'autorizaciones']
+      colecciones: ['prestadores', 'habilitaciones', 'contratosPrest', 'listasValores', 'legalesPrest', 'auditorias', 'liquidaciones', 'catalogos', 'autorizaciones',
+        // Internaciones y cirugías (sector propio) y el consumo mensual por prestador y práctica (Buscador de valores por zona)
+        'internaciones', 'consumosPrest']
     },
     legal: {
       nombre: 'Legales',
@@ -74,6 +76,27 @@
   const moduloDe = (col) => Object.keys(MODULOS).find((m) => MODULOS[m].colecciones.includes(col)) || null;
 
   /**
+   * Áreas del módulo Prestacional. Cada una es un sector con su propio rol: Prestadores y convenios (la red),
+   * Autorizaciones (ambulatorio), Internaciones y cirugías, Liquidación de facturas y la Auditoría médica de
+   * Dirección médica. Un rol con «prestacional: { ve, opera }» recibe solo las colecciones de las áreas que ve
+   * y escribe solo en las que opera; el servidor aplica la misma regla. Los roles sin ese campo (Dirección,
+   * Contabilidad, Legales, Solo lectura) ven el módulo entero, como antes. «directorio» suma una vista reducida
+   * de los prestadores (nombre, tipo, zona y empresas, sin contratos ni valores) para elegir dónde derivar.
+   */
+  const AREAS_PRESTACIONAL = {
+    red: { nombre: 'Prestadores y convenios', colecciones: ['prestadores', 'habilitaciones', 'contratosPrest', 'listasValores', 'legalesPrest', 'consumosPrest'] },
+    autorizaciones: { nombre: 'Autorizaciones (ambulatorio)', colecciones: ['autorizaciones'] },
+    internaciones: { nombre: 'Internaciones y cirugías', colecciones: ['internaciones'] },
+    liquidacion: { nombre: 'Liquidación de facturas', colecciones: ['liquidaciones'] },
+    auditoria: { nombre: 'Auditoría médica', colecciones: ['auditorias'] }
+  };
+  /** El nomenclador y los catálogos los leen todas las áreas; los mantiene Prestadores y convenios. */
+  const CATALOGOS_PREST = ['catalogos'];
+  const areaDe = (col) => Object.keys(AREAS_PRESTACIONAL).find((a) => AREAS_PRESTACIONAL[a].colecciones.includes(col)) || (CATALOGOS_PREST.includes(col) ? 'red' : null);
+  /** Campos del directorio de prestadores (sin contratos, valores, CUIT ni datos de facturación). */
+  const CAMPOS_DIRECTORIO = ['id', 'codigo', 'tipo', 'razonSocial', 'nombreFantasia', 'especialidad', 'estado', 'complejidad', 'camas', 'zona', 'unidades', 'domicilio', 'localidad', 'partido', 'provincia'];
+
+  /**
    * Credenciales digitales: las escribe solo el servidor (emisión, renovación por validación, tokens,
    * validaciones y avisos), así nadie puede extender un vencimiento ni reactivar una credencial
    * salteando la validación de datos.
@@ -86,7 +109,12 @@
     // Fichas de venta: todo cambio pasa por el embudo del servidor (fases, firmas, lista negra)
     'fichas', 'listaNegra', 'firmasFicha', 'normativa', 'eventos', 'motivosFicha',
     // Lotes de altas y bajas del padrón ARCA/SSS: los aplica el servidor (lee el archivo de nuevo y cruza)
-    'importacionesPadron'];
+    'importacionesPadron',
+    // Consumo mensual por prestador y práctica (Buscador de valores por zona): lo suma la aprobación de cada liquidación
+    'consumosPrest',
+    // Internaciones y cirugías: cada paso (derivación, programación, ingreso, prórroga, egreso) pasa por el servidor,
+    // que deja el historial y acompaña la autorización de origen
+    'internaciones'];
 
   /**
    * Importador de altas y bajas del padrón ARCA/SSS (pestaña de Afiliados): lo opera Dirección y lo consulta
@@ -184,12 +212,78 @@
       legajos: 'editar',
       salud: true
     },
+    // El bloque Prestacional / Médico en cinco sectores, cada uno con su rol, su pantalla de entrada y su menú
     prestaciones: {
-      nombre: 'Prestaciones y auditoría médica',
-      descripcion: 'Prestadores, contratos y valores, habilitaciones, auditorías y liquidación de facturas de prestadores. No ve finanzas, recursos humanos ni comercial.',
+      nombre: 'Prestadores y convenios',
+      descripcion: 'Red prestacional de las tres empresas (Care Salud, Celius y MyC), cada una en su solapa: alta y edición de prestadores, contratos, nomencladores y valores, zonas de cobertura y habilitaciones, y el Buscador de valores y consumo por zona. No ve autorizaciones, internaciones, liquidaciones, auditorías, la validación de credenciales ni el Padrón General.',
       modulos: ['prestacional'],
       escritura: true,
-      configuracion: false
+      configuracion: false,
+      prestacional: { ve: ['red'], opera: ['red'] },
+      buscadorValores: true,
+      inicio: 'prestadores',
+      menu: [
+        { titulo: 'Prestadores y convenios', items: ['prestadores', 'valores'] },
+        { titulo: 'Organización', items: ['asistente', 'vencimientos', 'configuracion'] }
+      ]
+    },
+    autorizaciones: {
+      nombre: 'Autorizaciones (ambulatorio)',
+      descripcion: 'Autoriza solo prácticas ambulatorias: laboratorios, consultas de especialistas, radiografías, ecografías, estudios y prácticas sin internación ni cirugía. Confirma la cobertura del paciente con un buscador puntual por DNI o CUIL/CUIT, sin el listado del padrón. Los pedidos de internación o cirugía los deriva a Internaciones y cirugías. No ve convenios ni valores, liquidaciones ni la auditoría de débitos.',
+      modulos: ['prestacional'],
+      escritura: true,
+      configuracion: false,
+      prestacional: { ve: ['autorizaciones'], opera: ['autorizaciones'] },
+      inicio: 'autorizaciones',
+      menu: [
+        { titulo: 'Autorizaciones (ambulatorio)', items: ['autorizaciones'] },
+        { titulo: 'Organización', items: ['asistente', 'vencimientos', 'configuracion'] }
+      ]
+    },
+    internaciones: {
+      nombre: 'Internaciones y cirugías',
+      descripcion: 'Sector que opera con hospitales y sanatorios de Care Salud, Celius y MyC: ingresos de internación, cirugías programadas y de urgencia, habitación, piso o UTI, médico tratante, diagnóstico, días, prórrogas, materiales y prótesis, y egresos. Recibe los pedidos que deriva Autorizaciones. Confirma la cobertura con un buscador puntual por DNI o CUIL/CUIT, sin el listado del padrón.',
+      modulos: ['prestacional'],
+      escritura: true,
+      configuracion: false,
+      // Con el directorio de prestadores (nombre, tipo, zona y empresas) para elegir el sanatorio, sin contratos ni valores
+      prestacional: { ve: ['internaciones'], opera: ['internaciones'], directorio: true },
+      inicio: 'internaciones',
+      menu: [
+        { titulo: 'Internaciones y cirugías', items: ['internaciones'] },
+        { titulo: 'Organización', items: ['asistente', 'vencimientos', 'configuracion'] }
+      ]
+    },
+    liquidacion: {
+      nombre: 'Liquidación de facturas',
+      descripcion: 'Controla las facturas de los prestadores: cruce automático con los valores convenidos vigentes, los débitos y no conformes que ya resolvió Auditoría médica, y la cobertura de cada práctica según la fecha en que se hizo (no por el token del día). Lee los convenios sin modificarlos. No ve la validación de credenciales ni el Padrón General.',
+      modulos: ['prestacional'],
+      escritura: true,
+      configuracion: false,
+      prestacional: { ve: ['liquidacion', 'red', 'auditoria'], opera: ['liquidacion'] },
+      inicio: 'liquidaciones',
+      menu: [
+        { titulo: 'Liquidación de facturas', items: ['liquidaciones'] },
+        { titulo: 'Organización', items: ['asistente', 'vencimientos', 'configuracion'] }
+      ]
+    },
+    medico: {
+      nombre: 'Dirección médica / Auditoría médica',
+      descripcion: 'Director médico y auditoría médica: auditoría médica de las Fichas de ingreso (etapa 3), auditoría de débitos y no conformes sobre las prestaciones y firma (hash) de las liquidaciones de prestadores y de las compras de medicamentos, insumos y prestaciones; sin su firma no se pueden pagar. Consulta en solo lectura el Monitor de internaciones y cirugías y el Buscador de valores y consumo por zona. No edita convenios ni opera la caja ni las liquidaciones.',
+      modulos: ['direccionMedica', 'prestacional', 'finanzas', 'comercial', 'telemedicina', 'ventas'],
+      lectura: ['finanzas', 'comercial', 'telemedicina', 'ventas'],
+      escritura: true,
+      configuracion: false,
+      firmaMedica: true,
+      // De Prestacional escribe solo la auditoría de débitos; el resto lo consulta (la red, las liquidaciones y las internaciones)
+      prestacional: { ve: ['red', 'liquidacion', 'auditoria', 'internaciones'], opera: ['auditoria'] },
+      buscadorValores: true,
+      inicio: 'direccion',
+      menu: [
+        { titulo: 'Dirección médica / Auditoría médica', items: ['direccion', { href: 'fichas', texto: 'Auditoría médica de Fichas' }, 'auditorias', 'internaciones-monitor', 'valores'] },
+        { titulo: 'Telemedicina', items: ['telemedicina'] },
+        { titulo: 'Organización', items: ['asistente', 'vencimientos', 'configuracion'] }
+      ]
     },
     legales: {
       nombre: 'Legales',
@@ -201,15 +295,6 @@
       legajos: 'ver',
       salud: false,
       juridico: true
-    },
-    medico: {
-      nombre: 'Dirección médica',
-      descripcion: 'Director médico: único rol que firma (firma hash) las liquidaciones de prestadores y las compras de medicamentos, insumos y prestaciones; sin su firma no se pueden pagar. Ve estadísticas, liquidaciones, autorizaciones, auditorías y compras. No modifica datos.',
-      modulos: ['direccionMedica', 'prestacional', 'finanzas', 'comercial', 'telemedicina', 'ventas'],
-      lectura: ['prestacional', 'finanzas', 'comercial', 'telemedicina', 'ventas'],
-      escritura: true,
-      configuracion: false,
-      firmaMedica: true
     },
     telemedico: {
       nombre: 'Telemedicina (médicos y veterinarios)',
@@ -315,6 +400,25 @@
   const tieneFirma = (rol) => firmaMedica(rol) || firmaAuditoria(rol) || firmaOverride(rol);
   const editaLegajos = (rol) => { const r = rolDe(rol); return !!r && r.escritura && r.legajos === 'editar'; };
   const veSalud = (rol) => { const r = rolDe(rol); return !!r && !!r.salud && r.modulos.includes('personal'); };
+  /** Las áreas de Prestacional que ve el rol: null si ve el módulo entero, [] si no lo tiene. */
+  const areasDe = (rol) => { const r = rolDe(rol); if (!r || !r.modulos.includes('prestacional')) return []; return r.prestacional ? r.prestacional.ve.slice() : null; };
+  /** ¿Ve esa área de Prestacional? (Los roles sin áreas propias ven todas.) */
+  const veArea = (rol, area) => { const a = areasDe(rol); return a === null || a.includes(area); };
+  /** ¿Opera (escribe) esa área? */
+  const operaArea = (rol, area) => {
+    const r = rolDe(rol);
+    if (!r || !r.escritura || !r.modulos.includes('prestacional') || (r.lectura || []).includes('prestacional')) return false;
+    return !r.prestacional || r.prestacional.opera.includes(area);
+  };
+  /** ¿Recibe el directorio reducido de prestadores (sin ver la red completa)? */
+  const directorioPrest = (rol) => { const r = rolDe(rol); return !!(r && r.prestacional && r.prestacional.directorio) && !veArea(rol, 'red'); };
+  /** Padrón General (listado abierto, con la cobertura de cada persona): solo Dirección y el área de Credenciales. */
+  const PADRON_GENERAL_ROLES = ['admin', 'credenciales'];
+  const vePadronGeneral = (rol) => PADRON_GENERAL_ROLES.includes(rol);
+  /** Buscador de valores y consumo por zona: Prestadores y convenios, Dirección médica (solo lectura) y Dirección. */
+  const veBuscadorValores = (rol) => rol === 'admin' || !!(rolDe(rol) || {}).buscadorValores;
+  /** Validar la credencial con el token en vivo: no la usan los sectores de Prestacional (cobertura puntual o por fecha). */
+  const usaValidador = (rol) => { const r = rolDe(rol); return !!r && !r.prestacional; };
   const puedeEscribir = (rol, col) => {
     const r = rolDe(rol);
     if (!r || !r.escritura) return false;
@@ -323,9 +427,17 @@
     if (LEGAJO.includes(col)) return editaLegajos(rol);
     if (AJUSTES_RRHH.includes(col)) return editaLegajos(rol) || !!r.configuracion;
     const m = moduloDe(col);
+    if (m === 'prestacional' && r.prestacional) return operaArea(rol, areaDe(col));
     return !!m && r.modulos.includes(m) && !(r.lectura || []).includes(m);
   };
-  const coleccionesDe = (rol) => COLECCIONES.filter((c) => GENERALES.includes(c) || puede(rol, moduloDe(c)));
+  const coleccionesDe = (rol) => COLECCIONES.filter((c) => {
+    if (GENERALES.includes(c)) return true;
+    const m = moduloDe(c);
+    if (!puede(rol, m)) return false;
+    if (m !== 'prestacional' || areasDe(rol) === null) return true;
+    // Sectores de Prestacional: las colecciones de sus áreas, los catálogos y, si corresponde, el directorio de prestadores
+    return CATALOGOS_PREST.includes(c) || veArea(rol, areaDe(c)) || (c === 'prestadores' && directorioPrest(rol));
+  });
   /** Documentos sensibles: certificados y estudios médicos, y la documentación legal (telegramas, sanciones). */
   const esDocSalud = (doc) => !!doc && (doc.entidad === 'ausencia' || doc.entidad === 'legal' || DOC_SALUD.includes(doc.categoria));
   const puedeVerDocumento = (rol, doc) => {
@@ -336,6 +448,12 @@
     if (doc.entidad === 'credencialPapel') return veCredenciales(rol);
     const m = ENTIDADES_DOC[doc.entidad];
     if (esDocSalud(doc) && !veSalud(rol)) return false;
+    // Sectores de Prestacional: la documentación del prestador (facturas y actas incluidas) la ve quien ve la red,
+    // las liquidaciones o la auditoría; la orden médica de una autorización, Autorizaciones e Internaciones
+    if (m === 'prestacional' && areasDe(rol) !== null && puede(rol, m)) {
+      if (doc.entidad === 'prestador') return veArea(rol, 'red') || veArea(rol, 'liquidacion') || veArea(rol, 'auditoria');
+      if (doc.entidad === 'autorizacion') return veArea(rol, 'autorizaciones') || veArea(rol, 'internaciones');
+    }
     return m === undefined ? rol === 'admin' : m === null ? !!rolDe(rol) : puede(rol, m);
   };
   /** ¿Puede adjuntar (o eliminar) un archivo en esta entidad? */
@@ -348,6 +466,12 @@
     if (entidad === 'personal' && /^Recibo de haberes/.test(categoria)) return puedeEscribir(rol, 'recibos');
     if (entidad === 'personal' || entidad === 'ausencia' || entidad === 'legal') return editaLegajos(rol);
     const m = ENTIDADES_DOC[entidad];
+    if (m === 'prestacional' && r.prestacional) {
+      // La red adjunta cualquier documento del prestador; Liquidación, el detalle de la factura; la Auditoría médica, el acta
+      if (entidad === 'prestador') return operaArea(rol, 'red') || (operaArea(rol, 'liquidacion') && categoria === 'Detalle de facturación') || (operaArea(rol, 'auditoria') && categoria === 'Acta de auditoría');
+      if (entidad === 'autorizacion') return operaArea(rol, 'autorizaciones');
+      return false;
+    }
     return !m || (r.modulos.includes(m) && !(r.lectura || []).includes(m));
   };
   /** Ausencia sin los datos médicos (para quien no ve la salud del personal). */
@@ -511,6 +635,10 @@
       else if (c === 'personal' && !salud) out[c] = list.map((p) => { const x = Object.assign({}, p); delete x.salud; return x; });
       else if (c === 'legales' && !salud && !(rolDe(rol) || {}).juridico) out[c] = [];
       else if (c === 'auditorias' && !puedeEscribir(rol, 'auditorias')) out[c] = list.map((a) => { const x = Object.assign({}, a, { hallazgos: a.hallazgos ? '(reservado)' : '' }); if (x.internacion) x.internacion = Object.assign({}, x.internacion, { diagnostico: '' }); return x; });
+      // Directorio de prestadores (Internaciones y cirugías): nombre, tipo, zona y empresas, sin contratos ni facturación
+      else if (c === 'prestadores' && directorioPrest(rol)) out[c] = list.filter((x) => x.estado !== 'Baja').map((x) => { const y = { directorio: true }; CAMPOS_DIRECTORIO.forEach((k) => { if (x[k] !== undefined) y[k] = x[k]; }); return y; });
+      // Internaciones: el diagnóstico es dato de salud; lo ven quien las opera, la Dirección médica y Dirección
+      else if (c === 'internaciones' && !operaArea(rol, 'internaciones') && !firmaMedica(rol)) out[c] = list.map((x) => Object.assign({}, x, { diagnostico: x.diagnostico ? '(reservado)' : '' }));
       else if (c === 'tokensCredencial') out[c] = list.map((t) => { const x = Object.assign({}, t); delete x.codigoHash; return x; });
       else if (c === 'avisosCredencial') out[c] = list.map((a) => { const x = Object.assign({}, a); delete x._destino; return x; });
       // Circuito de altas de credenciales: solo para quienes ven el módulo (oculto en Auditoría comercial);
@@ -546,8 +674,9 @@
     // Los parámetros del análisis con IA y el historial de la fórmula: solo Dirección y administración
     else out.config = configTelefonicaPara(out.config, rol);
     // Las firmas de sus liquidaciones las ve Prestacional, y las de sus compras, Finanzas
-    if (!out.firmas && (puede(rol, 'prestacional') || puede(rol, 'finanzas'))) {
-      out.firmas = (Array.isArray(db.firmas) ? db.firmas : []).filter((f) => (f.tipo === 'liquidacion' && puede(rol, 'prestacional')) || (f.tipo === 'compra' && puede(rol, 'finanzas'))).map(sinClave);
+    const veLiq = puede(rol, 'prestacional') && veArea(rol, 'liquidacion');
+    if (!out.firmas && (veLiq || puede(rol, 'finanzas'))) {
+      out.firmas = (Array.isArray(db.firmas) ? db.firmas : []).filter((f) => (f.tipo === 'liquidacion' && veLiq) || (f.tipo === 'compra' && puede(rol, 'finanzas'))).map(sinClave);
     }
     return out;
   }
@@ -723,6 +852,16 @@
     AJUSTES_RRHH,
     DOC_SALUD,
     ROLES,
+    AREAS_PRESTACIONAL,
+    areaDe,
+    areasDe,
+    veArea,
+    operaArea,
+    directorioPrest,
+    PADRON_GENERAL_ROLES,
+    vePadronGeneral,
+    veBuscadorValores,
+    usaValidador,
     ETAPAS,
     LISTAS,
     moduloDe,

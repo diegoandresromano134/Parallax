@@ -20,6 +20,7 @@ const CA = require('../js/core/credenciales-alta.js');
 const modelo = require('../js/core/modelo.js');
 const demo = require('../js/core/demo.js');
 const O = require('../js/core/ordenes.js');
+const I = require('../js/core/internaciones.js');
 const { fechas } = require('../js/core/calculos.js');
 
 const hoy = fechas.hoy();
@@ -212,10 +213,24 @@ test('bajas del padrón ARCA/SSS: ejecutar la baja bloquea al grupo y queda con 
   assert.throws(() => CA.opsEjecutarBaja(db, a.id, { motivo: 'otra vez', usuario, nuevoId }), /ya se ejecutó/);
 });
 
-test('Padrón General: Prestaciones lo ve entero, Telemedicina solo sus pacientes; quién ve y quién opera Credenciales', () => {
+test('Padrón General: el listado abierto es de Dirección y Credenciales; los sectores de Prestacional solo sus pacientes; Telemedicina solo los suyos', () => {
   const db = demo.generar();
   assert.equal(CA.padronParaRol(db, modelo.ROLES.comercial.modulos, hoy), null, 'Comercial lo calcula en el navegador');
-  const pres = CA.padronParaRol(db, modelo.ROLES.prestaciones.modulos, hoy);
+  assert.deepEqual(modelo.PADRON_GENERAL_ROLES.slice().sort(), ['admin', 'credenciales']);
+  ['prestaciones', 'autorizaciones', 'internaciones', 'liquidacion', 'medico'].forEach((r) => assert.equal(modelo.vePadronGeneral(r), false, `${r} no ve el listado abierto`));
+  // Prestadores y convenios y Liquidación no reciben personas; Autorizaciones e Internaciones, solo las de sus pedidos
+  const general = CA.padronParaRol(db, modelo.ROLES.prestaciones.modulos, hoy);
+  const sector = (rol) => I.padronDelSector(db, general, modelo.areasDe(rol));
+  assert.equal(sector('prestaciones').length, 0);
+  assert.equal(sector('liquidacion').length, 0);
+  const deAut = new Set(db.autorizaciones.map((x) => `${x.afiliadoId}|${x.miembroId || x.afiliadoId}`));
+  const aut = sector('autorizaciones');
+  assert.ok(aut.length > 0 && aut.length < general.length && aut.every((f) => deAut.has(`${f.afiliadoId}|${f.miembroId}`)));
+  const deInt = new Set(db.internaciones.map((x) => `${x.afiliadoId}|${x.miembroId || x.afiliadoId}`));
+  const int = sector('internaciones');
+  assert.ok(int.length > 0 && int.every((f) => deInt.has(`${f.afiliadoId}|${f.miembroId}`)));
+  // El padrón completo (Dirección y Credenciales)
+  const pres = CA.padronGeneral(db, hoy);
   assert.ok(pres.length > 10);
   const claves = new Set(pres.map((f) => f.cobertura.clave));
   ['definitivo', 'provisorio', 'suspendido', 'baja_manual'].forEach((k) => assert.ok(claves.has(k), `etiqueta ${k}`));
@@ -412,7 +427,8 @@ test('servidor: permisos, enlace seguro con DNI, carga y validación de papeles,
   assert.equal(tk.status, 200);
   const baja = await pedir(opera, '/api/credenciales/manual', { json: { afiliadoId: A.id, miembroId: lucia.miembroId, accion: 'baja', motivo: 'Baja manual sin causa' } });
   assert.equal(baja.status, 200);
-  const val = await pedir(pres, '/api/credenciales/validar', { json: { numero: credLucia.numero, token: tk.data.codigo } });
+  assert.equal((await pedir(pres, '/api/credenciales/validar', { json: { numero: credLucia.numero, token: tk.data.codigo } })).status, 403, 'Prestadores y convenios no valida el token en vivo');
+  const val = await pedir(area, '/api/credenciales/validar', { json: { numero: credLucia.numero, token: tk.data.codigo } });
   assert.equal(val.data.valida, false, 'el token se bloqueó al instante');
   assert.equal(val.data.afiliado, null);
   assert.equal(val.data.cobertura.clave, 'baja_manual', 'el prestador ve la etiqueta roja, sin datos personales');
@@ -420,7 +436,7 @@ test('servidor: permisos, enlace seguro con DNI, carga y validación de papeles,
   const reAlta = await pedir(opera, '/api/credenciales/manual', { json: { afiliadoId: A.id, miembroId: lucia.miembroId, accion: 'alta', motivo: 'Error del sistema' } });
   assert.equal(reAlta.status, 200);
   const tk2 = await pedir(opera, `/api/credenciales/${credLucia.id}/token`, { json: {} });
-  const val2 = await pedir(pres, '/api/credenciales/validar', { json: { numero: credLucia.numero, token: tk2.data.codigo } });
+  const val2 = await pedir(area, '/api/credenciales/validar', { json: { numero: credLucia.numero, token: tk2.data.codigo } });
   assert.equal(val2.data.valida, true);
   assert.equal(val2.data.afiliado.cobertura.clave, 'definitivo');
   assert.equal((await pedir(area, `/api/credenciales/${credLucia.id}/token`, { json: {} })).status, 200, 'el área operativa también genera el token');
@@ -443,11 +459,15 @@ test('servidor: permisos, enlace seguro con DNI, carga y validación de papeles,
   assert.equal(CA.bajasPendientes(_db()).length, pend.length - 1);
   assert.equal((await pedir(opera, `/api/credenciales/bajas/${pend[0].id}/ejecutar`, { json: { motivo: 'otra vez' } })).status, 409);
 
-  // Padrón General: Prestaciones recibe la cobertura de cada persona, sin ver Afiliados
+  // Padrón General: el listado abierto no llega a Prestadores y convenios (ni Afiliados)
   const vp = await pedir(pres, '/api/datos');
-  assert.ok(Array.isArray(vp.data.padronCobertura) && vp.data.padronCobertura.length > 10);
+  assert.ok(Array.isArray(vp.data.padronCobertura));
+  assert.equal(vp.data.padronCobertura.length, 0, 'sin listado abierto del padrón');
   assert.equal(vp.data.afiliados, undefined);
-  const filaJ = vp.data.padronCobertura.find((f) => f.afiliadoId === P.id && f.miembroId === joaquin.miembroId);
+  // El área de Credenciales lo arma con los afiliados: el familiar sin papeles figura suspendido
+  const vc = await pedir(area, '/api/datos');
+  assert.ok(Array.isArray(vc.data.afiliados) && vc.data.afiliados.length > 0);
+  const filaJ = CA.padronGeneral(vc.data, hoy).find((f) => f.afiliadoId === P.id && f.miembroId === joaquin.miembroId);
   assert.equal(filaJ.cobertura.texto, 'Suspendido — falta documentación');
   const va = await pedir(audi, '/api/datos');
   ['altasCredencial', 'papelesCredencial', 'historialCredencial'].forEach((c) => assert.equal((va.data[c] || []).length, 0, `Auditoría comercial no ve ${c}`));

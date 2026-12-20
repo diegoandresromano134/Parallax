@@ -16,7 +16,7 @@
   'use strict';
 
   /** Versión de los datos de ejemplo: si cambia, la demostración regenera los guardados en el navegador. */
-  const VERSION = 18; // 2: legajos, vacaciones, legales y prestacional · 3: credenciales digitales · 4: firmas de la Dirección médica · 5: expedientes y buzón de Legales · 6: asistente telefónico, autorizaciones y telemedicina · 7: Ventas y Auditoría de Fichas · 8: Clave Fiscal al final, domicilio completo y trazabilidad por nombre · 9: Celius y MyC (antes Celsius y MIC) · 10: código de plan MyC-PMO · 11: correcciones que habilita Auditoría al observar y aporte mínimo PMO · 12: etapas con nombre claro, broker y auditora con nombre y apellido · 13: obra social del padrón RNAS y modalidad de pago de la cuota · 14: importaciones de altas y bajas del padrón ARCA/SSS · 15: altas de credenciales por plan, provisorias de 15 días, robot de avisos y tilde manual · 16: pedidos de autorización de familiares con la credencial suspendida o provisoria · 17: auditoría telefónica con rol propio, cuestionario de la empresa, intentos de llamado e informe orientativo · 18: DNI y CUIL/CUIT de cada titular y de cada familiar (buscador de la App del afiliado)
+  const VERSION = 19; // 2: legajos, vacaciones, legales y prestacional · 3: credenciales digitales · 4: firmas de la Dirección médica · 5: expedientes y buzón de Legales · 6: asistente telefónico, autorizaciones y telemedicina · 7: Ventas y Auditoría de Fichas · 8: Clave Fiscal al final, domicilio completo y trazabilidad por nombre · 9: Celius y MyC (antes Celsius y MIC) · 10: código de plan MyC-PMO · 11: correcciones que habilita Auditoría al observar y aporte mínimo PMO · 12: etapas con nombre claro, broker y auditora con nombre y apellido · 13: obra social del padrón RNAS y modalidad de pago de la cuota · 14: importaciones de altas y bajas del padrón ARCA/SSS · 15: altas de credenciales por plan, provisorias de 15 días, robot de avisos y tilde manual · 16: pedidos de autorización de familiares con la credencial suspendida o provisoria · 17: auditoría telefónica con rol propio, cuestionario de la empresa, intentos de llamado e informe orientativo · 18: DNI y CUIL/CUIT de cada titular y de cada familiar (buscador de la App del afiliado) · 19: Prestacional en cinco sectores: internaciones y cirugías, red por zona y empresa, consumo por zona y cobertura por fecha de la práctica
 
   const { fechas, r2 } = calc;
 
@@ -311,6 +311,336 @@
     aud({ tipo: 'Terreno', fecha: `${per}-22`, afiliado: nombreAf(afs[3]), auditorPrestador: '', internacion: { ingreso: `${per}-20`, egreso: '', diagnostico: 'Síndrome coronario agudo', diasFacturados: 3, diasReconocidos: 3 }, hallazgos: 'Visita en unidad coronaria: evolución favorable, se prevé pase a sala general en 48 h.' });
     aud({ tipo: 'Terreno', prestadorId: clinica.id, fecha: fechas.sumarDias(hoy, -6), periodo: actual, ambito: 'Ambulatorio', afiliado: '', auditorPrestador: '', internacion: null, resultado: 'Con observaciones', hallazgos: 'Control de consultorios externos: falta la señalización de accesibilidad y se constató demora en la entrega de turnos de ecografía.' });
     db.liquidaciones.push({ id: id('liq'), prestadorId: sanatorio.id, periodo: per, tipo: 'Internación', estado: 'En revisión', factura: { tipo: 'Factura A', puntoVenta: '0007', numero: String(ent(10000, 99999)).padStart(8, '0'), fecha: fechas.sumarDias(`${actual}-01`, 3), importe: Math.round(lineasInt.reduce((s, l) => s + l.importe, 0)) }, lineas: lineasInt, documentoId: null, observaciones: '', creadoEn: ts });
+  }
+
+  /* ---------- Prestacional en cinco sectores: red por zona y empresa, consumo por práctica e internaciones ----------
+     Corre al final de generar() con su propio azar, así el resto de los datos de ejemplo queda igual.
+     · Prestadores en CABA, Zona Sur, Zona Oeste, Zona Norte e Interior (4 a 7 comparables por práctica en cada zona
+       del AMBA), cada uno con las empresas que atiende, su habilitación, un contrato por empresa y dos versiones de
+       valores aprobadas.
+     · Consumo mensual de 12 meses y el mes en curso (al día de hoy) por prestador y práctica, repartido por empresa.
+     · Internaciones y cirugías en curso, programadas, derivadas por Autorizaciones, egresadas y una cancelada.
+     · Dos pedidos de internación o cirugía abiertos en Autorizaciones, para probar «Derivar a Internaciones y Cirugías».
+     · Una factura en borrador de un laboratorio de Zona Sur con prácticas de personas activas, dadas de baja antes de
+       la práctica, sin alta todavía y sin identificar, para probar la cobertura a la fecha de la práctica. */
+  function redZonasDemo(db, { hoy, semilla, id, ts, actual }) {
+    const rnd = rng(semilla + 97);
+    const ent = (a, b) => a + Math.floor(rnd() * (b - a + 1));
+    const entre = (a, b) => a + rnd() * (b - a);
+    const primero = (m) => `${fechas.sumarMeses(actual, -m)}-01`;
+    ['prestadores', 'habilitaciones', 'contratosPrest', 'listasValores', 'consumosPrest', 'internaciones', 'autorizaciones', 'liquidaciones'].forEach((c) => { if (!Array.isArray(db[c])) db[c] = []; });
+    const instante = (fecha, hh, mm = 0) => new Date(`${fecha}T${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:00-03:00`).toISOString();
+    const EMPRESAS = ['care', 'celius', 'myc'];
+    const NOMBRE_EMPRESA = { care: 'Care Salud', celius: 'Celius', myc: 'MyC' };
+
+    // Códigos de cada práctica con su valor de referencia en CABA (cada prestador aplica su factor)
+    const CODIGOS = {
+      rx: [['32.01.01', 'Radiografía de tórax (frente y perfil)', 16000], ['32.01.05', 'Radiografía de columna lumbar', 21000]],
+      eco: [['34.02.01', 'Ecografía abdominal', 38000], ['34.02.05', 'Ecografía ginecológica', 34000], ['34.02.10', 'Ecografía Doppler de miembros', 62000]],
+      mamo: [['36.01.01', 'Mamografía bilateral', 41000]],
+      rmn: [['34.03.01', 'Tomografía computada de cerebro', 120000, true], ['34.03.05', 'Tomografía de abdomen y pelvis', 185000, true], ['34.04.01', 'Resonancia magnética de rodilla', 210000, true], ['34.04.05', 'Resonancia magnética de columna', 240000, true]],
+      lab: [['66.01.01', 'Hemograma completo', 6500], ['66.01.02', 'Glucemia', 3200], ['66.01.03', 'Perfil lipídico', 9800], ['66.01.04', 'Uremia', 3100], ['66.01.05', 'Creatininemia', 3300], ['66.01.10', 'TSH', 8900], ['66.01.11', 'T4 libre', 9100], ['66.01.20', 'Urocultivo', 7500], ['66.01.21', 'Orina completa', 4200], ['66.01.30', 'Hemoglobina glicosilada', 11200], ['66.01.40', 'PCR ultrasensible', 9600], ['66.01.50', 'Vitamina D', 22000, true]],
+      consulta: [['42.01.01', 'Consulta médica en consultorio', 18000], ['42.01.02', 'Consulta en guardia', 24000]],
+      ecg: [['17.01.01', 'Electrocardiograma', 12000], ['18.01.01', 'Ergometría', 45000]],
+      kine: [['25.01.01', 'Kinesiología (sesión)', 9000]]
+    };
+    const PLANTILLAS = {
+      img1: { tipo: 'Clínica', practicas: ['rx', 'eco', 'mamo', 'rmn'], nombres: ['Diagnóstico por Imágenes', 'Centro de Imágenes'] },
+      img2: { tipo: 'Clínica', practicas: ['rx', 'eco', 'mamo', 'rmn'], nombres: ['Instituto de Diagnóstico', 'Imágenes Médicas'] },
+      img3: { tipo: 'Clínica', practicas: ['rx', 'eco', 'mamo'], nombres: ['Centro Radiológico', 'Rayos y Ecografía'] },
+      img4: { tipo: 'Clínica', practicas: ['rx', 'eco', 'rmn'], nombres: ['Resonancia y Tomografía', 'Centro de Alta Complejidad en Imágenes'] },
+      img5: { tipo: 'Clínica', practicas: ['rx', 'eco'], nombres: ['Radiología'] },
+      san: { tipo: 'Sanatorio', practicas: ['consulta', 'ecg', 'rx', 'eco', 'lab', 'kine'], nombres: ['Sanatorio'], camas: true },
+      cli: { tipo: 'Clínica', practicas: ['consulta', 'ecg', 'lab', 'kine'], nombres: ['Clínica', 'Policlínico'], camas: true },
+      cm1: { tipo: 'Clínica', practicas: ['consulta', 'ecg', 'kine'], nombres: ['Centro Médico'] },
+      cm2: { tipo: 'Clínica', practicas: ['consulta', 'ecg', 'mamo', 'rmn'], nombres: ['Instituto Médico', 'Consultorios Médicos'] },
+      lab1: { tipo: 'Clínica', practicas: ['lab'], nombres: ['Laboratorio'] },
+      lab2: { tipo: 'Clínica', practicas: ['lab'], nombres: ['Análisis Clínicos'] },
+      lab3: { tipo: 'Clínica', practicas: ['lab'], nombres: ['Bioquímica'] },
+      lab4: { tipo: 'Clínica', practicas: ['lab'], nombres: ['Laboratorio Central'] },
+      kin: { tipo: 'Clínica', practicas: ['kine'], nombres: ['Kinesiología y Rehabilitación', 'Centro de Rehabilitación'] }
+    };
+    // [plantilla, localidad, partido, provincia]
+    const RED = {
+      CABA: { factor: 1.08, cp: 'C1', lugares: [['img1', 'Flores', '', 'CABA'], ['img2', 'Villa Urquiza', '', 'CABA'], ['img3', 'Recoleta', '', 'CABA'], ['cli', 'Balvanera', '', 'CABA'], ['cm1', 'Barracas', '', 'CABA'], ['cm2', 'Villa Devoto', '', 'CABA'], ['lab1', 'Colegiales', '', 'CABA'], ['lab2', 'Núñez', '', 'CABA'], ['lab3', 'Boedo', '', 'CABA'], ['kin', 'San Telmo', '', 'CABA']] },
+      'Zona Sur': { factor: 0.95, cp: 'B18', lugares: [['img1', 'Lomas de Zamora', 'Lomas de Zamora', 'Buenos Aires'], ['img2', 'Lanús', 'Lanús', 'Buenos Aires'], ['img3', 'Quilmes', 'Quilmes', 'Buenos Aires'], ['img4', 'Banfield', 'Lomas de Zamora', 'Buenos Aires'], ['img5', 'Adrogué', 'Almirante Brown', 'Buenos Aires'], ['san', 'Temperley', 'Lomas de Zamora', 'Buenos Aires'], ['cli', 'Avellaneda', 'Avellaneda', 'Buenos Aires'], ['cm1', 'Monte Grande', 'Esteban Echeverría', 'Buenos Aires'], ['cm2', 'Berazategui', 'Berazategui', 'Buenos Aires'], ['lab1', 'Bernal', 'Quilmes', 'Buenos Aires'], ['lab2', 'Wilde', 'Avellaneda', 'Buenos Aires'], ['lab3', 'Florencio Varela', 'Florencio Varela', 'Buenos Aires'], ['lab4', 'Burzaco', 'Almirante Brown', 'Buenos Aires'], ['kin', 'Remedios de Escalada', 'Lanús', 'Buenos Aires']] },
+      'Zona Oeste': { factor: 0.97, cp: 'B17', lugares: [['img1', 'Morón', 'Morón', 'Buenos Aires'], ['img2', 'Castelar', 'Morón', 'Buenos Aires'], ['img3', 'Ituzaingó', 'Ituzaingó', 'Buenos Aires'], ['img4', 'San Justo', 'La Matanza', 'Buenos Aires'], ['san', 'Haedo', 'Morón', 'Buenos Aires'], ['cli', 'Merlo', 'Merlo', 'Buenos Aires'], ['cm1', 'Moreno', 'Moreno', 'Buenos Aires'], ['cm2', 'Hurlingham', 'Hurlingham', 'Buenos Aires'], ['lab1', 'Caseros', 'Tres de Febrero', 'Buenos Aires'], ['lab2', 'Ciudadela', 'Tres de Febrero', 'Buenos Aires'], ['lab3', 'Padua', 'Merlo', 'Buenos Aires'], ['kin', 'Ramos Mejía', 'La Matanza', 'Buenos Aires']] },
+      'Zona Norte': { factor: 1.05, cp: 'B16', lugares: [['img1', 'San Isidro', 'San Isidro', 'Buenos Aires'], ['img2', 'Martínez', 'San Isidro', 'Buenos Aires'], ['img3', 'Olivos', 'Vicente López', 'Buenos Aires'], ['img4', 'Pilar', 'Pilar', 'Buenos Aires'], ['san', 'Tigre', 'Tigre', 'Buenos Aires'], ['cli', 'San Fernando', 'San Fernando', 'Buenos Aires'], ['cm1', 'Florida', 'Vicente López', 'Buenos Aires'], ['cm2', 'Munro', 'Vicente López', 'Buenos Aires'], ['lab1', 'Beccar', 'San Isidro', 'Buenos Aires'], ['lab2', 'Escobar', 'Escobar', 'Buenos Aires'], ['lab3', 'San Miguel', 'San Miguel', 'Buenos Aires'], ['kin', 'Vicente López', 'Vicente López', 'Buenos Aires']] },
+      Interior: { factor: 0.88, cp: '', lugares: [['san', 'Rosario', 'Rosario', 'Santa Fe'], ['cli', 'Córdoba', 'Capital', 'Córdoba'], ['img1', 'Mar del Plata', 'General Pueyrredón', 'Buenos Aires'], ['img3', 'Mendoza', 'Capital', 'Mendoza'], ['lab1', 'Villa Carlos Paz', 'Punilla', 'Córdoba'], ['cm1', 'Neuquén', 'Confluencia', 'Neuquén']] }
+    };
+    const CALLES = ['Av. Hipólito Yrigoyen', 'Av. Mitre', 'Av. Rivadavia', 'Av. San Martín', 'Belgrano', 'Sarmiento', 'Av. Libertador', 'Moreno', 'Av. Pavón', 'Italia', 'Alsina', '25 de Mayo', 'Av. Calchaquí', 'España', 'Av. Maipú'];
+    const ORGANISMO = { CABA: 'Ministerio de Salud de la Ciudad', 'Buenos Aires': 'Ministerio de Salud de la Provincia de Buenos Aires' };
+    const VOLUMEN = { // prácticas por mes en toda la zona, todas las empresas
+      rx: { CABA: 380, 'Zona Sur': 342, 'Zona Oeste': 290, 'Zona Norte': 260, Interior: 90 },
+      lab: { CABA: 2050, 'Zona Sur': 1820, 'Zona Oeste': 1510, 'Zona Norte': 1360, Interior: 480 },
+      eco: { CABA: 260, 'Zona Sur': 214, 'Zona Oeste': 182, 'Zona Norte': 171, Interior: 58 },
+      rmn: { CABA: 112, 'Zona Sur': 71, 'Zona Oeste': 63, 'Zona Norte': 66, Interior: 19 },
+      consulta: { CABA: 1210, 'Zona Sur': 905, 'Zona Oeste': 812, 'Zona Norte': 748, Interior: 296 },
+      kine: { CABA: 505, 'Zona Sur': 426, 'Zona Oeste': 381, 'Zona Norte': 358, Interior: 137 },
+      mamo: { CABA: 121, 'Zona Sur': 96, 'Zona Oeste': 81, 'Zona Norte': 87, Interior: 26 },
+      ecg: { CABA: 188, 'Zona Sur': 163, 'Zona Oeste': 139, 'Zona Norte': 131, Interior: 48 }
+    };
+    const cuitPrestador = (n) => cuilPara(70000000 + n, '30');
+    const redondo10 = (v) => Math.round(v / 10) * 10;
+
+    // Los prestadores que ya existían quedan con su zona normalizada y las empresas que atienden
+    const UNIDADES_EXISTENTES = { 'PR-0001': ['care', 'celius', 'myc'], 'PR-0002': ['care', 'celius'], 'PR-0003': ['care', 'celius', 'myc'], 'PR-0004': ['care', 'myc'], 'PR-0005': ['care', 'celius', 'myc'], 'PR-0006': ['care', 'celius', 'myc'], 'PR-0007': ['care'], 'PR-0008': ['care', 'celius'], 'PR-0009': ['care'] };
+    db.prestadores.forEach((p) => { p.zona = prest.zonaDe(p); if (!p.unidades && UNIDADES_EXISTENTES[p.codigo]) p.unidades = UNIDADES_EXISTENTES[p.codigo].slice(); });
+
+    let n = db.prestadores.reduce((mx, p) => Math.max(mx, Number(String(p.codigo || '').replace(/\D/g, '')) || 0), 0);
+    const nuevos = [];
+    Object.keys(RED).forEach((zona) => {
+      const z = RED[zona];
+      const usados = {};
+      z.lugares.forEach(([pl, localidad, partido, provincia], k) => {
+        const t = PLANTILLAS[pl];
+        const base = t.nombres[(usados[pl] = (usados[pl] || 0) + 1) % t.nombres.length];
+        n += 1;
+        const nombre = `${base} ${localidad} (demo)`;
+        const unidades = EMPRESAS.filter((e, i) => (i === 0 ? rnd() < 0.92 : rnd() < (i === 1 ? 0.62 : 0.56)));
+        if (!unidades.length) unidades.push('care');
+        const p = {
+          id: id('pre'), codigo: `PR-${String(n).padStart(4, '0')}`, tipo: t.tipo, estado: 'Activo',
+          razonSocial: `${base} ${localidad} ${k % 2 ? 'S.R.L.' : 'S.A.'} (demo)`, nombreFantasia: nombre, cuit: cuitPrestador(n),
+          condicionIva: t.tipo === 'Sanatorio' ? 'Responsable Inscripto' : 'Exento', complejidad: t.tipo === 'Sanatorio' ? 'Alta' : (t.camas ? 'Media' : 'Baja'), camas: t.tipo === 'Sanatorio' ? ent(90, 220) : (t.camas ? ent(30, 70) : 0),
+          zona, unidades, domicilio: `${CALLES[ent(0, CALLES.length - 1)]} ${ent(100, 4800)}`, localidad, partido, provincia, cp: z.cp ? `${z.cp}${ent(10, 99)}` : '',
+          contacto: { telefono: `${provincia === 'CABA' || provincia === 'Buenos Aires' && zona !== 'Interior' ? '011' : '0' + ent(220, 380)} ${ent(4200, 4799)}-${String(ent(0, 9999)).padStart(4, '0')}`, email: `convenios@${base.toLowerCase().normalize('NFD').replace(/[^a-z]/g, '').slice(0, 14)}-${localidad.toLowerCase().normalize('NFD').replace(/[^a-z]/g, '').slice(0, 10)}-demo.com.ar` },
+          planes: ['Integral', 'Plus'], notas: '', creadoEn: ts, practicasRed: t.practicas.slice()
+        };
+        db.prestadores.push(p);
+        nuevos.push({ p, t, zona, factor: z.factor * entre(0.8, 1.32) });
+      });
+    });
+    // En el AMBA cada práctica queda con al menos 3 prestadores por empresa
+    Object.keys(RED).filter((z) => z !== 'Interior').forEach((zona) => {
+      Object.keys(CODIGOS).forEach((pr) => {
+        const de = nuevos.filter((x) => x.zona === zona && x.t.practicas.includes(pr));
+        ['celius', 'myc'].forEach((e) => {
+          let tienen = de.filter((x) => x.p.unidades.includes(e)).length;
+          de.filter((x) => !x.p.unidades.includes(e)).forEach((x) => { if (tienen < 3) { x.p.unidades.push(e); tienen += 1; } });
+        });
+      });
+    });
+    nuevos.forEach(({ p }) => { p.unidades = EMPRESAS.filter((e) => p.unidades.includes(e)); delete p.practicasRed; });
+
+    // Habilitación, un contrato por empresa y dos versiones de valores aprobadas (hace 13 y 5 meses)
+    let nc = 100;
+    nuevos.forEach(({ p, t, factor }) => {
+      const otorgada = fechas.sumarDias(hoy, -ent(400, 2200));
+      const vence = rnd() < 0.08 ? fechas.sumarDias(hoy, ent(10, 55)) : fechas.sumarDias(hoy, ent(150, 1500));
+      db.habilitaciones.push({ id: id('hab'), prestadorId: p.id, tipo: t.camas || t.tipo === 'Sanatorio' ? 'Habilitación sanitaria (Ministerio de Salud)' : 'Habilitación de servicio o unidad', numero: `${t.tipo === 'Sanatorio' ? 'HS' : 'HSU'}-${ent(1000, 9999)}/${otorgada.slice(0, 4)}`, organismo: ORGANISMO[p.provincia] || `Ministerio de Salud de la Provincia de ${p.provincia}`, expediente: '', fechaOtorgamiento: otorgada, vencimiento: vence, domicilio: p.domicilio, localidad: p.localidad, provincia: p.provincia, alcance: t.practicas.map((x) => prest.practicaZona(x).nombre).join(', '), documentoId: null, origen: 'manual', revisar: false, observaciones: '', creadoEn: ts });
+      p.unidades.forEach((e) => {
+        nc += 1;
+        db.contratosPrest.push({ id: id('ctr'), prestadorId: p.id, unidad: e, numero: `C-2025/${nc}`, estado: 'Vigente', modalidad: 'Por prestación (nomenclador)', objeto: `Prácticas ambulatorias (${t.practicas.map((x) => prest.practicaZona(x).nombre.toLowerCase()).join(', ')}) para afiliados de ${NOMBRE_EMPRESA[e]}.`, vigenciaDesde: '2025-07-01', vigenciaHasta: '2027-06-30', renovacionAutomatica: true, preavisoDias: 60, plazoPagoDias: 30, plazoPresentacionDias: 10, topeMensual: 0, actualizacion: 'Ajuste trimestral según acuerdo de partes, con referencia al índice de precios al consumidor (INDEC).', observaciones: '', documentoId: null, origen: 'manual', revisar: false, adendas: [], creadoEn: ts });
+      });
+      const items = [];
+      t.practicas.forEach((pr) => CODIGOS[pr].forEach(([c, d, v, aut]) => items.push({ codigo: c, descripcion: d, valor: redondo10(v * factor * entre(0.97, 1.03)), ambito: 'Ambulatorio', tipo: 'Práctica', requiereAutorizacion: !!aut })));
+      const aumento = entre(1.09, 1.14);
+      const desdes = [primero(13), primero(5)];
+      const v1 = items.map((x) => Object.assign({}, x, { valor: redondo10(x.valor / aumento) }));
+      const l1 = { id: id('lst'), prestadorId: p.id, grupo: 'Valores generales', version: 1, estado: 'aprobada', vigenciaDesde: desdes[0], vigenciaHasta: fechas.sumarDias(desdes[1], -1), items: v1, documentoId: null, origen: 'manual', conIA: false, confianza: 'alta', observaciones: '', aprobadaPor: 'prestaciones', aprobadaEn: `${desdes[0]}T12:00:00.000Z`, creadoEn: ts, comparativo: null };
+      const l2 = { id: id('lst'), prestadorId: p.id, grupo: 'Valores generales', version: 2, estado: 'aprobada', vigenciaDesde: desdes[1], vigenciaHasta: null, items, documentoId: null, origen: 'planilla', conIA: true, confianza: 'alta', observaciones: '', aprobadaPor: 'prestaciones', aprobadaEn: `${desdes[1]}T12:00:00.000Z`, creadoEn: ts };
+      l2.comparativo = Object.assign({ contraId: l1.id }, prest.comparar(l1, l2).resumen);
+      db.listasValores.push(l1, l2);
+    });
+
+    // Consumo mensual por prestador y práctica: 12 meses y el mes en curso hasta hoy
+    const meses = fechas.rango(fechas.sumarMeses(actual, -12), actual);
+    const diaHoy = Number(hoy.slice(8, 10));
+    const diasMes = Number(fechas.ultimoDia(actual).slice(8, 10));
+    const PESO_EMPRESA = { care: 0.62, celius: 0.22, myc: 0.16 };
+    const valorMedio = (p, pr, fecha) => {
+      let suma = 0; let peso = 0;
+      CODIGOS[pr].forEach(([c], k) => { const v = prest.valorVigente(db, p.id, c, fecha); if (v) { const w = k === 0 ? 2 : 1; suma += v.valor * w; peso += w; } });
+      return peso ? suma / peso : 0;
+    };
+    const estacional = (pr, periodo, k) => {
+      const mes = Number(periodo.slice(5, 7));
+      let f = 1 + 0.006 * (k - 12);
+      if (mes === 1) f *= 0.84; else if (mes === 2) f *= 0.9; else if (mes === 12) f *= 0.95;
+      if ((pr === 'consulta' || pr === 'rx' || pr === 'lab') && mes >= 6 && mes <= 8) f *= 1.1;
+      return f * entre(0.93, 1.07);
+    };
+    const reparto = (cantidad, unidades) => {
+      const tot = unidades.reduce((s, e) => s + PESO_EMPRESA[e], 0);
+      const crudo = unidades.map((e) => ({ e, x: (cantidad * PESO_EMPRESA[e]) / tot }));
+      const out = {};
+      let asignado = 0;
+      crudo.forEach((c) => { out[c.e] = Math.floor(c.x); asignado += out[c.e]; });
+      crudo.sort((a, b) => (b.x - Math.floor(b.x)) - (a.x - Math.floor(a.x))).forEach((c) => { if (asignado < cantidad) { out[c.e] += 1; asignado += 1; } });
+      return out;
+    };
+    Object.keys(RED).forEach((zona) => {
+      Object.keys(CODIGOS).forEach((pr) => {
+        const ref = prest.practicaZona(pr).referencia;
+        const enZona = db.prestadores.filter((p) => !p.directorio && p.estado !== 'Baja' && prest.zonaDe(p) === zona && prest.valorVigente(db, p.id, ref, hoy));
+        if (!enZona.length) return;
+        // Más volumen a algunos de los caros: la derivación de hoy no sigue al precio (de ahí la oportunidad de ahorro)
+        const valores = enZona.map((p) => prest.valorVigente(db, p.id, ref, hoy).valor).sort((a, b) => a - b);
+        const mediana = valores[Math.floor(valores.length / 2)];
+        const pesos = enZona.map((p) => { const v = prest.valorVigente(db, p.id, ref, hoy).valor; return { p, w: entre(0.55, 1.45) * (v > mediana && rnd() < 0.6 ? 1.25 : 1) }; });
+        const tot = pesos.reduce((s, x) => s + x.w, 0);
+        pesos.forEach(({ p, w }) => {
+          const unidades = prest.unidadesDe(p);
+          meses.forEach((periodo, k) => {
+            let cant = (VOLUMEN[pr][zona] * w) / tot * estacional(pr, periodo, k);
+            if (periodo === actual) cant *= diaHoy / diasMes;
+            cant = Math.round(cant);
+            if (cant < 1) return;
+            const valor = valorMedio(p, pr, `${periodo}-15`);
+            if (!valor) return;
+            db.consumosPrest.push({ id: id('cns'), periodo, prestadorId: p.id, practica: pr, cantidad: cant, importe: Math.round(cant * valor), porUnidad: reparto(cant, unidades), origen: 'historico' });
+          });
+        });
+      });
+    });
+    // Y lo que sumaron las liquidaciones ya aprobadas
+    db.liquidaciones.filter((q) => q.estado === 'Aprobada').forEach((q) => prest.consumoDeLiquidacion(db, q).forEach((c) => db.consumosPrest.push(Object.assign({ id: id('cns') }, c))));
+
+    /* ----- Internaciones y cirugías ----- */
+    const porCodigo = (c) => db.prestadores.find((p) => p.codigo === c);
+    const sanatorioParque = porCodigo('PR-0001');
+    const clinicaSM = porCodigo('PR-0002');
+    const sanSur = nuevos.find((x) => x.zona === 'Zona Sur' && x.t.tipo === 'Sanatorio').p;
+    const sanNorte = nuevos.find((x) => x.zona === 'Zona Norte' && x.t.tipo === 'Sanatorio').p;
+    const sanInterior = nuevos.find((x) => x.zona === 'Interior' && x.t.tipo === 'Sanatorio').p;
+    const edadDe = (nac) => (nac ? fechas.edad(nac, hoy) : null);
+    const usados = new Set();
+    const activos = db.afiliados.filter((a) => a.estado === 'activo' && a.alta).sort((a, b) => String(a.numero).localeCompare(String(b.numero)));
+    const habilitado = (a, mid) => { try { return credAlta.coberturaPersona(db, a, mid, hoy).habilitado; } catch (e) { return true; } };
+    // Paciente con cobertura vigente, de la empresa preferida (en orden), con la edad y el sexo del caso y dado de alta
+    // antes de la fecha del caso; si no hay, amplía la edad y después pasa a la empresa siguiente.
+    const elegir = (empresas, { sexo, min = 25, max = 85, familiar, desde = hoy } = {}) => {
+      const lista = Array.isArray(empresas) ? empresas : [empresas];
+      for (const [mn, mx] of [[min, max], [Math.max(0, min - 10), max + 10]]) {
+        for (const empresa of lista) {
+          const cand = activos.filter((a) => !usados.has(a.id) && prest.empresaAfiliado(db, a) === empresa && a.alta <= desde);
+          const k0 = cand.length ? ent(0, cand.length - 1) : 0;
+          for (let k = 0; k < cand.length; k++) {
+            const a = cand[(k + k0) % cand.length];
+            if (familiar) {
+              const ms = cred.miembros(a).filter((m) => !m.titular && m.vinculo === familiar && edadDe(m.nacimiento) !== null && edadDe(m.nacimiento) >= mn && edadDe(m.nacimiento) <= mx && habilitado(a, m.miembroId));
+              if (ms.length) { usados.add(a.id); return { a, m: ms[0] }; }
+              continue;
+            }
+            const e = edadDe(a.nacimiento);
+            if ((sexo && a.sexo !== sexo) || e === null || e < mn || e > mx || !habilitado(a, a.id)) continue;
+            usados.add(a.id);
+            return { a, m: cred.miembros(a)[0] };
+          }
+        }
+      }
+      const a = activos.find((x) => !usados.has(x.id)) || activos[0];
+      usados.add(a.id);
+      return { a, m: cred.miembros(a)[0] };
+    };
+    const pacienteDe = ({ a, m }) => {
+      const plan = db.planes.find((p) => p.id === a.planId);
+      const datos = m.titular ? a : (m.datos || {});
+      return { nombre: m.titular ? `${a.nombre} ${a.apellido}` : m.nombre, dni: String(m.dni || datos.dni || ''), cuit: String(datos.cuit || ''), vinculo: m.titular ? 'Titular' : (m.vinculo || 'Familiar'), titular: `${a.nombre} ${a.apellido}`, numeroAfiliado: a.numero || '', plan: plan ? plan.nombre : '', edad: edadDe(datos.nacimiento) };
+    };
+    const OPERADORA = 'Lic. Carla Benítez';
+    const OPERADOR = 'Lic. Sergio Paredes';
+    let ni = 0;
+    const internacion = (o) => {
+      ni += 1;
+      const x = Object.assign({
+        id: id('int'), numero: `INT-${String(ni).padStart(6, '0')}`, urgente: false, sector: '', habitacion: '', procedimiento: '', cirugia: null, ingreso: '', diasAutorizados: 0,
+        prorrogas: [], materiales: [], egreso: null, autorizacionId: '', origen: 'Carga directa del sector', creadoPor: OPERADORA
+      }, o);
+      const sel = o.sel;
+      delete x.sel;
+      x.unidad = prest.empresaAfiliado(db, sel.a);
+      x.afiliadoId = sel.a.id; x.miembroId = sel.m.miembroId; x.paciente = pacienteDe(sel);
+      const pr = o.prestador;
+      delete x.prestador;
+      x.prestadorId = pr ? pr.id : ''; x.sanatorio = pr ? prest.nombre(pr) : (o.sanatorio || '');
+      x.creadoEn = x.creadoEn || (x.historial && x.historial[0] ? x.historial[0].en : ts);
+      x.actualizadoEn = x.historial && x.historial.length ? x.historial[x.historial.length - 1].en : x.creadoEn;
+      db.internaciones.push(x);
+      return x;
+    };
+    const d = (n2) => fechas.sumarDias(hoy, n2);
+    const dmy = (f) => f.split('-').reverse().join('/');
+    // En curso
+    internacion({ estado: 'internado', tipo: 'Internación por urgencia', urgente: true, sel: elegir('care', { min: 60, desde: d(-4) }), prestador: sanatorioParque, sector: 'Terapia intensiva (UTI)', habitacion: 'UTI 4', medicoTratante: 'Dr. Gustavo Ferrer', diagnostico: 'Neumonía grave adquirida en la comunidad (CIE-10 J18.9)', ingreso: d(-4), diasAutorizados: 3, origen: 'Aviso del sanatorio (guardia)',
+      prorrogas: [{ en: instante(d(-1), 11, 20), dias: 3, motivo: 'Requiere oxigenoterapia de alto flujo; el médico tratante pide 72 h más en UTI.', por: OPERADORA }],
+      historial: [{ en: instante(d(-4), 3, 40), por: OPERADORA, texto: `Ingreso el ${dmy(d(-4))} en Sanatorio del Parque (demo) · Terapia intensiva (UTI) · hab. UTI 4 · 3 días autorizados.` }, { en: instante(d(-1), 11, 20), por: OPERADORA, texto: 'Prórroga de 3 días: requiere oxigenoterapia de alto flujo; el médico tratante pide 72 h más en UTI.' }] });
+    internacion({ estado: 'internado', tipo: 'Cirugía programada', sel: elegir(['celius', 'care'], { min: 30, max: 70, desde: d(-9) }), prestador: sanatorioParque, sector: 'Habitación (piso)', habitacion: '412', medicoTratante: 'Dra. Laura Méndez', diagnostico: 'Colecistitis aguda litiásica (CIE-10 K80.0)', procedimiento: 'Colecistectomía laparoscópica', cirugia: { fecha: d(-2), procedimiento: 'Colecistectomía laparoscópica' }, ingreso: d(-2), diasAutorizados: 3,
+      historial: [{ en: instante(d(-9), 10, 5), por: OPERADOR, texto: `Cirugía programada para el ${dmy(d(-2))} en Sanatorio del Parque (demo).` }, { en: instante(d(-2), 7, 15), por: OPERADOR, texto: `Ingreso el ${dmy(d(-2))} en Sanatorio del Parque (demo) · Habitación (piso) · hab. 412 · 3 días autorizados.` }] });
+    internacion({ estado: 'internado', tipo: 'Internación clínica', sel: elegir('care', { min: 65, desde: d(-8) }), prestador: clinicaSM, sector: 'Habitación (piso)', habitacion: '208', medicoTratante: 'Dr. Martín Aguirre', diagnostico: 'Insuficiencia cardíaca descompensada (CIE-10 I50.0)', ingreso: d(-8), diasAutorizados: 6, origen: 'Aviso del sanatorio (guardia)',
+      historial: [{ en: instante(d(-8), 22, 10), por: OPERADORA, texto: `Ingreso el ${dmy(d(-8))} en Clínica San Martín (demo) · Habitación (piso) · hab. 208 · 6 días autorizados.` }] });
+    internacion({ estado: 'internado', tipo: 'Internación por urgencia', urgente: true, sel: elegir(['myc', 'care'], { sexo: 'M', min: 40, desde: d(-1) }), prestador: sanSur, sector: 'Unidad coronaria (UCO)', habitacion: 'UCO 2', medicoTratante: 'Dr. Pablo Rinaldi', diagnostico: 'Síndrome coronario agudo sin elevación del ST (CIE-10 I21.4)', procedimiento: 'Cinecoronariografía con angioplastia y stent', ingreso: d(-1), diasAutorizados: 3, origen: 'Aviso del sanatorio (guardia)',
+      materiales: [{ id: id('mat'), descripcion: 'Stent coronario liberador de fármaco', cantidad: 1, proveedor: 'Cardiomed Insumos (demo)', estado: 'Autorizado', en: instante(d(-1), 9, 30), por: OPERADORA }],
+      historial: [{ en: instante(d(-1), 4, 55), por: OPERADORA, texto: `Ingreso el ${dmy(d(-1))} en ${prest.nombre(sanSur)} · Unidad coronaria (UCO) · hab. UCO 2 · 3 días autorizados.` }, { en: instante(d(-1), 9, 30), por: OPERADORA, texto: 'Material o prótesis: Stent coronario liberador de fármaco × 1 (autorizado).' }] });
+    const selFx = elegir(['celius', 'care'], { min: 18, max: 85, desde: d(-3) });
+    const mayor = (edadDe(selFx.m.titular ? selFx.a.nacimiento : selFx.m.nacimiento) || 0) >= 65;
+    const fx = mayor
+      ? { diagnostico: 'Fractura de cuello de fémur (CIE-10 S72.0)', procedimiento: 'Reemplazo parcial de cadera', material: 'Prótesis parcial de cadera (cementada)', dias: 5 }
+      : { diagnostico: 'Fractura bimaleolar de tobillo (CIE-10 S82.8)', procedimiento: 'Osteosíntesis de tobillo con placa y tornillos', material: 'Placa y tornillos de osteosíntesis', dias: 4 };
+    internacion({ estado: 'internado', tipo: 'Cirugía de urgencia', urgente: true, sel: selFx, prestador: sanNorte, sector: 'Habitación (piso)', habitacion: '305', medicoTratante: 'Dr. Federico Lanza', diagnostico: fx.diagnostico, procedimiento: fx.procedimiento, cirugia: { fecha: d(-3), procedimiento: fx.procedimiento }, ingreso: d(-3), diasAutorizados: fx.dias, origen: 'Aviso del sanatorio (guardia)',
+      materiales: [{ id: id('mat'), descripcion: fx.material, cantidad: 1, proveedor: 'Ortopedia Norte (demo)', estado: 'Entregado', en: instante(d(-3), 10, 0), por: OPERADOR }],
+      historial: [{ en: instante(d(-3), 6, 20), por: OPERADOR, texto: `Ingreso el ${dmy(d(-3))} en ${prest.nombre(sanNorte)} · Habitación (piso) · hab. 305 · ${fx.dias} días autorizados.` }, { en: instante(d(-3), 10, 0), por: OPERADOR, texto: `Material o prótesis: ${fx.material} × 1 (entregado).` }] });
+    internacion({ estado: 'internado', tipo: 'Cirugía de urgencia', urgente: true, sel: elegir(['myc', 'care'], { min: 18, max: 45, desde: d(-1) }), prestador: sanInterior, sector: 'Habitación (piso)', habitacion: '116', medicoTratante: 'Dra. Julieta Sosa', diagnostico: 'Apendicitis aguda (CIE-10 K35.8)', procedimiento: 'Apendicectomía laparoscópica', cirugia: { fecha: d(-1), procedimiento: 'Apendicectomía laparoscópica' }, ingreso: d(-1), diasAutorizados: 2, origen: 'Aviso del sanatorio (guardia)',
+      historial: [{ en: instante(d(-1), 1, 10), por: OPERADOR, texto: `Ingreso el ${dmy(d(-1))} en ${prest.nombre(sanInterior)} · Habitación (piso) · hab. 116 · 2 días autorizados.` }] });
+    internacion({ estado: 'internado', tipo: 'Internación clínica', sel: elegir('care', { familiar: 'Hijo/a', min: 1, max: 12, desde: d(-2) }), prestador: sanNorte, sector: 'Habitación (piso)', habitacion: '520 (pediatría)', medicoTratante: 'Dra. Florencia Ocampo', diagnostico: 'Bronquiolitis aguda (CIE-10 J21.9)', ingreso: d(-2), diasAutorizados: 3,
+      historial: [{ en: instante(d(-2), 18, 45), por: OPERADORA, texto: `Ingreso el ${dmy(d(-2))} en ${prest.nombre(sanNorte)} · Habitación (piso) · hab. 520 (pediatría) · 3 días autorizados.` }] });
+    // Programadas
+    internacion({ estado: 'programada', tipo: 'Cirugía programada', sel: elegir('care', { min: 55, desde: d(-6) }), prestador: sanatorioParque, medicoTratante: 'Dr. Ignacio Varela', diagnostico: 'Gonartrosis primaria bilateral (CIE-10 M17.0)', procedimiento: 'Artroplastia total de rodilla derecha', cirugia: { fecha: d(3), procedimiento: 'Artroplastia total de rodilla derecha' }, diasAutorizados: 3,
+      materiales: [{ id: id('mat'), descripcion: 'Prótesis total de rodilla', cantidad: 1, proveedor: 'Implantes del Plata (demo)', estado: 'Solicitado', en: instante(d(-5), 12, 0), por: OPERADORA }],
+      historial: [{ en: instante(d(-6), 15, 30), por: OPERADORA, texto: `Cirugía programada para el ${dmy(d(3))} en Sanatorio del Parque (demo).` }, { en: instante(d(-5), 12, 0), por: OPERADORA, texto: 'Material o prótesis: Prótesis total de rodilla × 1 (solicitado).' }] });
+    internacion({ estado: 'programada', tipo: 'Cirugía programada', sel: elegir(['celius', 'myc', 'care'], { sexo: 'M', min: 30, max: 75, desde: d(-3) }), prestador: sanSur, medicoTratante: 'Dr. Hernán Quiroga', diagnostico: 'Hernia inguinal unilateral (CIE-10 K40.9)', procedimiento: 'Hernioplastia inguinal con malla', cirugia: { fecha: d(8), procedimiento: 'Hernioplastia inguinal con malla' }, diasAutorizados: 1,
+      historial: [{ en: instante(d(-3), 9, 50), por: OPERADOR, texto: `Cirugía programada para el ${dmy(d(8))} en ${prest.nombre(sanSur)}.` }] });
+    internacion({ estado: 'programada', tipo: 'Cirugía programada', sel: elegir(['myc', 'celius', 'care'], { sexo: 'F', min: 35, max: 60, desde: d(-2) }), prestador: sanNorte, medicoTratante: 'Dra. Paula Arias', diagnostico: 'Leiomioma uterino (CIE-10 D25.9)', procedimiento: 'Histerectomía laparoscópica', cirugia: { fecha: d(16), procedimiento: 'Histerectomía laparoscópica' }, diasAutorizados: 2,
+      historial: [{ en: instante(d(-2), 13, 15), por: OPERADORA, texto: `Cirugía programada para el ${dmy(d(16))} en ${prest.nombre(sanNorte)}.` }] });
+    // Egresadas y cancelada
+    internacion({ estado: 'egresado', tipo: 'Internación clínica', sel: elegir('care', { min: 50, desde: d(-18) }), prestador: sanatorioParque, sector: 'Habitación (piso)', habitacion: '307', medicoTratante: 'Dr. Gustavo Ferrer', diagnostico: 'Neumonía adquirida en la comunidad (CIE-10 J18.9)', ingreso: d(-18), diasAutorizados: 5, prorrogas: [{ en: instante(d(-14), 10, 0), dias: 1, motivo: 'Completa el antibiótico endovenoso.', por: OPERADORA }],
+      egreso: { fecha: d(-12), tipo: 'Alta médica', nota: 'Continúa el tratamiento por boca y control por consultorio.', por: OPERADORA, en: instante(d(-12), 13, 10) },
+      historial: [{ en: instante(d(-18), 20, 30), por: OPERADORA, texto: `Ingreso el ${dmy(d(-18))} en Sanatorio del Parque (demo) · Habitación (piso) · hab. 307 · 5 días autorizados.` }, { en: instante(d(-14), 10, 0), por: OPERADORA, texto: 'Prórroga de 1 día: completa el antibiótico endovenoso.' }, { en: instante(d(-12), 13, 10), por: OPERADORA, texto: `Egreso el ${dmy(d(-12))}: Alta médica.` }] });
+    internacion({ estado: 'egresado', tipo: 'Cirugía programada', sel: elegir(['myc', 'care'], { min: 30, max: 65, desde: d(-20) }), prestador: clinicaSM, sector: 'Habitación (piso)', habitacion: '112', medicoTratante: 'Dr. Martín Aguirre', diagnostico: 'Lesión de menisco medial (CIE-10 S83.2)', procedimiento: 'Artroscopía de rodilla', cirugia: { fecha: d(-10), procedimiento: 'Artroscopía de rodilla' }, ingreso: d(-10), diasAutorizados: 1,
+      egreso: { fecha: d(-9), tipo: 'Alta médica', nota: 'Kinesiología ambulatoria indicada.', por: OPERADOR, en: instante(d(-9), 11, 40) },
+      historial: [{ en: instante(d(-20), 16, 0), por: OPERADOR, texto: `Cirugía programada para el ${dmy(d(-10))} en Clínica San Martín (demo).` }, { en: instante(d(-10), 7, 0), por: OPERADOR, texto: `Ingreso el ${dmy(d(-10))} en Clínica San Martín (demo) · Habitación (piso) · hab. 112 · 1 día autorizado.` }, { en: instante(d(-9), 11, 40), por: OPERADOR, texto: `Egreso el ${dmy(d(-9))}: Alta médica.` }] });
+    internacion({ estado: 'cancelada', tipo: 'Cirugía programada', sel: elegir('care', { min: 40, max: 75, desde: d(-7) }), prestador: sanSur, medicoTratante: 'Dr. Hernán Quiroga', diagnostico: 'Litiasis vesicular (CIE-10 K80.2)', procedimiento: 'Colecistectomía laparoscópica', cirugia: { fecha: d(4), procedimiento: 'Colecistectomía laparoscópica' }, diasAutorizados: 1,
+      cancelacion: { motivo: 'El cardiólogo pidió postergarla hasta completar estudios prequirúrgicos.', por: OPERADORA, en: instante(d(-1), 16, 25) },
+      historial: [{ en: instante(d(-7), 10, 30), por: OPERADORA, texto: `Cirugía programada para el ${dmy(d(4))} en ${prest.nombre(sanSur)}.` }, { en: instante(d(-1), 16, 25), por: OPERADORA, texto: 'Cancelada: el cardiólogo pidió postergarla hasta completar estudios prequirúrgicos.' }] });
+
+    /* ----- Pedidos de internación o cirugía en Autorizaciones ----- */
+    let na = db.autorizaciones.reduce((mx, x) => Math.max(mx, Number(String(x.numero || '').replace(/\D/g, '')) || 0), 0);
+    const autorizacion = (sel, o) => {
+      na += 1;
+      const x = Object.assign({ id: id('aut'), numero: `AUT-${String(na).padStart(6, '0')}`, afiliadoId: sel.a.id, miembroId: sel.m.miembroId, beneficiario: sel.m.titular ? `${sel.a.nombre} ${sel.a.apellido}` : sel.m.nombre, origen: 'prestador', urgente: false, resueltaEn: null, vence: null, observacion: '', observacionAfiliado: '', adjuntos: [] }, o);
+      x.historial = x.historial || [{ estado: 'pendiente', en: x.solicitadaEn, por: o.origen === 'app' ? 'App del afiliado' : `Prestador (${prest.nombre(db.prestadores.find((p) => p.id === x.prestadorId))})` }];
+      x.creadoEn = x.solicitadaEn;
+      db.autorizaciones.push(x);
+      return x;
+    };
+    autorizacion(elegir('care', { min: 35, max: 70, desde: d(-30) }), { practica: 'Colecistectomía laparoscópica', codigo: '110402', prestadorId: sanSur.id, estado: 'pendiente', solicitadaEn: instante(hoy, 9, 40), observacion: '' });
+    autorizacion(elegir(['celius', 'care'], { min: 30, max: 60, desde: d(-30) }), { practica: 'Artroscopía de rodilla', codigo: '110501', prestadorId: sanatorioParque.id, origen: 'app', estado: 'en_auditoria', solicitadaEn: instante(d(-1), 17, 5), observacionAfiliado: 'El traumatólogo me indicó operarme después de las fiestas.' });
+    // Uno ya derivado: está en Internaciones y cirugías como pedido derivado
+    const selDer = elegir('care', { sexo: 'M', min: 50, max: 80, desde: d(-30) });
+    const autDer = autorizacion(selDer, { practica: 'Cinecoronariografía con angioplastia y stent', codigo: '170630', prestadorId: sanatorioParque.id, estado: 'en_auditoria', urgente: true, solicitadaEn: instante(d(-1), 10, 20) });
+    const intDer = internacion({ estado: 'derivada', tipo: 'Cirugía programada', urgente: true, sel: selDer, prestador: sanatorioParque, medicoTratante: '', diagnostico: '', procedimiento: 'Cinecoronariografía con angioplastia y stent', autorizacionId: autDer.id, origen: 'Autorizaciones',
+      pedido: { numero: autDer.numero, practica: autDer.practica, recibidaEn: autDer.solicitadaEn, urgente: true, derivadaPor: 'Lic. Romina Acosta', derivadaEn: instante(d(-1), 10, 45), notas: 'Angina inestable: la cardióloga pide la hemodinamia esta semana.' },
+      creadoPor: 'Lic. Romina Acosta', historial: [{ en: instante(d(-1), 10, 45), por: 'Lic. Romina Acosta', texto: `Pedido derivado por Autorizaciones (${autDer.numero}): angina inestable; la cardióloga pide la hemodinamia esta semana.` }] });
+    Object.assign(autDer, { area: 'Internaciones', derivada: { en: instante(d(-1), 10, 45), por: 'Lic. Romina Acosta', internacionId: intDer.id, numero: intDer.numero }, historial: autDer.historial.concat([{ estado: 'en_auditoria', en: instante(d(-1), 10, 45), por: 'Lic. Romina Acosta', nota: `Derivada a Internaciones y cirugías (${intDer.numero})` }]) });
+
+    /* ----- Factura en borrador para probar la cobertura a la fecha de la práctica ----- */
+    const labSur = nuevos.find((x) => x.zona === 'Zona Sur' && x.p.codigo && x.t === PLANTILLAS.lab1).p;
+    const per = fechas.sumarMeses(actual, -1);
+    const nombreLinea = (a) => `${a.numero} · ${a.apellido}, ${a.nombre}`;
+    const lineas = [];
+    const linea = (fecha, afiliado, [cod, desc]) => { const v = prest.valorVigente(db, labSur.id, cod, fecha); lineas.push({ fecha, afiliado, codigo: cod, descripcion: desc, cantidad: 1, importe: v ? v.valor : 5000, autorizacion: '' }); };
+    const LABS = CODIGOS.lab;
+    activos.filter((a) => !usados.has(a.id) && a.alta < `${per}-01`).slice(0, 9).forEach((a, k) => linea(`${per}-${String(3 + k * 2).padStart(2, '0')}`, nombreLinea(a), LABS[k % LABS.length]));
+    const conFamilia = activos.find((a) => !usados.has(a.id) && (a.integrantes || []).some((i) => i.dni));
+    if (conFamilia) { const i = conFamilia.integrantes.find((x) => x.dni); linea(`${per}-12`, `DNI ${i.dni} · ${i.nombre}`, LABS[2]); }
+    const bajaPrevia = db.afiliados.filter((a) => a.estado === 'baja' && a.baja && a.baja < `${per}-08`).sort((a, b) => String(b.baja).localeCompare(String(a.baja))).slice(0, 2);
+    bajaPrevia.forEach((a, k) => linea(`${per}-${String(14 + k * 4).padStart(2, '0')}`, nombreLinea(a), LABS[k]));
+    const sinAlta = db.afiliados.find((a) => a.estado === 'activo' && a.alta && a.alta > `${per}-25`);
+    if (sinAlta) linea(`${per}-24`, nombreLinea(sinAlta), LABS[0]);
+    linea(`${per}-26`, 'AF-099871 · Quiroga, Ramiro', LABS[1]);
+    lineas.sort((a, b) => a.fecha.localeCompare(b.fecha));
+    db.liquidaciones.push({ id: id('liq'), prestadorId: labSur.id, periodo: per, tipo: 'Ambulatorio', estado: 'Borrador', factura: { tipo: 'Factura B', puntoVenta: '0003', numero: String(ent(10000, 99999)).padStart(8, '0'), fecha: `${actual}-05`, importe: lineas.reduce((s, l) => s + l.importe, 0) }, lineas, documentoId: null, observaciones: 'Factura recibida por mail. Revisar la cobertura de cada práctica antes de valorizar.', creadoEn: ts });
   }
 
   /* ---------- DNI y CUIL/CUIT de todos los afiliados de prueba ---------- */
@@ -747,6 +1077,7 @@
     if (padron && ventas) padronDemo(db, { hoy, id });
     if (credAlta && ventas && cred) credencialesAltaDemo(db, { hoy, id });
     completarIdentidad(db);
+    if (prest && cred && credAlta) redZonasDemo(db, { hoy, semilla, id, ts, actual });
     return db;
   }
 

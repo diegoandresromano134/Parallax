@@ -98,8 +98,10 @@
   SALUD.auditoriasUI = { tabla, conectarActas, acciones, totalDebitos };
 
   SALUD.vistas.auditorias = {
-    titulo: 'Auditorías',
+    titulo: 'Auditoría de débitos y no conformes',
     modulo: 'prestacional',
+    accesible: () => datos.veArea('auditoria'),
+    sinAcceso: 'La auditoría de débitos y no conformes es de Dirección médica / Auditoría médica (Liquidación de facturas la consulta para el pase a pago).',
     render(ctx) {
       const st = ctx.state;
       const todas = datos.all('auditorias');
@@ -109,7 +111,7 @@
       const delMes = todas.filter((a) => a.fecha && a.fecha.slice(0, 7) === mes);
       const sinAplicar = todas.filter((a) => !a.liquidacionId && totalDebitos(a));
       const periodos = Array.from(new Set(todas.map((a) => a.periodo).filter(Boolean))).sort().reverse();
-      return `${h.pagina({ titulo: 'Auditorías', sub: 'Auditorías de terreno y compartidas. Son insumo obligatorio de la liquidación: sus débitos se aplican solos y las internaciones sin auditoría compartida no se pueden aprobar.', acciones: h.btn('auditorias', 'aud-nueva', 'Nueva auditoría', 'plus') })}
+      return `${h.pagina({ titulo: 'Auditoría de débitos y no conformes', sub: 'Auditorías de terreno y compartidas. Son insumo obligatorio de la liquidación: sus débitos se aplican solos y las internaciones sin auditoría compartida no se pueden aprobar.', acciones: h.btn('auditorias', 'aud-nueva', 'Nueva auditoría', 'plus') })}
         <div class="grid grid-kpi">
           ${ui.kpi({ label: 'Auditorías del mes', value: h.num(delMes.length), hint: `${delMes.filter((a) => a.tipo === 'Terreno').length} de terreno · ${delMes.filter((a) => a.tipo === 'Compartida').length} compartidas`, ic: 'stethoscope' })}
           ${ui.kpi({ label: 'Débitos del mes', value: h.M(delMes.reduce((s, a) => s + totalDebitos(a), 0)), hint: `${delMes.filter((a) => a.resultado !== 'Conforme').length} con observaciones`, ic: 'scale' })}

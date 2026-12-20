@@ -111,6 +111,10 @@
   SALUD.vistas.validador = {
     titulo: 'Validar credencial',
     modulo: null, // la usan Prestacional y Comercial: el permiso se revisa adentro
+    // Los sectores de Prestacional no validan con el token en vivo: confirman la cobertura con su buscador
+    // puntual (Autorizaciones, Internaciones) o por la fecha de la práctica (Liquidación de facturas)
+    accesible: () => SALUD.modelo.usaValidador(datos.rol),
+    sinAcceso: 'Los sectores de Prestacional no validan la credencial con el token en vivo: confirman la cobertura con el buscador por DNI o CUIL/CUIT, o por la fecha de la práctica.',
     render(ctx) {
       const st = ctx.state;
       st.modo = st.modo || 'qr';

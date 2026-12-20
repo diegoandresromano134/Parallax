@@ -47,6 +47,12 @@
    * Cobertura de quien pide (Padrón General, módulo Credenciales): rojo = suspendida por documentación,
    * baja manual o baja → bloqueada para prestaciones (no se puede aprobar). null si no se sabe.
    */
+  const PUI = () => SALUD.prestacionalUI;
+  const INT = () => SALUD.internaciones;
+  /** Lo que requiere internación o cirugía no se autoriza como ambulatorio: se deriva al sector (frase que lo delata, o ''). */
+  const requiereInt = (x) => (INT() ? INT().requiereInternacion(x) : '');
+  /** Fila del padrón de cobertura del sector (cuando el rol no ve la colección de afiliados). */
+  const filaPadron = (afiliadoId, miembroId) => (Array.isArray(datos.db.padronCobertura) ? datos.db.padronCobertura.find((f) => f.afiliadoId === afiliadoId && f.miembroId === (miembroId || afiliadoId)) || null : null);
   const coberturaAut = (x) => (SALUD.credAlta && x && x.afiliadoId ? SALUD.credAlta.coberturaDeCaso(datos.db, x.afiliadoId, x.miembroId, h.hoy()) : null);
   const bloqueada = (cob) => !!(cob && !cob.habilitado && ['suspendido', 'baja_manual', 'baja'].includes(cob.clave));
   const chipCob = (cob) => (cob && SALUD.credAltaUI ? SALUD.credAltaUI.chipCobertura(cob) : '');
@@ -77,7 +83,8 @@
     verde: 'Autorizada',
     amarillo: 'Pendiente de revisión',
     rojo: 'Rechazada',
-    espera: 'Esperando al afiliado'
+    espera: 'Esperando al afiliado',
+    derivada: 'Derivada a Internaciones y cirugías'
   };
   /** Título corto de cada motivo del semáforo (el detalle viene de js/core/ordenes.js). */
   const MOTIVO_CORTO = {
@@ -419,8 +426,9 @@
     const lista = l.estado === 'lista';
     const c = lista ? l.campos : {};
     const af = datos.get('afiliados', aut.afiliadoId);
-    const ben = O.beneficiario(af, aut.miembroId);
-    const plan = af ? (datos.get('planes', af.planId) || {}).nombre || '' : '';
+    const fila = af ? null : filaPadron(aut.afiliadoId, aut.miembroId);
+    const ben = af ? O.beneficiario(af, aut.miembroId) : { nombre: fila ? fila.nombre : '', dni: fila ? fila.dni : '' };
+    const plan = af ? (datos.get('planes', af.planId) || {}).nombre || '' : (fila ? fila.plan : '');
     const docId = l.documentoId || ultimo(aut.adjuntos) || null;
     const doc = typeof docId === 'string' ? docDe(docId) : null;
     const motivos = (aut.semaforo && aut.semaforo.motivos) || [];
@@ -437,7 +445,7 @@
     return {
       cobertura, bloqueada: bloqueada(cobertura),
       id: aut.id, numero: aut.numero, real: true, recibidaEn: aut.solicitadaEn, origen: A.ORIGENES_AUT[aut.origen] || aut.origen || 'App del afiliado', urgente: !!aut.urgente || !!(lista && l.urgente),
-      afiliado: { nombre: aut.beneficiario || ben.nombre, dni: ben.dni, numero: af ? af.numero : '', plan },
+      afiliado: { nombre: aut.beneficiario || ben.nombre, dni: ben.dni, numero: af ? af.numero : (fila ? fila.numeroAfiliado : ''), plan },
       practica: aut.practica, comentario: aut.observacionAfiliado || '',
       motivo: MOTIVO_CORTO[principal] || 'Revisión', motivoDetalle: motivos.map((m) => m.texto).join(' ') || 'La revisa una persona.',
       docId: doc ? doc.id : null, doc, esPdf: !!(doc && doc.tipo === 'application/pdf'), imagen: null,
@@ -458,7 +466,9 @@
     const u = ultimo(aut.historial);
     const semaforo = aut.estado === 'aprobada' ? 'verde' : aut.estado === 'rechazada' ? 'rojo' : 'espera';
     const ia = aut.resolvio === 'ia';
-    const ben = O.beneficiario(datos.get('afiliados', aut.afiliadoId), aut.miembroId);
+    const af = datos.get('afiliados', aut.afiliadoId);
+    const fila = af ? null : filaPadron(aut.afiliadoId, aut.miembroId);
+    const ben = af ? O.beneficiario(af, aut.miembroId) : { dni: fila ? fila.dni : '' };
     return {
       id: aut.id, numero: aut.numero, en: aut.resueltaEn || u.en || aut.solicitadaEn, afiliado: aut.beneficiario, dni: ben.dni || (l.campos ? l.campos.dni.valor : ''),
       practica: aut.practica, diagnostico: a.diagnostico || (l.estado === 'lista' ? l.campos.diagnostico.valor : ''), semaforo, resolvio: ia ? 'ia' : 'humano',
@@ -467,12 +477,79 @@
     };
   }
 
+  /** Autorización derivada hoy a Internaciones y cirugías → fila del historial. */
+  function filaDerivada(aut) {
+    const f = filaReal(aut);
+    return Object.assign(f, { en: aut.derivada.en, semaforo: 'derivada', resolvio: 'humano', por: aut.derivada.por || f.por, motivo: '', detalle: `Requiere internación o cirugía: la sigue Internaciones y cirugías (${aut.derivada.numero || ''}).`, correcciones: [] });
+  }
+
+  /** Aviso y botón «Derivar a Internaciones y Cirugías» cuando la orden pide internación o cirugía. */
+  function derivarHTML(caso, soloVer) {
+    const motivo = requiereInt(caso);
+    const puede = !soloVer && datos.escribe('autorizaciones');
+    return `<div class="au-derivar${motivo ? ' is-requiere' : ''}">
+        ${icon('bed', 'i-sm')}
+        <div><strong>${motivo ? 'Este pedido requiere internación o cirugía: no se autoriza como ambulatorio' : 'Solo prácticas ambulatorias'}</strong>
+          <p>${motivo ? `La orden dice «${esc(motivo)}». Derivalo a Internaciones y cirugías: ese sector lo gestiona con el sanatorio (ingreso, cirugía, días autorizados y prótesis).` : 'Laboratorios, consultas de especialistas, radiografías, ecografías y estudios. Si el pedido requiere internación o cirugía, derivalo.'}</p></div>
+        ${puede ? `<button type="button" class="btn btn-sm${motivo ? ' btn-primary' : ''}" data-action="derivar-int">${icon('bed', 'i-sm')} Derivar a Internaciones y Cirugías</button>` : ''}
+      </div>`;
+  }
+  /** Deriva el caso abierto (real o de ejemplo) y abre el próximo de la bandeja. */
+  function derivar(ctx, caso) {
+    const motivo = requiereInt(caso);
+    ui.modal({
+      title: 'Derivar a Internaciones y Cirugías',
+      sub: `${esc(caso.numero)} · ${esc(caso.practica)} · ${esc(caso.afiliado.nombre)}`,
+      size: 'narrow',
+      submitLabel: 'Derivar',
+      body: `${motivo ? `<p class="small">La orden pide <strong>${esc(motivo)}</strong>: no se autoriza como práctica ambulatoria.</p>` : '<p class="small">El pedido sale de la bandeja de Autorizaciones y lo gestiona Internaciones y cirugías con el sanatorio.</p>'}${ui.form([{ name: 'notas', label: 'Nota para el sector (opcional)', type: 'textarea', span: 2, placeholder: 'Por ejemplo: el sanatorio pide el ingreso para el lunes.' }])}`,
+      onSubmit(v) {
+        const svc = SALUD.internacionesServicio;
+        const p = caso.real ? svc.derivar(caso.id, (v.notas || '').trim()) : svc.derivarEjemplo(caso);
+        p.then((r) => {
+          const n = (r && r.internacion && r.internacion.numero) || '';
+          if (!caso.real) {
+            ejemplos.historial.push({ id: caso.id, numero: caso.numero, en: new Date().toISOString(), afiliado: caso.afiliado.nombre, dni: caso.afiliado.dni, practica: caso.practica, diagnostico: (caso.campos.diagnostico || {}).valor || '', semaforo: 'derivada', resolvio: 'humano', por: yo(), confianza: confianzaMedia(caso), correcciones: [], motivo: '', detalle: `Requiere internación o cirugía: la sigue Internaciones y cirugías${n ? ` (${n})` : ''}.`, notas: (v.notas || '').trim() });
+            ejemplos.pendientes = ejemplos.pendientes.filter((x) => x.id !== caso.id);
+          }
+          if (ctx.state.trabajo) delete ctx.state.trabajo[caso.id];
+          const sig = ordenar(estado().pendientes.filter((x) => x.id !== caso.id))[0];
+          ctx.state.casoId = sig ? sig.id : null;
+          ctx.state.visor = null;
+          ui.toast(`${caso.numero} derivada a Internaciones y cirugías${n ? ` (${n})` : ''}. ${sig ? 'Sigue el próximo caso.' : 'La bandeja quedó al día.'}`);
+          ctx.render();
+        }).catch((e) => ui.toast(e.message, 'warn'));
+        return undefined;
+      }
+    });
+  }
+  /** Deriva un pedido desde la mesa de entradas. */
+  function derivarMesa(ctx, id) {
+    const aut = datos.get('autorizaciones', id);
+    if (!aut) return;
+    const motivo = requiereInt(aut);
+    ui.modal({
+      title: 'Derivar a Internaciones y Cirugías',
+      sub: `${esc(aut.numero || '')} · ${esc(aut.practica || '')} · ${esc(aut.beneficiario || '')}`,
+      size: 'narrow',
+      submitLabel: 'Derivar',
+      body: `${motivo ? `<p class="small">El pedido dice <strong>${esc(motivo)}</strong>: no se autoriza como práctica ambulatoria.</p>` : '<p class="small">El pedido sale de Autorizaciones y lo gestiona Internaciones y cirugías con el sanatorio.</p>'}${ui.form([{ name: 'notas', label: 'Nota para el sector (opcional)', type: 'textarea', span: 2 }])}`,
+      onSubmit(v) {
+        SALUD.internacionesServicio.derivar(id, (v.notas || '').trim())
+          .then((r) => { ui.toast(`${aut.numero || 'El pedido'} derivado a Internaciones y cirugías${r && r.internacion ? ` (${r.internacion.numero})` : ''}.`); ctx.render(); })
+          .catch((e) => ui.toast(e.message, 'warn'));
+        return undefined;
+      }
+    });
+  }
+
   function reales() {
-    const todas = datos.all('autorizaciones').filter((x) => x.lectura && x.area !== 'Legales');
+    const todas = datos.all('autorizaciones').filter((x) => x.lectura && x.area !== 'Legales' && x.area !== 'Internaciones');
     return {
       pendientes: todas.filter((x) => ABIERTAS_IA.includes(x.estado) && x.lectura.estado !== 'leyendo').map(casoReal),
       leyendo: todas.filter((x) => ABIERTAS_IA.includes(x.estado) && x.lectura.estado === 'leyendo'),
       historial: todas.filter((x) => (['aprobada', 'rechazada'].includes(x.estado) && deHoy(x.resueltaEn)) || (x.estado === 'observada' && deHoy(ultimo(x.historial).en))).map(filaReal)
+        .concat(datos.all('autorizaciones').filter((x) => x.lectura && x.area === 'Internaciones' && x.derivada && deHoy(x.derivada.en)).map(filaDerivada))
     };
   }
 
@@ -578,6 +655,8 @@
     (caso.controles || []).forEach((t, i) => lista.push({ ok: !!w.controles[i], texto: t, control: i }));
     // Padrón General: una credencial suspendida por documentación o dada de baja no habilita prestaciones
     if (caso.cobertura) lista.push({ ok: !caso.bloqueada, texto: caso.bloqueada ? `Credencial bloqueada en el Padrón General (${caso.cobertura.texto}): no se pueden autorizar prestaciones` : `Cobertura en el Padrón General: ${caso.cobertura.texto}` });
+    // Solo ambulatorio: lo que requiere internación o cirugía no se aprueba acá, se deriva al sector
+    if (requiereInt(caso)) lista.push({ ok: false, texto: 'Requiere internación o cirugía: no se autoriza como ambulatorio. Derivalo a Internaciones y cirugías' });
     return { err, errItems, activos, lista, puedeAprobar: lista.every((x) => x.ok) };
   }
 
@@ -883,6 +962,7 @@
       </header>
       <div class="au-practica"><span>Práctica pedida</span><strong>${esc(caso.practica)}</strong>${caso.comentario ? `<small>Comentario del afiliado: ${esc(caso.comentario)}</small>` : ''}</div>
       <div class="au-motivo">${icon('alert', 'i-sm')}<div><strong>Por qué la revisa una persona: ${esc(caso.motivo)}</strong><p>${esc(caso.motivoDetalle)}</p></div></div>
+      ${derivarHTML(caso, soloVer)}
       <div class="au-confianza">
         <span>${icon('sparkles', 'i-sm')} Lectura de la IA</span>
         <span class="au-barra" aria-hidden="true"><span style="width:${Math.round(c * 100)}%"></span></span>
@@ -939,7 +1019,7 @@
   function historialHTML(s, st) {
     const f = st.hist || 'todas';
     const n = (sem) => s.historial.filter((x) => x.semaforo === sem).length;
-    const filtros = [['todas', 'Todas', s.historial.length], ['verde', 'Autorizadas', n('verde')], ['rojo', 'Rechazadas', n('rojo')], ['espera', 'Esperando al afiliado', n('espera')]];
+    const filtros = [['todas', 'Todas', s.historial.length], ['verde', 'Autorizadas', n('verde')], ['rojo', 'Rechazadas', n('rojo')], ['espera', 'Esperando al afiliado', n('espera')]].concat(n('derivada') ? [['derivada', 'Derivadas a Internaciones', n('derivada')]] : []);
     const filas = s.historial.filter((x) => f === 'todas' || x.semaforo === f).slice().sort((a, b) => String(b.en).localeCompare(String(a.en)));
     return `<section class="au-historial" id="au-historial" aria-label="Historial del día">
       <header class="au-seccion-cab"><div><h2>Historial del día</h2><p>Lo que la IA resolvió sola (verde y rojo) y lo que decidió auditoría. Solo lectura.</p></div></header>
@@ -1109,7 +1189,8 @@
         prestadores y el asistente telefónico (colección «autorizaciones»)
      ====================================================================== */
   const prestador = (id) => { const p = id && datos.get('prestadores', id); return p ? p.nombreFantasia || p.razonSocial : ''; };
-  const badgeMesa = (x) => { const e = A.ESTADOS_AUT[x.estado] || A.ESTADOS_AUT.pendiente; return ui.badge(e.nombre, e.tono); };
+  const badgeMesa = (x) => { if (x.area === 'Internaciones' && x.derivada && ABIERTAS.includes(x.estado)) return ui.badge('Derivado a Internaciones', 'grad'); const e = A.ESTADOS_AUT[x.estado] || A.ESTADOS_AUT.pendiente; return ui.badge(e.nombre, e.tono); };
+  const derivadaInt = (x) => x.area === 'Internaciones';
   const ABIERTAS = ['pendiente', 'en_auditoria', 'observada'];
   const lecturaMesa = (x) => {
     const l = x.lectura;
@@ -1137,24 +1218,37 @@
     const st = ctx.state;
     const filtro = st.filtro || 'abiertas';
     const todas = datos.all('autorizaciones');
-    const l = todas.filter((x) => (filtro === 'todas' || (filtro === 'abiertas' ? ABIERTAS.includes(x.estado) : x.estado === filtro)) && h.coincide(st.q || '', x.numero, x.practica, x.beneficiario, prestador(x.prestadorId)))
+    // Las derivadas a Internaciones y cirugías salen de las bandejas del ambulatorio (quedan en «Derivadas»)
+    const ambulatorio = todas.filter((x) => !derivadaInt(x));
+    const pasa = (x) => (filtro === 'derivadas' ? derivadaInt(x) : filtro === 'todas' ? true : !derivadaInt(x) && (filtro === 'abiertas' ? ABIERTAS.includes(x.estado) : x.estado === filtro));
+    const l = todas.filter((x) => pasa(x) && h.coincide(st.q || '', x.numero, x.practica, x.beneficiario, prestador(x.prestadorId)))
       .sort((a, b) => (b.urgente ? 1 : 0) - (a.urgente ? 1 : 0) || String(a.solicitadaEn).localeCompare(String(b.solicitadaEn)));
-    const n = (e) => todas.filter((x) => x.estado === e).length;
-    return `<div class="grid grid-kpi">
+    const n = (e) => ambulatorio.filter((x) => x.estado === e).length;
+    const aDerivar = ambulatorio.filter((x) => ABIERTAS.includes(x.estado) && x.area !== 'Legales' && requiereInt(x)).length;
+    return `${aDerivar ? `<div class="note mb">${icon('bed', 'i-sm')}<div><strong>${aDerivar === 1 ? '1 pedido requiere' : `${aDerivar} pedidos requieren`} internación o cirugía.</strong> No se autorizan como ambulatorio: derivalos con «Derivar a Internaciones y Cirugías».</div></div>` : ''}<div class="grid grid-kpi">
         ${ui.kpi({ label: 'Recibidas', value: h.num(n('pendiente')), hint: 'Sin revisar', ic: 'inbox', tone: n('pendiente') ? 'magenta' : '' })}
         ${ui.kpi({ label: 'En auditoría', value: h.num(n('en_auditoria')), hint: 'Revisión médica', ic: 'stethoscope' })}
         ${ui.kpi({ label: 'Observadas', value: h.num(n('observada')), hint: 'Esperando documentación', ic: 'alert' })}
-        ${ui.kpi({ label: 'Urgentes abiertas', value: h.num(todas.filter((x) => x.urgente && ABIERTAS.includes(x.estado)).length), hint: 'Se resuelven en el día', ic: 'siren' })}
+        ${ui.kpi({ label: 'Urgentes abiertas', value: h.num(ambulatorio.filter((x) => x.urgente && ABIERTAS.includes(x.estado)).length), hint: 'Se resuelven en el día', ic: 'siren' })}
       </div>
       <div class="toolbar">${h.buscador(st.q || '', 'Buscar N.º, práctica, afiliado o prestador…')}
-        <select class="select sm" data-change="filtro" aria-label="Estado">${[['abiertas', 'Abiertas'], ['pendiente', 'Recibidas'], ['en_auditoria', 'En auditoría'], ['observada', 'Observadas'], ['aprobada', 'Aprobadas'], ['rechazada', 'Rechazadas'], ['todas', 'Todas']].map(([k, t]) => `<option value="${k}"${filtro === k ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
+        <select class="select sm" data-change="filtro" aria-label="Estado">${[['abiertas', 'Abiertas'], ['pendiente', 'Recibidas'], ['en_auditoria', 'En auditoría'], ['observada', 'Observadas'], ['aprobada', 'Aprobadas'], ['rechazada', 'Rechazadas'], ['derivadas', 'Derivadas a Internaciones'], ['todas', 'Todas']].map(([k, t]) => `<option value="${k}"${filtro === k ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
       ${ui.table({
         cols: [
-          { label: 'Pedido', primary: true, cell: (x) => `<strong>${esc(x.practica)}</strong>${x.urgente ? ` ${ui.badge('Urgente', 'magenta')}` : ''}${x.area === 'Legales' ? ` ${ui.badge('Caso en Legales', 'magenta')}` : ''}<span class="sub-line">${esc(x.numero)} · ${esc(A.ORIGENES_AUT[x.origen] || x.origen)} · ${h.fecha(h.dia(x.solicitadaEn))} (hace ${A.diasDesde(x.solicitadaEn, h.hoy())} días)</span>${lecturaMesa(x)}` },
+          { label: 'Pedido', primary: true, cell: (x) => `<strong>${esc(x.practica)}</strong>${x.urgente ? ` ${ui.badge('Urgente', 'magenta')}` : ''}${x.area === 'Legales' ? ` ${ui.badge('Caso en Legales', 'magenta')}` : ''}${!derivadaInt(x) && x.area !== 'Legales' && ABIERTAS.includes(x.estado) && requiereInt(x) ? ` ${ui.badge('Requiere internación o cirugía', 'magenta', true)}` : ''}<span class="sub-line">${esc(x.numero)} · ${esc(A.ORIGENES_AUT[x.origen] || x.origen)} · ${h.fecha(h.dia(x.solicitadaEn))} (hace ${A.diasDesde(x.solicitadaEn, h.hoy())} días)</span>${lecturaMesa(x)}` },
           { label: 'Para', cell: (x) => { const cob = coberturaAut(x); return `${esc(x.beneficiario)}${cob ? `<span class="sub-line">${chipCob(cob)}</span>` : ''}`; } },
           { label: 'Prestador', cell: (x) => esc(prestador(x.prestadorId) || '—') },
           { label: 'Estado', cell: (x) => `${badgeMesa(x)}${x.observacion ? `<span class="sub-line">${esc(x.observacion)}</span>` : ''}${x.estado === 'aprobada' && x.vence ? `<span class="sub-line">Vigente hasta ${h.fecha(x.vence)}</span>` : ''}` },
-          { label: '', cls: 'num', cell: (x) => `<div class="row nowrap">${x.lectura && x.lectura.estado !== 'leyendo' && ABIERTAS_IA.includes(x.estado) && x.area !== 'Legales' ? `<a class="btn btn-xs" href="#autorizaciones" data-action="ver-consola" data-id="${esc(x.id)}">${icon('scan', 'i-sm')} Consola</a>` : ''}${datos.escribe('autorizaciones') && ABIERTAS.includes(x.estado) ? `${x.estado === 'pendiente' ? `<button class="btn btn-xs" data-action="estado" data-id="${esc(x.id)}" data-e="en_auditoria">Auditoría</button>` : ''}${bloqueada(coberturaAut(x)) ? `<button class="btn btn-xs btn-primary" disabled title="${esc(`Credencial bloqueada en el Padrón General (${coberturaAut(x).texto}): no se pueden autorizar prestaciones.`)}">Aprobar</button>` : `<button class="btn btn-xs btn-primary" data-action="estado" data-id="${esc(x.id)}" data-e="aprobada">Aprobar</button>`}<button class="btn btn-xs" data-action="estado" data-id="${esc(x.id)}" data-e="observada">Observar</button><button class="btn btn-xs btn-ghost" data-action="estado" data-id="${esc(x.id)}" data-e="rechazada">Rechazar</button>` : ''}</div>` }
+          { label: '', cls: 'num', cell: (x) => {
+            if (derivadaInt(x)) return `<span class="muted small">${icon('bed', 'i-sm')} La sigue Internaciones y cirugías${x.derivada && x.derivada.numero ? ` (${esc(x.derivada.numero)})` : ''}</span>`;
+            const abierta = ABIERTAS.includes(x.estado);
+            const aDerivar = abierta && x.area !== 'Legales' && !!requiereInt(x);
+            const opera = datos.escribe('autorizaciones') && abierta;
+            const consola = x.lectura && x.lectura.estado !== 'leyendo' && ABIERTAS_IA.includes(x.estado) && x.area !== 'Legales' ? `<a class="btn btn-xs" href="#autorizaciones" data-action="ver-consola" data-id="${esc(x.id)}">${icon('scan', 'i-sm')} Consola</a>` : '';
+            const derivarBtn = opera && x.area !== 'Legales' ? `<button class="btn btn-xs${aDerivar ? ' btn-primary' : ' btn-ghost'}" data-action="derivar-mesa" data-id="${esc(x.id)}" title="Lo que requiere internación o cirugía lo gestiona Internaciones y cirugías">${icon('bed', 'i-sm')} ${aDerivar ? 'Derivar a Internaciones y Cirugías' : 'Derivar'}</button>` : '';
+            const aprobar = aDerivar ? '' : bloqueada(coberturaAut(x)) ? `<button class="btn btn-xs btn-primary" disabled title="${esc(`Credencial bloqueada en el Padrón General (${coberturaAut(x).texto}): no se pueden autorizar prestaciones.`)}">Aprobar</button>` : `<button class="btn btn-xs btn-primary" data-action="estado" data-id="${esc(x.id)}" data-e="aprobada">Aprobar</button>`;
+            return `<div class="row nowrap">${consola}${opera ? `${x.estado === 'pendiente' && !aDerivar ? `<button class="btn btn-xs" data-action="estado" data-id="${esc(x.id)}" data-e="en_auditoria">Auditoría</button>` : ''}${derivarBtn}${aprobar}<button class="btn btn-xs" data-action="estado" data-id="${esc(x.id)}" data-e="observada">Observar</button><button class="btn btn-xs btn-ghost" data-action="estado" data-id="${esc(x.id)}" data-e="rechazada">Rechazar</button>` : ''}</div>`;
+          } }
         ],
         rows: l.slice(0, 300),
         empty: 'No hay autorizaciones con ese filtro.',
@@ -1184,6 +1278,7 @@
      11. Vista
      ====================================================================== */
   const casoDe = (ctx) => casoAbierto(ctx.state);
+  const conCasoDerivar = (el, e, ctx) => { const caso = casoDe(ctx); if (caso) derivar(ctx, caso); };
   const conCaso = (fn) => (el, e, ctx) => { const caso = casoDe(ctx); if (caso) fn(caso, ctx, el, e); };
   const conVisor = (fn) => (el, e, ctx) => { if (ctx.state.visor) fn(ctx.state, el); };
   const itemDe = (caso, w, id) => itemsDe(caso, w).find((x) => x.id === id);
@@ -1192,13 +1287,18 @@
   let sondeo = null;
 
   SALUD.vistas.autorizaciones = {
-    titulo: 'Autorizaciones',
+    titulo: 'Autorizaciones ambulatorias',
     modulo: 'prestacional',
+    accesible: () => datos.veArea('autorizaciones'),
+    sinAcceso: 'Las autorizaciones ambulatorias las opera el sector de Autorizaciones. Lo que requiere internación o cirugía lo gestiona Internaciones y cirugías.',
     render(ctx) {
       const enMesa = ctx.sub === 'entradas';
-      const abiertasMesa = datos.all('autorizaciones').filter((x) => ABIERTAS.includes(x.estado)).length;
-      return `${h.pagina({ titulo: 'Autorizaciones', sub: enMesa ? 'Pedidos de la App, el mostrador, los prestadores y el asistente telefónico. El afiliado sigue el estado en la App y por teléfono.' : 'Órdenes y recetas leídas con IA (también manuscritas): la IA resuelve lo legible y simple, y deriva a una persona lo que no pudo leer o es complejo.' })}
+      const abiertasMesa = datos.all('autorizaciones').filter((x) => ABIERTAS.includes(x.estado) && !derivadaInt(x)).length;
+      const cobertura = PUI() ? PUI().tarjetaCobertura(ctx.state, { clave: 'aut', titulo: '¿Tiene cobertura? Buscar por DNI o CUIL/CUIT', ayuda: 'Confirmá la cobertura del paciente antes de emitir la orden. Aparece solo esa persona: el padrón no se lista acá.' }) : '';
+      return `${h.pagina({ titulo: 'Autorizaciones ambulatorias', sub: enMesa ? 'Pedidos de la App, el mostrador, los prestadores y el asistente telefónico. El afiliado sigue el estado en la App y por teléfono.' : 'Órdenes y recetas leídas con IA (también manuscritas): la IA resuelve lo legible y simple, y deriva a una persona lo que no pudo leer o es complejo.' })}
         ${h.avisoDemo()}
+        <div class="note mb au-ambulatorio">${icon('info', 'i-sm')}<div><strong>Solo ambulatorio:</strong> laboratorios, consultas de especialistas, radiografías, ecografías, estudios y prácticas sin internación ni cirugía. Lo que requiere internación o cirugía se deriva con «Derivar a Internaciones y Cirugías».</div></div>
+        <div class="au-cobertura-top">${cobertura}</div>
         ${ui.tabs([{ id: '', label: 'Auditoría IA', href: '#autorizaciones', n: estado().pendientes.length || null }, { id: 'entradas', label: 'Mesa de entradas', href: '#autorizaciones-entradas', n: abiertasMesa || null }], enMesa ? 'entradas' : '')}
         ${enMesa ? mesaHTML(ctx) : consolaHTML(ctx)}`;
     },
@@ -1293,6 +1393,11 @@
     },
 
     acciones: {
+      // Cobertura puntual y derivación a Internaciones y cirugías
+      'cob-buscar': (el, e, ctx) => PUI().buscarCobertura(el, ctx),
+      'cob-ejemplo': (el, e, ctx) => PUI().ejemploCobertura(el, ctx),
+      'derivar-int': conCasoDerivar,
+      'derivar-mesa': (el, e, ctx) => derivarMesa(ctx, el.dataset.id),
       // Bandeja y navegación
       abrir: (el, e, ctx) => abrir(ctx, el.dataset.id),
       cerrar: (el, e, ctx) => { ctx.state.casoId = null; ctx.render(); },

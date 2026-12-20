@@ -30,6 +30,11 @@
   /* ======================================================================
      Ayudas compartidas (también las usan Auditorías y Liquidaciones)
      ====================================================================== */
+  const PUI = () => SALUD.prestacionalUI;
+  const veArea = (a) => datos.veArea(a);
+  const nombresEmpresas = (ids) => (ids || []).map(P.nombreEmpresa).filter(Boolean);
+  /** Contratos del prestador (de la empresa elegida, si hay una: los que no dicen empresa valen para todas). */
+  const contratosDe = (pid, emp) => datos.where('contratosPrest', (x) => x.prestadorId === pid && (!emp || !x.unidad || P.idEmpresa(x.unidad) === emp)).sort((a, b) => String(b.vigenciaDesde).localeCompare(String(a.vigenciaDesde)));
   const opcionesPrestadores = () => datos.all('prestadores').filter((p) => p.estado !== 'Baja').sort((a, b) => P.nombre(a).localeCompare(P.nombre(b), 'es')).map((p) => ({ value: p.id, label: `${P.nombre(p)} · ${p.tipo}${p.especialidad ? ` (${p.especialidad})` : ''}` }));
 
   /** Aplica operaciones (insert / update) en un solo lote. */
@@ -93,7 +98,7 @@
     const tipos = P.tiposPrestador(datos.db);
     const esps = P.especialidades(datos.db);
     const planes = datos.all('planes').map((x) => x.nombre);
-    const v = Object.assign({ codigo: proximoCodigo(), tipo: tipos[0], estado: 'En alta', condicionIva: 'Exento', provincia: 'CABA' }, p || {}, p && p.contacto ? { telefono: p.contacto.telefono, email: p.contacto.email, web: p.contacto.web, responsable: p.contacto.responsable, telResponsable: p.contacto.telResponsable, emailFacturacion: p.contacto.emailFacturacion } : {});
+    const v = Object.assign({ codigo: proximoCodigo(), tipo: tipos[0], estado: 'En alta', condicionIva: 'Exento', provincia: 'CABA', unidades: P.EMPRESAS.map((e) => e.nombre) }, p || {}, p ? { zona: P.zonaDe(p) || '', unidades: nombresEmpresas(P.unidadesDe(p)) } : {}, p && p.contacto ? { telefono: p.contacto.telefono, email: p.contacto.email, web: p.contacto.web, responsable: p.contacto.responsable, telResponsable: p.contacto.telResponsable, emailFacturacion: p.contacto.emailFacturacion } : {});
     const nuevaOpcion = { value: '__nuevo', label: '＋ Agregar otro…' };
     ui.modal({
       title: p ? `Editar ${P.nombre(p)}` : 'Nuevo prestador',
@@ -116,7 +121,8 @@
         { name: 'iibb', label: 'Ingresos Brutos' },
         { name: 'complejidad', label: 'Nivel de complejidad', type: 'select', options: ['', 'Baja', 'Media', 'Alta'] },
         { name: 'camas', label: 'Camas de internación', type: 'number', min: 0 },
-        { name: 'zona', label: 'Zona de cobertura', placeholder: 'AMBA Norte, Córdoba Capital…' },
+        { name: 'zona', label: 'Zona de cobertura', type: 'select', options: [{ value: '', label: 'Elegí la zona' }].concat(P.ZONAS.map((z) => ({ value: z, label: z }))), required: true, hint: 'La usa el Buscador de valores por zona para comparar prestadores.' },
+        { name: 'unidades', label: 'Empresas que atiende', type: 'checks', options: P.EMPRESAS.map((e) => e.nombre), span: 2, hint: 'Care Salud, Celius o MyC: cada empresa tiene su convenio.' },
         { type: 'section', label: 'Domicilio y contacto' },
         { name: 'domicilio', label: 'Calle y número', span: 2 },
         { name: 'localidad', label: 'Localidad' },
@@ -164,12 +170,15 @@
           if (!especialidad) { ui.toast('Para un Médico Particular la especialidad es obligatoria.', 'warn'); return false; }
           if (val.especialidad === '__nuevo') agregarACatalogo('especialidades', especialidad);
         }
+        const unidades = (val.unidades || []).map(P.idEmpresa).filter(Boolean);
+        if (!unidades.length) { ui.toast('Elegí al menos una empresa: Care Salud, Celius o MyC.', 'warn'); return false; }
+        if (!val.zona) { ui.toast('Elegí la zona de cobertura.', 'warn'); return false; }
         if (datos.all('prestadores').some((x) => x.id !== (p && p.id) && x.codigo === val.codigo)) { ui.toast('Ese número de prestador ya existe.', 'warn'); return false; }
         const cuit = String(val.cuit || '').replace(/\D/g, '');
         if (cuit && datos.all('prestadores').some((x) => x.id !== (p && p.id) && String(x.cuit || '').replace(/\D/g, '') === cuit)) { ui.toast('Ya hay un prestador con ese CUIT.', 'warn'); return false; }
         const rec = {
           tipo, especialidad, matricula: P.esMedico({ tipo }) ? val.matricula || '' : '', codigo: val.codigo, estado: val.estado, razonSocial: val.razonSocial, nombreFantasia: val.nombreFantasia, cuit, condicionIva: val.condicionIva, iibb: val.iibb,
-          complejidad: val.complejidad, camas: val.camas, zona: val.zona, domicilio: val.domicilio, localidad: val.localidad, partido: val.partido, provincia: val.provincia, cp: val.cp,
+          complejidad: val.complejidad, camas: val.camas, zona: val.zona, unidades: P.EMPRESAS.map((e) => e.id).filter((e) => unidades.includes(e)), domicilio: val.domicilio, localidad: val.localidad, partido: val.partido, provincia: val.provincia, cp: val.cp,
           contacto: { telefono: val.telefono, email: val.email, web: val.web, emailFacturacion: val.emailFacturacion, responsable: val.responsable, telResponsable: val.telResponsable },
           banco: val.banco, cbu: val.cbu, planes: val.planes || [], notas: val.notas
         };
@@ -288,12 +297,15 @@
      ====================================================================== */
   function formContrato(pid, id, preset = {}, aviso = '') {
     const c = id ? datos.get('contratosPrest', id) : null;
-    const v = Object.assign({ modalidad: P.MODALIDADES[0], estado: 'Vigente', vigenciaDesde: h.hoy(), plazoPagoDias: 30, plazoPresentacionDias: 10, preavisoDias: 60, renovacionAutomatica: true }, c || {}, preset);
+    const emps = P.unidadesDe(prestador(pid));
+    const v = Object.assign({ modalidad: P.MODALIDADES[0], estado: 'Vigente', vigenciaDesde: h.hoy(), plazoPagoDias: 30, plazoPresentacionDias: 10, preavisoDias: 60, renovacionAutomatica: true, unidad: emps.length === 1 ? emps[0] : '' }, c || {}, preset);
+    if (v.unidad) v.unidad = P.idEmpresa(v.unidad);
     ui.modal({
       title: c ? 'Editar contrato' : 'Nuevo contrato',
       sub: aviso ? `<span class="warn">${esc(aviso)}</span>` : '',
       size: 'wide',
       body: ui.form([
+        { name: 'unidad', label: 'Empresa del convenio', type: 'select', options: [{ value: '', label: 'Todas las que atiende' }].concat(P.EMPRESAS.filter((e) => emps.includes(e.id) || e.id === v.unidad).map((e) => ({ value: e.id, label: e.nombre }))) },
         { name: 'numero', label: 'N.º de contrato' },
         { name: 'estado', label: 'Estado', type: 'select', options: ['Vigente', 'En negociación', 'Vencido', 'Rescindido'] },
         { name: 'modalidad', label: 'Modalidad', type: 'select', options: P.MODALIDADES },
@@ -444,7 +456,7 @@
           <div class="ficha-head"><div><h3 class="ficha-title">${icon('list', 'i-sm')} ${esc(sel.grupo)} · versión ${sel.version}</h3><p class="small muted">${estadoChip(sel)} Rige desde ${h.fecha(sel.vigenciaDesde)}${sel.vigenciaHasta ? ` hasta ${h.fecha(sel.vigenciaHasta)}` : ''} · ${(sel.items || []).length} ítems · ${{ ia: 'leída con IA', planilla: sel.conIA ? 'planilla leída con IA' : 'planilla', documento: 'leída con IA', porcentaje: 'aumento por porcentaje', manual: 'carga manual' }[sel.origen] || sel.origen || ''}${sel.aprobadaPor ? ` · aprobada por ${esc(sel.aprobadaPor)} el ${util.fmtDateTime(sel.aprobadaEn)}` : ''}</p></div>
             <span class="row" style="gap:6px">${docDe(sel.documentoId) ? `<button class="btn btn-xs" data-doc="ver" data-doc-id="${sel.documentoId}">${icon('paperclip', 'i-sm')} Planilla original</button>` : ''}${comp ? `<button class="btn btn-xs" data-action="imprimir-comparativo" data-id="${sel.id}">${icon('printer', 'i-sm')} Informe</button><button class="btn btn-xs" data-action="exportar-comparativo" data-id="${sel.id}">${icon('download', 'i-sm')} CSV</button>` : ''}</span></div>
           ${pendiente ? `<div class="aprobar-lista">
-              <div class="grow"><strong>Revisá los valores y aprobalos</strong><span class="small muted">Hasta que se aprueben, las liquidaciones siguen usando la versión vigente.${sel.observaciones ? ` ${esc(sel.observaciones)}` : ''}</span></div>
+              <div class="grow"><strong>${editable ? 'Revisá los valores y aprobalos' : 'Valores pendientes de aprobación'}</strong><span class="small muted">${editable ? '' : 'Los aprueba Prestadores y convenios. '}Hasta que se aprueben, las liquidaciones siguen usando la versión vigente.${sel.observaciones ? ` ${esc(sel.observaciones)}` : ''}</span></div>
               ${editable ? `<label class="field-inline">Rige desde <input class="input" type="date" value="${esc(sel.vigenciaDesde)}" data-change="lista-desde" data-id="${sel.id}"></label>
               ${grupos.length > 1 || listas.some((l) => l.grupo !== sel.grupo) ? `<label class="field-inline">Reemplaza a <select class="select sm" data-change="lista-grupo" data-id="${sel.id}">${Array.from(new Set(grupos.concat(sel.grupo))).map((g) => `<option${g === sel.grupo ? ' selected' : ''}>${esc(g)}</option>`).join('')}</select></label>` : ''}
               <button class="btn btn-sm btn-primary" data-action="aprobar-lista" data-id="${sel.id}">${icon('check', 'i-sm')} Aprobar</button><button class="btn btn-sm btn-ghost" data-action="rechazar-lista" data-id="${sel.id}">Rechazar</button>` : ''}
@@ -540,8 +552,9 @@
     const r = P.resumenPrestador(datos.db, p.id, hoy);
     const habs = datos.where('habilitaciones', (x) => x.prestadorId === p.id).sort((a, b) => String(a.vencimiento || '9999').localeCompare(String(b.vencimiento || '9999')));
     const contratos = datos.where('contratosPrest', (x) => x.prestadorId === p.id).sort((a, b) => String(b.vigenciaDesde).localeCompare(String(a.vigenciaDesde)));
-    const auds = datos.where('auditorias', (a) => a.prestadorId === p.id).sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)));
-    const liqs = datos.where('liquidaciones', (q) => q.prestadorId === p.id).sort((a, b) => String(b.periodo).localeCompare(String(a.periodo)));
+    const auds = veArea('auditoria') ? datos.where('auditorias', (a) => a.prestadorId === p.id).sort((a, b) => String(b.fecha).localeCompare(String(a.fecha))) : [];
+    const liqs = veArea('liquidacion') ? datos.where('liquidaciones', (q) => q.prestadorId === p.id).sort((a, b) => String(b.periodo).localeCompare(String(a.periodo))) : [];
+    const emps = P.unidadesDe(p);
     const editable = puede();
     const dato = (k, v) => `<div class="dato"><span>${esc(k)}</span><strong>${v == null || v === '' ? '<span class="muted">—</span>' : v}</strong></div>`;
     const c = p.contacto || {};
@@ -552,18 +565,18 @@
       { id: 'habilitaciones', label: 'Habilitaciones', n: habs.length || null },
       { id: 'contratos', label: 'Contratos', n: contratos.length || null },
       { id: 'valores', label: r.listasPendientes ? 'Valores · para aprobar' : 'Valores', n: P.listasDe(datos.db, p.id).length || null },
-      { id: 'auditorias', label: 'Auditorías', n: auds.length || null },
-      { id: 'liquidaciones', label: 'Liquidaciones', n: liqs.length || null },
+      veArea('auditoria') ? { id: 'auditorias', label: 'Auditorías', n: auds.length || null } : null,
+      veArea('liquidacion') ? { id: 'liquidaciones', label: 'Liquidaciones', n: liqs.length || null } : null,
       { id: 'legales', label: 'Legales', n: (datos.where('legalesPrest', (x) => x.prestadorId === p.id).length + datos.where('expedientes', (x) => x.partes && x.partes.prestadorId === p.id).length) || null },
       { id: 'documentos', label: 'Documentación', n: datos.documentosDe('prestador', p.id).length || null }
-    ].map((t) => Object.assign(t, { href: `#prestadores-${p.id}` }));
+    ].filter(Boolean).map((t) => Object.assign(t, { href: `#prestadores-${p.id}` }));
     st._tabs = tabs.map((t) => t.id);
     const tab = st._tabs.includes(st.tab) ? st.tab : 'datos';
     const secciones = {
       datos: () => `<div class="ficha">
         <div class="ficha-sec"><div class="ficha-head"><h3 class="ficha-title">${icon(ICONO_TIPO(p.tipo), 'i-sm')} Identificación</h3>${editable ? `<button class="btn btn-xs" data-action="editar-prestador">${icon('edit', 'i-sm')} Editar</button>` : ''}</div><div class="grid ficha-grid">
           ${dato('Tipo', esc(p.tipo))}${P.esMedico(p) ? dato('Especialidad', esc(p.especialidad)) + dato('Matrícula', esc(p.matricula)) : ''}${dato('N.º de prestador', `<span class="mono">${esc(p.codigo || '')}</span>`)}${dato('Razón social', esc(p.razonSocial))}${dato('Nombre de fantasía', esc(p.nombreFantasia))}
-          ${dato('CUIT', esc(util.fmtCuit(p.cuit)))}${dato('Condición frente al IVA', esc(p.condicionIva))}${dato('Ingresos Brutos', esc(p.iibb))}${p.complejidad ? dato('Complejidad', esc(p.complejidad)) : ''}${p.camas ? dato('Camas', esc(p.camas)) : ''}${dato('Zona', esc(p.zona))}
+          ${dato('CUIT', esc(util.fmtCuit(p.cuit)))}${dato('Condición frente al IVA', esc(p.condicionIva))}${dato('Ingresos Brutos', esc(p.iibb))}${p.complejidad ? dato('Complejidad', esc(p.complejidad)) : ''}${p.camas ? dato('Camas', esc(p.camas)) : ''}${dato('Zona de cobertura', esc(P.zonaDe(p) || p.zona || ''))}${dato('Empresas que atiende', PUI().empresas(emps))}
         </div></div>
         <div class="ficha-sec"><h3 class="ficha-title">${icon('map-pin', 'i-sm')} Domicilio y contacto</h3><div class="grid ficha-grid">
           ${dato('Domicilio', esc([p.domicilio, p.localidad, p.partido, p.provincia, p.cp ? `CP ${p.cp}` : ''].filter(Boolean).join(', ')))}${dato('Teléfono', c.telefono ? `<a class="link" href="tel:${esc(String(c.telefono).replace(/[^\d+]/g, ''))}">${esc(c.telefono)}</a>` : '')}${dato('Email', c.email ? `<a class="link" href="mailto:${esc(c.email)}">${esc(c.email)}</a>` : '')}${dato('Facturación', esc(c.emailFacturacion))}
@@ -591,7 +604,7 @@
         <div class="toolbar"><span class="grow"></span>${puede('contratosPrest') ? `<button class="btn btn-sm" data-action="ctr-nuevo">${icon('plus', 'i-sm')} Cargar a mano</button>` : ''}</div>
         ${contratos.length ? `<div class="contratos-prest">${contratos.map((x) => {
           const e = P.estadoContrato(x, hoy);
-          return `<div class="ficha-sec"><div class="ficha-head"><h3 class="ficha-title">${icon('contract', 'i-sm')} Contrato ${esc(x.numero || '')} ${ui.badge({ vigente: 'Vigente', 'por vencer': `Vence ${h.fecha(x.vigenciaHasta)}`, vencido: 'Vencido', renovado: 'Renovado automáticamente', futuro: `Desde ${h.fecha(x.vigenciaDesde)}`, negociacion: 'En negociación', rescindido: 'Rescindido' }[e], e === 'vigente' || e === 'renovado' ? 'cyan' : e === 'por vencer' || e === 'negociacion' ? 'grad' : 'magenta', true)}${x.origen === 'ia' ? ` <span class="ia-tag">${icon('sparkles', 'i-sm')} IA</span>` : ''}${x.revisar ? ` ${ui.badge('Revisar', 'magenta', true)}` : ''}</h3>
+          return `<div class="ficha-sec"><div class="ficha-head"><h3 class="ficha-title">${icon('contract', 'i-sm')} Contrato ${esc(x.numero || '')} ${x.unidad ? PUI().empresa(x.unidad) : `<span class="muted small">Todas sus empresas</span>`} ${ui.badge({ vigente: 'Vigente', 'por vencer': `Vence ${h.fecha(x.vigenciaHasta)}`, vencido: 'Vencido', renovado: 'Renovado automáticamente', futuro: `Desde ${h.fecha(x.vigenciaDesde)}`, negociacion: 'En negociación', rescindido: 'Rescindido' }[e], e === 'vigente' || e === 'renovado' ? 'cyan' : e === 'por vencer' || e === 'negociacion' ? 'grad' : 'magenta', true)}${x.origen === 'ia' ? ` <span class="ia-tag">${icon('sparkles', 'i-sm')} IA</span>` : ''}${x.revisar ? ` ${ui.badge('Revisar', 'magenta', true)}` : ''}</h3>
             <span class="row" style="gap:6px">${docDe(x.documentoId) ? `<button class="btn btn-xs" data-doc="ver" data-doc-id="${x.documentoId}">${icon('eye', 'i-sm')} Ver contrato</button>` : ''}${puede('contratosPrest') ? `<label class="btn btn-xs">${icon('upload', 'i-sm')} Adenda<input type="file" hidden data-adenda="${x.id}" accept="application/pdf,image/*"></label>${ui.iconBtn('ctr-editar', 'edit', 'Editar', `data-id="${x.id}"`)}${ui.iconBtn('ctr-borrar', 'trash', 'Eliminar', `data-id="${x.id}"`)}` : ''}</span></div>
             <div class="grid ficha-grid">${dato('Modalidad', esc(x.modalidad))}${dato('Vigencia', `${h.fecha(x.vigenciaDesde)}${x.vigenciaHasta ? ` → ${h.fecha(x.vigenciaHasta)}` : ' · sin fecha de fin'}`)}${dato('Renovación', x.renovacionAutomatica ? 'Automática' : 'Hay que renovarlo')}${dato('Preaviso', x.preavisoDias ? `${x.preavisoDias} días` : '')}
               ${dato('Plazo de pago', x.plazoPagoDias ? `${x.plazoPagoDias} días` : '')}${dato('Presentación de facturas', x.plazoPresentacionDias ? `${x.plazoPresentacionDias} días` : '')}${dato('Tope mensual', x.topeMensual ? h.plata(x.topeMensual) : '')}${dato('Servicios', esc(x.objeto))}</div>
@@ -606,7 +619,7 @@
       documentos: () => h.adjuntos({ entidad: 'prestador', id: p.id, titulo: 'Documentación del prestador', vacio: 'Constancias de CUIT e IIBB, seguro de mala praxis, CBU y otros documentos.' })
     };
     return `
-      <a class="btn btn-sm btn-ghost mb" href="#prestadores">${icon('chevron-left', 'i-sm')} Volver a prestadores</a>
+      <a class="btn btn-sm btn-ghost mb" href="#prestadores">${icon('chevron-left', 'i-sm')} Volver a Prestadores y convenios</a>
       <div class="legajo-head">
         <span class="prest-ico">${icon(ICONO_TIPO(p.tipo))}</span>
         <div style="flex:1;min-width:240px">
@@ -614,36 +627,53 @@
           <div class="legajo-meta"><span class="mono">${esc(p.codigo || '')}</span><span>${esc(p.tipo)}${p.especialidad ? ` · ${esc(p.especialidad)}` : ''}</span>${p.cuit ? `<span>CUIT ${esc(util.fmtCuit(p.cuit))}</span>` : ''}${p.localidad ? `<span>${esc(p.localidad)}</span>` : ''}</div>
           <div class="row mt" style="gap:6px">${ui.badge(p.estado || 'Activo', p.estado === 'Activo' ? 'cyan' : p.estado === 'Baja' || p.estado === 'Suspendido' ? 'magenta' : 'grad', true)}${contratoVig ? ui.badge(`Contrato ${P.estadoContrato(contratoVig, hoy) === 'por vencer' ? `vence ${h.fecha(contratoVig.vigenciaHasta)}` : 'vigente'}`, 'outline') : contratoFuturo ? ui.badge(`Contrato desde ${h.fecha(contratoFuturo.vigenciaDesde)}`, 'grad') : ui.badge('Sin contrato vigente', 'magenta')}${r.habilitacionesVencidas ? ui.badge(`${r.habilitacionesVencidas} habilitación vencida`, 'magenta', true) : r.habilitacionesPorVencer ? ui.badge(`${r.habilitacionesPorVencer} por vencer`, 'grad') : ''}${r.listasPendientes ? ui.badge('Valores para aprobar', 'magenta', true) : ''}</div>
         </div>
-        <div class="prest-kpis"><div><span>Facturado 12 meses</span><strong>${h.M(r.facturado12m)}</strong></div><div><span>Débitos</span><strong>${pct(r.pctDebito).replace('+', '')}</strong></div><div><span>Aumento de valores 12 meses</span><strong class="${claseVar(r.aumento12mPct)}">${pct(r.aumento12mPct)}</strong></div></div>
+        <div class="prest-kpis">${veArea('liquidacion') ? `<div><span>Facturado 12 meses</span><strong>${h.M(r.facturado12m)}</strong></div><div><span>Débitos</span><strong>${pct(r.pctDebito).replace('+', '')}</strong></div>` : `<div><span>Zona</span><strong>${esc(P.zonaDe(p) || '—')}</strong></div><div><span>Empresas</span><strong>${PUI().empresas(emps)}</strong></div>`}<div><span>Aumento de valores 12 meses</span><strong class="${claseVar(r.aumento12mPct)}">${pct(r.aumento12mPct)}</strong></div></div>
       </div>
       ${ui.tabs(tabs, tab)}
       <div id="prest-cuerpo">${secciones[tab]()}</div>`;
   }
 
-  /* ---------- Padrón ---------- */
+  /* ---------- Padrón de la red (por empresa y zona) ---------- */
   function padron(st) {
     const hoy = h.hoy();
     const todos = datos.all('prestadores');
-    const lista = todos.filter((p) => (!st.tipo || p.tipo === st.tipo) && (st.estado ? p.estado === st.estado : p.estado !== 'Baja') && h.coincide(st.q, P.nombre(p), p.razonSocial, p.codigo, p.cuit, p.especialidad, p.localidad)).sort((a, b) => P.nombre(a).localeCompare(P.nombre(b), 'es'));
-    const alertas = P.alertas(datos.db, hoy);
-    const pendientes = datos.where('listasValores', (l) => l.estado === 'pendiente');
-    const habs = datos.all('habilitaciones');
+    const emp = st.emp || '';
+    const deEmpresa = (p) => !emp || P.unidadesDe(p).includes(emp);
+    const activosRed = todos.filter((p) => p.estado !== 'Baja');
+    const conteos = { todas: activosRed.length };
+    P.EMPRESAS.forEach((e) => { conteos[e.id] = activosRed.filter((p) => P.unidadesDe(p).includes(e.id)).length; });
+    const enEmpresa = todos.filter(deEmpresa);
+    const lista = enEmpresa.filter((p) => (!st.tipo || p.tipo === st.tipo) && (!st.zona || P.zonaDe(p) === st.zona) && (st.estado ? p.estado === st.estado : p.estado !== 'Baja') && h.coincide(st.q, P.nombre(p), p.razonSocial, p.codigo, p.cuit, p.especialidad, p.localidad, P.zonaDe(p))).sort((a, b) => P.nombre(a).localeCompare(P.nombre(b), 'es'));
+    const ids = new Set(enEmpresa.map((p) => p.id));
+    const alertas = P.alertas(datos.db, hoy).filter((a) => { const pid = /^prestadores-/.test(a.ruta || '') ? a.ruta.slice('prestadores-'.length) : ''; return !pid || ids.has(pid); });
+    const pendientes = datos.where('listasValores', (l) => l.estado === 'pendiente' && ids.has(l.prestadorId));
+    const habs = datos.where('habilitaciones', (x) => ids.has(x.prestadorId));
     const vencidas = habs.filter((x) => P.estadoVencimiento(x.vencimiento, hoy) === 'vencida').length;
     const porVencer = habs.filter((x) => P.estadoVencimiento(x.vencimiento, hoy) === 'por vencer').length;
-    const liqPend = datos.where('liquidaciones', (q) => q.estado === 'Borrador' || q.estado === 'En revisión').length;
+    const vigentes = (c) => ['vigente', 'por vencer', 'renovado'].includes(P.estadoContrato(c, hoy));
+    const convenios = datos.where('contratosPrest', (c) => ids.has(c.prestadorId) && vigentes(c) && (!emp || !c.unidad || P.idEmpresa(c.unidad) === emp));
+    const porEmpresa = P.EMPRESAS.map((e) => [e, convenios.filter((c) => !c.unidad || P.idEmpresa(c.unidad) === e.id).length]);
     const porTipo = {};
-    todos.filter((p) => p.estado !== 'Baja').forEach((p) => { porTipo[p.tipo] = (porTipo[p.tipo] || 0) + 1; });
+    enEmpresa.filter((p) => p.estado !== 'Baja').forEach((p) => { porTipo[p.tipo] = (porTipo[p.tipo] || 0) + 1; });
+    const porZona = {};
+    enEmpresa.filter((p) => p.estado !== 'Baja').forEach((p) => { const z = P.zonaDe(p) || 'Sin zona'; porZona[z] = (porZona[z] || 0) + 1; });
+    const nombreEmp = emp ? P.nombreEmpresa(emp) : '';
+    const verDebitos = veArea('liquidacion');
     return `
+      ${PUI().solapasEmpresa(st, conteos)}
+      ${emp ? `<div class="emp-franja is-${esc(emp)}">${PUI().empresa(emp)}<span>Red, convenios y valores de <strong>${esc(nombreEmp)}</strong>. Los convenios que no dicen empresa valen para todas las que atiende el prestador.</span></div>` : ''}
       <div class="grid grid-kpi">
-        ${ui.kpi({ label: 'Prestadores activos', value: h.num(todos.filter((p) => p.estado === 'Activo').length), hint: Object.entries(porTipo).map(([k, v]) => `${v} ${k}`).join(' · '), ic: 'office' })}
+        ${ui.kpi({ label: emp ? `Prestadores activos · ${nombreEmp}` : 'Prestadores activos', value: h.num(enEmpresa.filter((p) => p.estado === 'Activo').length), hint: Object.entries(porTipo).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${v} ${k}`).join(' · '), ic: 'office' })}
+        ${ui.kpi({ label: emp ? `Convenios vigentes · ${nombreEmp}` : 'Convenios vigentes', value: h.num(convenios.length), hint: emp ? 'Contratos firmados con la empresa elegida' : porEmpresa.map(([e, n]) => `${e.nombre} ${n}`).join(' · '), ic: 'contract' })}
         ${ui.kpi({ label: 'Habilitaciones', value: vencidas ? `${vencidas} ${vencidas === 1 ? 'vencida' : 'vencidas'}` : `${porVencer} por vencer`, hint: vencidas ? `${porVencer} más vencen en 60 días` : 'En los próximos 60 días', ic: 'shield', tone: vencidas ? 'magenta' : '' })}
         ${ui.kpi({ label: 'Valores para aprobar', value: h.num(pendientes.length), hint: pendientes.length ? 'Las liquidaciones usan la versión vigente hasta aprobarlas' : 'Nada pendiente', ic: 'list', tone: pendientes.length ? 'magenta' : '' })}
-        ${ui.kpi({ label: 'Liquidaciones sin aprobar', value: h.num(liqPend), hint: '<a class="link" href="#liquidaciones">Ir a Liquidación de facturas</a>', ic: 'receipt' })}
       </div>
+      <div class="vz-zonas prest-zonas" role="group" aria-label="Zonas de cobertura">${P.ZONAS.map((z) => `<button type="button" class="vz-zona${st.zona === z ? ' is-on' : ''}" data-action="zona-red" data-zona="${esc(z)}" aria-pressed="${st.zona === z}"><span class="nombre">${esc(z)}</span><span class="n">${h.num(porZona[z] || 0)}</span><span class="g">${(porZona[z] || 0) === 1 ? 'prestador' : 'prestadores'}</span></button>`).join('')}</div>
       ${pendientes.length ? `<div class="note mb">${icon('info', 'i-sm')}<div><strong>Valores para aprobar:</strong> ${pendientes.map((l) => { const p = prestador(l.prestadorId); return `<a class="link" href="#prestadores-${l.prestadorId}" data-ir-lista="${l.id}">${esc(P.nombre(p))} · ${esc(l.grupo)} v${l.version}${l.comparativo && l.comparativo.promedioPct != null ? ` (${pct(l.comparativo.promedioPct)})` : ''}</a>`; }).join(' · ')}</div></div>` : ''}
       ${alertas.filter((a) => a.nivel === 'alta').length ? `<div class="note is-magenta mb">${icon('alert', 'i-sm')}<div>${alertas.filter((a) => a.nivel === 'alta').slice(0, 5).map((a) => esc(a.texto)).join('<br>')}</div></div>` : ''}
       <div class="toolbar">
-        ${h.buscador(st.q, 'Buscar por nombre, código, CUIT, especialidad o localidad…')}
+        ${h.buscador(st.q, 'Buscar por nombre, código, CUIT, especialidad, localidad o zona…')}
+        <select class="select sm" data-change="zona" aria-label="Zona"><option value="">Todas las zonas</option>${P.ZONAS.map((z) => `<option${st.zona === z ? ' selected' : ''}>${esc(z)}</option>`).join('')}</select>
         <select class="select sm" data-change="tipo" aria-label="Tipo"><option value="">Todos los tipos</option>${P.tiposPrestador(datos.db).map((t) => `<option${st.tipo === t ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>
         <select class="select sm" data-change="estado" aria-label="Estado"><option value="">Sin las bajas</option>${ESTADOS.map((e) => `<option${st.estado === e ? ' selected' : ''}>${esc(e)}</option>`).join('')}</select>
         ${puede() ? `<button class="btn btn-sm btn-ghost" data-action="tipos">${icon('sliders', 'i-sm')} Tipos y especialidades</button>` : ''}
@@ -651,15 +681,16 @@
       ${ui.table({
         cols: [
           { label: 'Prestador', primary: true, cell: (p) => `<a class="persona" href="#prestadores-${p.id}"><span class="prest-ico is-sm">${icon(ICONO_TIPO(p.tipo), 'i-sm')}</span><span><span class="link">${esc(P.nombre(p))}</span><span class="sub-line">${esc(p.tipo)}${p.especialidad ? ` · ${esc(p.especialidad)}` : ''} · ${esc(p.codigo || '')}</span></span></a>` },
-          { label: 'Localidad', cell: (p) => `${esc(p.localidad || '—')}<span class="sub-line">${esc(p.provincia || '')}</span>` },
-          { label: 'Contrato', cell: (p) => { const c = datos.where('contratosPrest', (x) => x.prestadorId === p.id).sort((a, b) => String(b.vigenciaDesde).localeCompare(String(a.vigenciaDesde)))[0]; if (!c) return ui.badge('Sin contrato', 'magenta'); const e = P.estadoContrato(c, hoy); return `${ui.badge(e === 'por vencer' ? 'Por vencer' : e === 'vencido' ? 'Vencido' : e === 'negociacion' ? 'En negociación' : 'Vigente', e === 'vencido' ? 'magenta' : e === 'por vencer' || e === 'negociacion' ? 'grad' : 'cyan')}<span class="sub-line">${c.vigenciaHasta ? `hasta ${h.fecha(c.vigenciaHasta)}` : 'sin fecha de fin'}</span>`; } },
+          { label: 'Zona / localidad', cell: (p) => `${esc(P.zonaDe(p) || '—')}<span class="sub-line">${esc([p.localidad, p.provincia].filter(Boolean).join(', '))}</span>` },
+          { label: 'Empresas', cell: (p) => PUI().empresas(P.unidadesDe(p)) },
+          { label: emp ? `Convenio ${nombreEmp}` : 'Convenio', cell: (p) => { const c = contratosDe(p.id, emp)[0]; if (!c) return ui.badge('Sin contrato', 'magenta'); const e = P.estadoContrato(c, hoy); return `${ui.badge(e === 'por vencer' ? 'Por vencer' : e === 'vencido' ? 'Vencido' : e === 'negociacion' ? 'En negociación' : 'Vigente', e === 'vencido' ? 'magenta' : e === 'por vencer' || e === 'negociacion' ? 'grad' : 'cyan')}<span class="sub-line">${c.vigenciaHasta ? `hasta ${h.fecha(c.vigenciaHasta)}` : 'sin fecha de fin'}</span>`; } },
           { label: 'Habilitaciones', cell: (p) => { const hs = habs.filter((x) => x.prestadorId === p.id); if (!hs.length) return '<span class="muted small">Sin cargar</span>'; const v = hs.filter((x) => P.estadoVencimiento(x.vencimiento, hoy) === 'vencida').length; const pv = hs.filter((x) => P.estadoVencimiento(x.vencimiento, hoy) === 'por vencer').length; return v ? ui.badge(`${v} vencida${v > 1 ? 's' : ''}`, 'magenta', true) : pv ? ui.badge(`${pv} por vencer`, 'grad') : ui.badge(`${hs.length} al día`, 'cyan'); } },
           { label: 'Valores', cell: (p) => { const ls = P.listasDe(datos.db, p.id); const vig = ls.find((l) => P.estadoLista(l) === 'vigente'); const pend = ls.find((l) => l.estado === 'pendiente'); return `${vig ? `Desde ${h.fecha(vig.vigenciaDesde)}` : '<span class="muted">Sin valores</span>'}${pend ? ` ${ui.badge('Para aprobar', 'magenta', true)}` : ''}${vig && vig.comparativo && vig.comparativo.promedioPct != null ? `<span class="sub-line ${claseVar(vig.comparativo.promedioPct)}">${pct(vig.comparativo.promedioPct)} último cambio</span>` : ''}`; } },
-          { label: 'Débitos 12 meses', cls: 'num', cell: (p) => { const r = P.resumenPrestador(datos.db, p.id, hoy); return r.facturado12m ? `${pct(r.pctDebito).replace('+', '')}<span class="sub-line">de ${h.M(r.facturado12m)}</span>` : '<span class="muted">—</span>'; } },
+          verDebitos ? { label: 'Débitos 12 meses', cls: 'num', cell: (p) => { const r = P.resumenPrestador(datos.db, p.id, hoy); return r.facturado12m ? `${pct(r.pctDebito).replace('+', '')}<span class="sub-line">de ${h.M(r.facturado12m)}</span>` : '<span class="muted">—</span>'; } } : null,
           { label: '', cls: 'right', mlabel: '', cell: (p) => `<a class="btn btn-xs" href="#prestadores-${p.id}">Legajo ${icon('chevron-right', 'i-sm')}</a>` }
-        ],
+        ].filter(Boolean),
         rows: lista,
-        empty: 'Todavía no hay prestadores. Cargá el primero con «Nuevo prestador».', emptyIcon: 'office'
+        empty: todos.length ? 'Ningún prestador coincide con la empresa, la zona o la búsqueda.' : 'Todavía no hay prestadores. Cargá el primero con «Nuevo prestador».', emptyIcon: 'office'
       })}`;
   }
 
@@ -667,8 +698,10 @@
   SALUD.prestUI = { opcionesPrestadores, aplicarOps, leerDocumento, zonaIA, conectarZonas, venceBadge, pct, claseVar, marcarLeyendo, get leyendo() { return leyendo; }, set leyendo(v) { leyendo = v; } };
 
   SALUD.vistas.prestadores = {
-    titulo: 'Prestadores',
+    titulo: 'Prestadores y convenios',
     modulo: 'prestacional',
+    accesible: () => datos.veArea('red'),
+    sinAcceso: 'La red de prestadores, sus convenios y valores la administra Prestadores y convenios. Tu sector consulta la cobertura con el buscador por DNI o CUIL/CUIT.',
     render(ctx) {
       const st = ctx.state;
       const p = ctx.sub ? prestador(ctx.sub) : null;
@@ -678,7 +711,8 @@
         st.irTab = null; st.irLista = null;
         return legajo(p, st);
       }
-      return `${h.pagina({ titulo: 'Prestadores', sub: 'Red prestacional: legajos, habilitaciones, contratos, valores con su histórico, auditorías y liquidaciones.', acciones: `<button class="btn btn-sm" data-action="exportar">${icon('download', 'i-sm')} Exportar</button>${h.btn('prestadores', 'nuevo', 'Nuevo prestador', 'plus')}` })}${padron(st)}`;
+      const buscador = SALUD.modelo.veBuscadorValores(datos.rol) ? `<a class="btn btn-sm" href="#valores">${icon('map', 'i-sm')} Buscador de valores por zona</a>` : '';
+      return `${h.pagina({ titulo: 'Prestadores y convenios', sub: 'Red de Care Salud, Celius y MyC: alta de prestadores, convenios por empresa, nomencladores y valores, zonas de cobertura y habilitaciones.', acciones: `${buscador}<button class="btn btn-sm" data-action="exportar">${icon('download', 'i-sm')} Exportar</button>${h.btn('prestadores', 'nuevo', 'Nuevo prestador', 'plus')}` })}${padron(st)}`;
     },
     montar(ctx) {
       // Desde el padrón: ir directo a la lista pendiente
@@ -765,16 +799,19 @@
       },
       'legal-prest': (el, e, ctx) => formLegal(ctx.sub, el.dataset.id || null),
       'legal-prest-borrar': async (el) => { if (await ui.confirm({ title: 'Eliminar comunicación', message: 'Se eliminará del legajo del prestador.', confirmLabel: 'Eliminar', danger: true })) datos.remove('legalesPrest', el.dataset.id); },
+      empresa: (el, e, ctx) => { ctx.state.emp = el.dataset.emp || ''; ctx.render(); },
+      'zona-red': (el, e, ctx) => { ctx.state.zona = ctx.state.zona === el.dataset.zona ? '' : el.dataset.zona; ctx.render(); },
       'aud-nueva': (el, e, ctx) => SALUD.forms.auditoria(null, { prestadorId: ctx.sub }),
       'liq-nueva': (el, e, ctx) => SALUD.forms.liquidacion({ prestadorId: ctx.sub }),
-      exportar: () => h.csv('prestadores.csv', [['N.º', 'Nombre', 'Razón social', 'Tipo', 'Especialidad', 'CUIT', 'Estado', 'Localidad', 'Provincia', 'Teléfono', 'Email', 'Contrato hasta', 'Habilitaciones vencidas', 'Valores vigentes desde']].concat(datos.all('prestadores').map((p) => {
+      exportar: () => h.csv('prestadores.csv', [['N.º', 'Nombre', 'Razón social', 'Tipo', 'Especialidad', 'CUIT', 'Estado', 'Zona', 'Empresas', 'Localidad', 'Provincia', 'Teléfono', 'Email', 'Contrato hasta', 'Habilitaciones vencidas', 'Valores vigentes desde']].concat(datos.all('prestadores').map((p) => {
         const c = datos.where('contratosPrest', (x) => x.prestadorId === p.id).sort((a, b) => String(b.vigenciaDesde).localeCompare(String(a.vigenciaDesde)))[0];
         const vig = P.listasDe(datos.db, p.id).find((l) => P.estadoLista(l) === 'vigente');
-        return [p.codigo, P.nombre(p), p.razonSocial, p.tipo, p.especialidad || '', util.fmtCuit(p.cuit || ''), p.estado, p.localidad || '', p.provincia || '', (p.contacto || {}).telefono || '', (p.contacto || {}).email || '', c && c.vigenciaHasta ? h.fecha(c.vigenciaHasta) : '', datos.where('habilitaciones', (x) => x.prestadorId === p.id && P.estadoVencimiento(x.vencimiento) === 'vencida').length, vig ? h.fecha(vig.vigenciaDesde) : ''];
+        return [p.codigo, P.nombre(p), p.razonSocial, p.tipo, p.especialidad || '', util.fmtCuit(p.cuit || ''), p.estado, P.zonaDe(p) || '', nombresEmpresas(P.unidadesDe(p)).join(' / '), p.localidad || '', p.provincia || '', (p.contacto || {}).telefono || '', (p.contacto || {}).email || '', c && c.vigenciaHasta ? h.fecha(c.vigenciaHasta) : '', datos.where('habilitaciones', (x) => x.prestadorId === p.id && P.estadoVencimiento(x.vencimiento) === 'vencida').length, vig ? h.fecha(vig.vigenciaDesde) : ''];
       })))
     }),
     cambios: {
       tipo: (el, e, ctx) => { ctx.state.tipo = el.value; ctx.render(); },
+      zona: (el, e, ctx) => { ctx.state.zona = el.value; ctx.render(); },
       estado: (el, e, ctx) => { ctx.state.estado = el.value; ctx.render(); },
       'filtro-var': (el, e, ctx) => { ctx.state.filtroVar = el.value; ctx.render(); },
       'lista-desde': (el) => { const l = datos.get('listasValores', el.dataset.id); datos.update('listasValores', l.id, { vigenciaDesde: el.value }); },

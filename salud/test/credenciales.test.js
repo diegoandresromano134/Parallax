@@ -159,9 +159,12 @@ test('servidor: emisión, token, QR, validación, vencimientos, renovación, App
 
   const admin = await ingresar('admin', 'clave-de-prueba-1');
   await pedir(admin, '/api/usuarios', { json: { usuario: 'ventas', password: 'clave-de-prueba-2', rol: 'comercial', nombre: 'Ventas', email: 'v@example.com' } });
-  await pedir(admin, '/api/usuarios', { json: { usuario: 'audit', password: 'clave-de-prueba-3', rol: 'prestaciones', nombre: 'Auditoría', email: 'a@example.com' } });
+  // Valida con el token en vivo el área operativa de Credenciales; los sectores de Prestacional, no
+  await pedir(admin, '/api/usuarios', { json: { usuario: 'audit', password: 'clave-de-prueba-3', rol: 'credenciales', nombre: 'Área Credenciales', email: 'a@example.com' } });
+  await pedir(admin, '/api/usuarios', { json: { usuario: 'prest', password: 'clave-de-prueba-4', rol: 'prestaciones', nombre: 'Prestadores y convenios', email: 'p@example.com' } });
   const ventas = await ingresar('ventas', 'clave-de-prueba-2');
   const audit = await ingresar('audit', 'clave-de-prueba-3');
+  const prest = await ingresar('prest', 'clave-de-prueba-4');
   const b = base();
   const ops = [{ op: 'insert', col: 'planes', rec: b.planes[0] }, { op: 'insert', col: 'afiliados', rec: b.afiliados[0] }, { op: 'insert', col: 'prestadores', rec: { id: 'pr1', nombreFantasia: 'Farmacia Central', tipo: 'Red de Farmacia' } }, { op: 'insert', col: 'prestadores', rec: { id: 'pr2', nombreFantasia: 'Clínica Norte', tipo: 'Clínica' } }];
   assert.equal((await pedir(admin, '/api/ops', { json: { ops } })).status, 200);
@@ -171,7 +174,7 @@ test('servidor: emisión, token, QR, validación, vencimientos, renovación, App
   assert.equal(trampa.status, 400);
 
   // Emisión (Comercial)
-  assert.equal((await pedir(audit, '/api/credenciales/emitir', { json: {} })).status, 403, 'Prestaciones no emite');
+  assert.equal((await pedir(prest, '/api/credenciales/emitir', { json: {} })).status, 403, 'Prestadores y convenios no emite');
   const em = await pedir(ventas, '/api/credenciales/emitir', { json: {} });
   assert.equal(em.data.emitidas, 4);
   const creds = _db().credenciales;
@@ -180,6 +183,7 @@ test('servidor: emisión, token, QR, validación, vencimientos, renovación, App
   // QR desde el panel → valida un prestador; otro prestador no puede reusar el mismo QR
   const qr = await pedir(ventas, `/api/credenciales/${titular.id}/qr`);
   assert.match(qr.data.texto, /^SGS1\.AF01023100\.\d+\.\d{8}$/);
+  assert.equal((await pedir(prest, '/api/credenciales/validar', { json: { qr: qr.data.texto, prestadorId: 'pr1' } })).status, 403, 'Prestadores y convenios no valida el token en vivo');
   const v1 = await pedir(audit, '/api/credenciales/validar', { json: { qr: qr.data.texto, prestadorId: 'pr1' } });
   assert.equal(v1.data.valida, true);
   assert.equal(v1.data.afiliado.nombre, 'Juan García');
@@ -226,7 +230,8 @@ test('servidor: emisión, token, QR, validación, vencimientos, renovación, App
   assert.equal((await pedir(null, '/api/app/v1/credenciales', { sinOrigen: true })).status, 401);
 
   // API de prestadores con clave propia
-  const acc = await pedir(audit, '/api/credenciales/accesos', { json: { prestadorId: 'pr2' } });
+  assert.equal((await pedir(audit, '/api/credenciales/accesos', { json: { prestadorId: 'pr2' } })).status, 403, 'las claves de prestador las da Prestadores y convenios');
+  const acc = await pedir(prest, '/api/credenciales/accesos', { json: { prestadorId: 'pr2' } });
   assert.equal(acc.status, 201);
   const conClave = { Authorization: `Bearer ${acc.data.clave}` };
   const vApp = await pedir(null, '/api/validacion/v1', { json: { qr: C.textoQR('AF-010231/00', enTelefono.paso, enTelefono.codigo) }, headers: conClave, sinOrigen: true });
@@ -235,7 +240,7 @@ test('servidor: emisión, token, QR, validación, vencimientos, renovación, App
   const vTok = await pedir(null, '/api/validacion/v1', { json: { numero: 'AF-010231/00', token: tkApp.data.codigo }, headers: conClave, sinOrigen: true });
   assert.equal(vTok.data.valida, true);
   assert.equal(_db().validacionesCredencial.at(-1).prestadorNombre, 'Clínica Norte');
-  await pedir(audit, `/api/credenciales/accesos/${acc.data.prefijo}`, { method: 'DELETE' });
+  await pedir(prest, `/api/credenciales/accesos/${acc.data.prefijo}`, { method: 'DELETE' });
   assert.equal((await pedir(null, '/api/validacion/v1', { json: { numero: 'AF-010231/00', token: '123456' }, headers: conClave, sinOrigen: true })).status, 401, 'clave revocada');
 
   // Vencimiento: la revisión marca vencidas, avisa por email y WhatsApp una sola vez y anula tokens

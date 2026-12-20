@@ -48,10 +48,14 @@ Tablero que se adapta al rol: ingresos, egresos, resultado, **siniestralidad**, 
 - **Recibos de haberes.** Un recibo por persona y período (mensual, SAC, vacaciones, liquidación final) con bruto, aportes, neto, contribuciones y costo, calculados con las tasas configuradas y corregibles con el recibo real. **PDF adjunto** a cada recibo; **subida masiva** de PDFs que reconoce a cada persona por DNI, CUIL, legajo o apellido en el nombre del archivo; control de firma; y **contabilización** del mes en gastos (haberes netos y cargas sociales F.931) para que el costo entre en el resultado y en el flujo de fondos.
 
 ### Prestacional
-- **Prestadores y convenios.** Alta con **tipo editable** (Sanatorio, Clínica, Hospital, Red de Farmacia, Red de Odontología, Médico Particular y los que se agreguen) y **especialidad obligatoria** para el Médico Particular. Legajo con datos, domicilio, contacto, pago y cartilla; **habilitaciones** leídas con IA desde el archivo o la foto (tipo, número, organismo, fechas y domicilio), que completan el legajo solas; **contratos** leídos con IA (vigencia, renovación, preaviso, plazos de pago y de presentación, cláusula de actualización) y adendas; **legales** (cartas documento, telegramas y notificaciones formales con su copia).
+- **Cinco sectores, cada uno con su rol y su menú:** Prestadores y convenios, Autorizaciones (ambulatorio), Internaciones y cirugías, Liquidación de facturas y Dirección médica / Auditoría médica. Cada uno ve y opera solo lo suyo; ninguno ve el listado abierto del Padrón general ni valida el token en vivo. Detalle: [docs/prestacional-sectores.md](docs/prestacional-sectores.md).
+- **Prestadores y convenios.** Solapas por empresa (Care Salud, Celius y MyC), zona de cobertura y empresas que atiende cada prestador, y convenios por empresa. Alta con **tipo editable** (Sanatorio, Clínica, Hospital, Red de Farmacia, Red de Odontología, Médico Particular y los que se agreguen) y **especialidad obligatoria** para el Médico Particular. Legajo con datos, domicilio, contacto, pago y cartilla; **habilitaciones** leídas con IA desde el archivo o la foto (tipo, número, organismo, fechas y domicilio), que completan el legajo solas; **contratos** leídos con IA (vigencia, renovación, preaviso, plazos de pago y de presentación, cláusula de actualización) y adendas; **legales** (cartas documento, telegramas y notificaciones formales con su copia).
 - **Valores con histórico.** Se sube la planilla de valores (Excel, CSV, PDF o foto) y la IA la convierte en una tabla; queda como versión **pendiente** con el **comparativo automático ítem por ítem** contra la vigente (porcentaje exacto, nuevos, eliminados, promedio, mediana, ponderado por consumo e impacto mensual). Al aprobarla pasa a vigente y la anterior queda en el histórico. Aumento general por porcentaje, informe imprimible y consulta del valor vigente a cualquier fecha.
-- **Auditorías** de terreno y compartidas, vinculadas al prestador y al período de facturación, con débitos y acta firmada.
+- **Buscador de valores y consumo por zona** (Prestadores y convenios, Dirección médica en solo lectura y Dirección). Por zona, práctica, empresa y período: cuántas prácticas se hicieron, el gasto y el valor promedio; el ranking de prestadores del más económico al más caro con la etiqueta «Más económico en la zona»; y el ahorro mensual si se deriva el volumen al más económico o se renegocian los demás convenios.
+- **Auditorías** de débitos y no conformes (Dirección médica / Auditoría médica), de terreno y compartidas, vinculadas al prestador y al período de facturación, con débitos y acta firmada.
 - **Liquidación de facturas** (ambulatorio e internación): el detalle se sube (IA), se pega desde Excel o se carga a mano; cada prestación se valoriza con el **valor de convenio aprobado vigente a su fecha** y se calculan los débitos (valor superior, sin convenio, sin autorización, duplicados y auditorías). Las internaciones necesitan su auditoría compartida. Al aprobarla, la factura neta de débitos pasa a **Facturas de gastos** para pagarla y entra en el costo prestacional y la siniestralidad.
+  - **Cobertura a la fecha de la práctica**, no la del token de hoy: cada línea muestra «Activo el 14/11/2026» en verde o «Baja previa — Debitar» en rojo, según el alta y la baja del padrón. Un botón debita juntas las prácticas sin cobertura.
+  - Los débitos y no conformes de Auditoría médica se leen ahí, sin editarlos. Liquidación no edita convenios ni valores.
 - **Autorizaciones · Lectura de órdenes con IA (también escritas a mano).** El afiliado saca una foto de la orden o la receta desde la App (Trámites → Pedir autorización); no hace falta que escriba la práctica. Claude la pasa a texto renglón por renglón, con la confianza de cada dato y de cada práctica. Lo que no puede leer **no lo completa**: lo marca «no se pudo leer» y el caso va a una persona, que lo ve en la foto. El código decide con un **semáforo**:
   - **verde**, legible, cubierta, vigente y del paciente correcto: se autoriza sola (vence a los 60 días);
   - **rojo**, solo con causas ciertas (afiliado suspendido o de baja, o todas las prácticas excluidas leídas con seguridad): se rechaza sola;
@@ -78,12 +82,16 @@ Tablero que se adapta al rol: ingresos, egresos, resultado, **siniestralidad**, 
   - Con el servidor, la bandeja muestra los pedidos reales. En la demostración se suman casos de ejemplo, entre ellos una orden de laboratorio a mano con un análisis ilegible.
   - Detalle técnico (lectura, semáforo, API y límites): [docs/autorizaciones-ia.md](docs/autorizaciones-ia.md).
 - **Autorizaciones · Mesa de entradas.** Los pedidos reales de la App, el mostrador, los prestadores y el asistente telefónico. Auditoría los pasa a revisión, los **aprueba** (con vigencia), los **observa** (qué falta) o los **rechaza** (con motivo). El afiliado ve el estado en la App y el asistente telefónico lo informa.
+- **Autorizaciones · Solo ambulatorio.** Laboratorios, consultas de especialistas, radiografías, ecografías y estudios. Arriba, un buscador por **DNI o CUIL/CUIT** confirma la cobertura de esa persona antes de emitir la orden, sin mostrar el padrón. Lo que requiere internación o cirugía no se aprueba ahí: el botón **«Derivar a Internaciones y Cirugías»** lo pasa a ese sector.
+- **Internaciones y cirugías.** El sector que opera con hospitales y sanatorios, separado por empresa: pedidos derivados, cirugías programadas y de urgencia, ingresos por guardia, sanatorio, habitación o UTI, médico tratante, diagnóstico, días autorizados y prórrogas, materiales y prótesis, y egresos. Programar la cirugía o registrar el ingreso deja aprobada la autorización de origen. Tiene su propio buscador de cobertura por DNI o CUIL/CUIT.
 - Detalle técnico (estructura de datos, flujo de la IA, componentes y endpoints): [docs/prestacional-convenios.md](docs/prestacional-convenios.md).
 
 ### Dirección médica
 - **Firma hash del Director médico.** Las liquidaciones de prestadores y las compras de medicamentos, insumos y prestaciones se envían a firmar desde su propia ficha. El médico las recibe en su **bandeja**, revisa todo (cada prestación con su valor de convenio y su débito, auditorías, comprobante y adjuntos) y las **firma con su PIN**: Ed25519 sobre el hash SHA-256 del documento. O las **observa** y vuelven al área con el motivo.
 - **Sin firma no se paga.** La liquidación firmada se aprueba sola y pasa a Facturas de gastos habilitada. Finanzas no puede registrar el pago de nada que requiera firma y no la tenga, y el servidor lo rechaza. Si el documento cambia después de firmado, la firma queda invalidada.
 - **Tablero:** siniestralidad, costo prestacional y compras de farmacia por mes, prestadores y débitos, prácticas más facturadas, autorizaciones, auditorías y validaciones de credenciales.
+- **Monitor de internaciones y cirugías (solo lectura).** Internados activos, por empresa y por sanatorio u hospital, cirugías programadas y prórrogas vencidas. Lista de quién está internado y dónde, con búsqueda por nombre o DNI, sanatorio, diagnóstico y empresa. No tiene botones para crear ni modificar.
+- **Auditoría médica:** la de las Fichas de ingreso (etapa 3) y la de débitos y no conformes sobre las prestaciones. También abre el Buscador de valores, sin editar convenios ni valores.
 - Detalle técnico: [docs/direccion-medica.md](docs/direccion-medica.md).
 
 ### Telemedicina
@@ -141,7 +149,7 @@ Tablero que se adapta al rol: ingresos, egresos, resultado, **siniestralidad**, 
   - **Validación:** Credenciales aprueba (la provisoria pasa a definitiva y el robot se detiene) u observa con motivo (el robot vuelve a avisar). También hay carga manual por operador.
   - **Tilde manual de alta y baja** en el legajo, para el titular y cada integrante, con confirmación, motivo e historial. La baja bloquea el token al instante; el alta lo reactiva con la etiqueta interna «Habilitación manual».
   - **Bajas pendientes:** lee las bajas del importador ARCA/SSS («Pendiente baja de credencial») y las ejecuta, con fecha, usuario y motivo.
-  - **Padrón General** para Prestaciones, Telemedicina y Contabilidad, con la cobertura de cada persona: Activo definitivo (verde), Provisorio con los días restantes (ámbar), y Suspendido por falta de documentación, Baja manual o Baja (rojo, bloqueado).
+  - **Padrón General**, con la cobertura de cada persona: Activo definitivo (verde), Provisorio con los días restantes (ámbar), y Suspendido por falta de documentación, Baja manual o Baja (rojo, bloqueado). El listado abierto lo ven solo Dirección y Credenciales digitales. Autorizaciones e Internaciones consultan a una persona por DNI o CUIL/CUIT, y Telemedicina ve la cobertura de sus pacientes.
   - **Autorizaciones** muestra esa etiqueta en cada pedido. Con la credencial suspendida o dada de baja, el pedido no se puede aprobar, y la lectura automática de la orden lo rechaza con el aviso para regularizarla.
   - **Rol propio del área:** *Credenciales digitales (operativo)* opera todo el circuito y entra directo al módulo. Ve el Padrón General y los Afiliados en solo lectura; no ve las Fichas, Finanzas ni Recursos humanos.
 
@@ -260,8 +268,11 @@ Detalle técnico: [docs/auditoria-telefonica.md](docs/auditoria-telefonica.md).
 | Dirección y administración | ✔ | Ve los legajos completos (no los modifica) | ✔ | ✔ | ✔ | ✔ |
 | Contabilidad y finanzas | ✔ | Ve los legajos sin datos de salud; carga recibos | Solo ve | ✔ | ✔ | — |
 | Recursos humanos | — | **Crea y modifica los legajos**, salud y certificados | — | — | ✔ | — |
-| Prestaciones y auditoría médica | — | — | ✔ (envía liquidaciones a firma) | — | ✔ | — |
-| **Dirección médica** | Solo ve | — | Solo ve · **firma** | Solo ve | Solo firma | — |
+| **Prestadores y convenios** | — | — | Prestadores, convenios, valores y habilitaciones | — | ✔ | — |
+| **Autorizaciones (ambulatorio)** | — | — | Autorizaciones ambulatorias | — | Autoriza y deriva | — |
+| **Internaciones y cirugías** | — | — | Internaciones y cirugías | — | Opera las internaciones | — |
+| **Liquidación de facturas** | — | — | Liquidaciones (ve valores y débitos sin editarlos) | — | Liquida y envía a firma | — |
+| **Dirección médica / Auditoría médica** | Solo ve | — | Solo ve · Monitor · audita débitos · **firma** | Solo ve | Audita y firma | — |
 | **Legales** | — | Solo ve (sin salud) | Solo ve | Solo ve | Expedientes y buzón | — |
 | **Telemedicina** (médicos y veterinarios) | — | — | — | — | Atiende la guardia virtual | — |
 | Comercial y ventas | — | — | — | ✔ | ✔ | — |
@@ -271,7 +282,7 @@ Detalle técnico: [docs/auditoria-telefonica.md](docs/auditoria-telefonica.md).
 | **Credenciales digitales (operativo)** | — | — | — | Solo ve (sin las Fichas) | Opera el circuito de credenciales: altas, papeles, tildes, bajas y robot | — |
 | Solo lectura | ✔ | — | Solo ve | ✔ | — | — |
 
-Auditoría de Fichas, Comercial y ventas, Credenciales digitales (operativo) y Auditoría telefónica tienen su propio menú (`menu` en `js/core/modelo.js`). Auditoría entra directo a «Fichas y auditoría» y solo ve Fichas y auditoría, Consulta normativa y Agenda y tareas. Comercial y ventas entra directo al CRM; su menú empieza por CRM · Oportunidades, Seguimiento de Fichas y Brokers. Credenciales digitales (operativo) entra directo a Credenciales digitales; su menú tiene solo Credenciales digitales (con «Ver como la App»), Padrón general (cobertura) y Agenda y tareas. Auditoría telefónica entra directo a su bandeja y su menú tiene solo «Auditoría telefónica»; no abre ninguna otra pantalla, salvo «Mi cuenta» (`soloPantallas`). Lo que no está en el menú de los demás roles sigue abriéndose desde los enlaces de sus pantallas, salvo Afiliados.
+Los cinco sectores de Prestacional / Médico, Auditoría de Fichas, Comercial y ventas, Credenciales digitales (operativo) y Auditoría telefónica tienen su propio menú (`menu` en `js/core/modelo.js`). Cada sector de Prestacional entra directo a su pantalla; Dirección médica, a su tablero. Auditoría entra directo a «Fichas y auditoría» y solo ve Fichas y auditoría, Consulta normativa y Agenda y tareas. Comercial y ventas entra directo al CRM; su menú empieza por CRM · Oportunidades, Seguimiento de Fichas y Brokers. Credenciales digitales (operativo) entra directo a Credenciales digitales; su menú tiene solo Credenciales digitales (con «Ver como la App»), Padrón general (cobertura) y Agenda y tareas. Auditoría telefónica entra directo a su bandeja y su menú tiene solo «Auditoría telefónica»; no abre ninguna otra pantalla, salvo «Mi cuenta» (`soloPantallas`). Lo que no está en el menú de los demás roles sigue abriéndose desde los enlaces de sus pantallas, salvo Afiliados.
 
 **Afiliados** (afiliados activos, altas y bajas del mes, cuota promedio por cápita, facturación mensual estimada, la columna de cuota, la exportación del padrón y el importador) es solo para **Dirección y administración** y **Contabilidad y finanzas** (`modelo.veAfiliados`). Para los demás roles no está en el menú; la dirección escrita a mano muestra un aviso y los enlaces de otras pantallas (por ejemplo, el afiliado de una oportunidad del CRM) no navegan a ella. Esos indicadores tampoco aparecen en su Inicio ni en las respuestas del asistente, que para ellos solo informa el embudo del CRM.
 
@@ -279,7 +290,7 @@ El servidor envía a cada usuario solo los datos de sus módulos y rechaza cualq
 
 El **importador de altas y bajas del padrón** (ARCA / SSS) lo opera Dirección. Contabilidad y finanzas ve la pestaña y el historial de lotes, sin cargar ni confirmar.
 
-Solo **Dirección médica** firma liquidaciones y compras médicas: Dirección (admin) ve las firmas pero no firma por el médico. Las **credenciales digitales** son de Comercial; las valida también Prestacional. El **circuito de altas de credenciales** (cuota, papeles, tildes, bajas y robot) lo operan Dirección, el rol **Credenciales digitales (operativo)** y los usuarios con **permiso de Credenciales** (*Configuración → Usuarios → Permisos especiales*). Comercial sin ese permiso y Contabilidad lo ven en solo lectura, y Auditoría comercial no lo ve. Prestacional y Telemedicina ven el **Padrón General** con la cobertura de cada persona.
+Solo **Dirección médica** firma liquidaciones y compras médicas: Dirección (admin) ve las firmas pero no firma por el médico. Las **credenciales digitales** son de Comercial. Los sectores de Prestacional no validan el token en vivo: Autorizaciones e Internaciones confirman la cobertura de una persona por DNI o CUIL/CUIT, y Liquidación de facturas la mira a la fecha de cada práctica. El **circuito de altas de credenciales** (cuota, papeles, tildes, bajas y robot) lo operan Dirección, el rol **Credenciales digitales (operativo)** y los usuarios con **permiso de Credenciales** (*Configuración → Usuarios → Permisos especiales*). Comercial sin ese permiso y Contabilidad lo ven en solo lectura, y Auditoría comercial no lo ve. El listado abierto del **Padrón general** (cobertura) lo ven solo Dirección y Credenciales digitales (`modelo.PADRON_GENERAL_ROLES`). Autorizaciones e Internaciones reciben solo la cobertura de las personas de sus propios pedidos e internaciones, y Telemedicina la de sus pacientes.
 
 Los **expedientes y el buzón legal** los ven Legales y Dirección; las demás áreas, la App y el asistente telefónico solo saben *que* el afiliado tiene un caso (alerta o medida cautelar), sin los detalles. Los **registros de salud** del afiliado no viajan con los datos del panel: el profesional de telemedicina los ve solo durante la consulta y con el consentimiento del afiliado.
 
@@ -371,7 +382,7 @@ Mientras un medio no esté configurado, los códigos de ese medio se escriben en
 
 ### Modo demostración (sin servidor)
 
-Publicando esta carpeta en un servidor estático cualquiera (por ejemplo GitHub Pages) y abriendo `index.html`, el sistema funciona con datos de ejemplo guardados en el navegador y permite entrar con cada rol para ver qué muestra a cada área (usuarios `direccion`, `contable`, `rrhh`, `prestaciones`, `medico`, `legales`, `telemedicina`, `comercial`, `broker`, `auditoria` o `consulta`, contraseña `demo1234`; el código de verificación se muestra en la pantalla). El asistente de IA necesita el servidor.
+Publicando esta carpeta en un servidor estático cualquiera (por ejemplo GitHub Pages) y abriendo `index.html`, el sistema funciona con datos de ejemplo guardados en el navegador y permite entrar con cada rol para ver qué muestra a cada área (usuarios `direccion`, `contable`, `rrhh`, `prestaciones`, `autorizaciones`, `internaciones`, `liquidacion`, `medico`, `legales`, `telemedicina`, `comercial`, `broker`, `auditoria`, `telefonica`, `credenciales` o `consulta`, contraseña `demo1234`; el código de verificación se muestra en la pantalla). El asistente de IA necesita el servidor.
 
 ### Publicarlo en internet
 
@@ -454,6 +465,7 @@ salud/
   css/ventas.css · firma.css    Ventas: stepper, semáforo, cadena de firmas; firma del afiliado en el celular
   css/padron.css                Afiliados: importador de altas y bajas (carga, tarjetas, tabla e historial)
   css/telefonica.css            Auditoría telefónica: bandeja, vista dividida, cuestionario, editor e informe
+  css/prestacional.css          Prestacional: solapas por empresa, cobertura, internaciones, Monitor y Buscador de valores
   firma.html                    Página pública de firma del afiliado (enlace por WhatsApp o email)
   papeles.html · css/papeles.css Página pública del afiliado para cargar los papeles de las provisorias
   img/icono.svg                 Ícono de la aplicación
@@ -463,7 +475,9 @@ salud/
   js/core/modelo.js             Colecciones, módulos, roles, permisos y configuración inicial
   js/core/calculos.js           Motor de cálculos (navegador, servidor y asistente)
   js/core/rrhh.js               Convenios (Sanidad y otros) y plantillas legales
-  js/core/prestacional.js       Prestadores: valor vigente, comparativos, valorización y aprobaciones
+  js/core/prestacional.js       Prestadores: valor vigente, comparativos, valorización, aprobaciones, empresas, zonas y cobertura a la fecha
+  js/core/internaciones.js      Internaciones y cirugías: derivación, ingreso, prórrogas, egreso, cobertura puntual y Monitor
+  js/core/valores-zona.js       Buscador de valores y consumo por zona: consumo, ranking y ahorro
   js/core/chat.js               Chat: presencia (verde, amarillo, rojo), permisos y tipos de archivo
   js/core/credenciales.js       Credenciales: grupo familiar, estados, vencimientos, renovación, TOTP y QR
   js/core/credenciales-alta.js  Altas de credenciales: regla por plan, provisorias de 15 días, papeles, robot, tildes y Padrón General
@@ -495,6 +509,8 @@ salud/
   js/voz-servicio.js            Asistente telefónico: configuración y probador del flujo
   js/fichas-servicio.js         Fichas: servidor o demostración (subida con progreso, acciones, normativa)
   js/padron-servicio.js         Importador del padrón: vista previa en el navegador y confirmación (servidor o demostración)
+  js/internaciones-servicio.js  Internaciones y cobertura puntual: servidor o demostración
+  js/prestacional-ui.js         Solapas por empresa y tarjeta de cobertura por DNI o CUIL/CUIT
   js/video-ejemplo.js           Video corto de ejemplo para la videollamada del broker (solo en el modo demostración)
   js/firma-afiliado.js          Firma del afiliado: documentos, código, trazo, selfie y constancia
   js/app.js                     Enrutador y armazón
@@ -510,6 +526,7 @@ salud/
   server/voz.js                 Asistente telefónico: webhooks de Vapi y Retell, verificación y registro de llamadas
   server/fichas.js              Ventas: middleware del embudo, archivos pesados y en espera, lectura con IA, firmas, Clave Fiscal, QR y aprobación
   server/padron.js              Padrón ARCA/SSS: relee el archivo, aplica el lote y lo guarda en el historial
+  server/internaciones.js       Internaciones y cirugías: cobertura puntual, derivación desde Autorizaciones y acciones del sector
   server/eventos.js             Eventos y webhooks firmados (outbox con reintentos)
   server/normativa.js           Consulta normativa: búsqueda híbrida y respuesta con citas
   server/pdf.js                 PDF sin dependencias (contrato, DDJJ, formulario con QR)

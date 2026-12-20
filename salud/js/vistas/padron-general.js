@@ -23,8 +23,13 @@
 
   SALUD.vistas.padron = {
     titulo: 'Padrón general',
-    /** Prestacional (prestaciones y liquidaciones), Telemedicina y quienes ven el módulo de Credenciales. */
-    accesible: () => datos.puede('prestacional') || datos.puede('telemedicina') || SALUD.modelo.veCredenciales(datos.rol),
+    /**
+     * El listado abierto del Padrón General: solo Dirección y el área operativa de Credenciales. Los sectores de
+     * Prestacional confirman la cobertura con un buscador puntual (Autorizaciones, Internaciones) o por la fecha
+     * de la práctica (Liquidación de facturas). Telemedicina ve solo la cobertura de sus pacientes.
+     */
+    accesible: () => SALUD.modelo.vePadronGeneral(datos.rol) || tele(),
+    sinAcceso: 'El Padrón General lo consultan Dirección y el área de Credenciales. Para confirmar la cobertura de un paciente, usá el buscador por DNI o CUIL/CUIT de tu sector.',
     render(ctx) {
       const st = ctx.state;
       const veLegajo = SALUD.modelo.veCredenciales(datos.rol);
@@ -33,7 +38,7 @@
           titulo: tele() ? 'Cobertura de mis pacientes' : 'Padrón general',
           sub: tele()
             ? 'Estado de cobertura de los pacientes de la guardia virtual (titulares y familiares), según su credencial.'
-            : 'Padrón General Activo: cada persona (titular y familiares) con su estado de cobertura. Lo consultan Prestaciones médicas, Telemedicina y Liquidaciones. Se actualiza solo con las altas, las provisorias, los papeles validados y los tildes manuales del módulo de Credenciales.'
+            : 'Padrón General Activo: cada persona (titular y familiares) con su estado de cobertura. El listado abierto lo ven Dirección y el área de Credenciales; los sectores de Prestacional confirman la cobertura de cada paciente con su buscador puntual o por la fecha de la práctica. Se actualiza solo con las altas, las provisorias, los papeles validados y los tildes manuales del módulo de Credenciales.'
         })}
         ${h.avisoDemo()}
         ${AUI().padron(filas(), st, { enlace: veLegajo })}`;

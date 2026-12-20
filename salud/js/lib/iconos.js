@@ -112,7 +112,10 @@
     'zoom-in': '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m20 20-4.8-4.8M10.5 7.5v6M7.5 10.5h6"/>',
     'zoom-out': '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m20 20-4.8-4.8M7.5 10.5h6"/>',
     maximize: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
-    rotate: '<path d="M20 11a8 8 0 1 1-2.6-5.9"/><path d="M20 4v5h-5"/>'
+    rotate: '<path d="M20 11a8 8 0 1 1-2.6-5.9"/><path d="M20 4v5h-5"/>',
+    bed: '<path d="M3 5.5V19M3 15h18v4M21 15v-3a3 3 0 0 0-3-3h-7.5v6"/><circle cx="6.8" cy="11.2" r="1.8"/>',
+    map: '<path d="M9 4.5 3.5 6.5v13L9 17.5l6 2 5.5-2v-13L15 6.5z"/><path d="M9 4.5v13M15 6.5v13"/>',
+    pin: '<path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/>'
   };
 
   const sprite =

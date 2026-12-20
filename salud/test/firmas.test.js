@@ -62,12 +62,13 @@ test('estado de pago: requiere firma según la categoría; sin firma no se paga'
 
 test('permisos: firma solo el rol Dirección médica; las firmas las escribe solo el servidor', () => {
   assert.equal(modelo.firmaMedica('medico'), true);
-  ['admin', 'contable', 'prestaciones', 'comercial', 'rrhh', 'consulta'].forEach((r) => assert.equal(modelo.firmaMedica(r), false, r));
-  ['admin', 'medico', 'contable', 'prestaciones'].forEach((r) => assert.equal(modelo.puedeEscribir(r, 'firmas'), false));
+  ['admin', 'contable', 'prestaciones', 'liquidacion', 'autorizaciones', 'internaciones', 'comercial', 'rrhh', 'consulta'].forEach((r) => assert.equal(modelo.firmaMedica(r), false, r));
+  ['admin', 'medico', 'contable', 'prestaciones', 'liquidacion'].forEach((r) => assert.equal(modelo.puedeEscribir(r, 'firmas'), false));
   assert.equal(modelo.puedeEscribir('medico', 'liquidaciones'), false, 'el médico no modifica lo que firma');
   const db = base();
   db.firmas.push({ id: 'a', tipo: 'liquidacion' }, { id: 'b', tipo: 'compra' });
-  assert.deepEqual(modelo.filtrar(db, 'prestaciones').firmas.map((f) => f.id), ['a']);
+  assert.deepEqual(modelo.filtrar(db, 'liquidacion').firmas.map((f) => f.id), ['a'], 'Liquidación de facturas ve las firmas de sus liquidaciones');
+  ['prestaciones', 'autorizaciones', 'internaciones'].forEach((r) => assert.deepEqual(modelo.filtrar(db, r).firmas || [], [], `${r} no ve firmas`));
   assert.deepEqual(modelo.filtrar(db, 'medico').firmas.map((f) => f.id), ['a', 'b']);
   assert.equal(modelo.filtrar(db, 'rrhh').firmas, undefined);
 });
@@ -99,10 +100,11 @@ test('circuito completo: enviar desde la liquidación, firmar con PIN, pagar sol
   t.after(async () => { chat.cerrar(); credenciales.cerrar(); server.closeAllConnections(); server.close(); await esperarRegistro(); fs.rmSync(DATA, { recursive: true, force: true }); });
 
   const admin = await ingresar('admin', 'clave-de-prueba-1');
-  for (const [u, rol, nombre] of [['pres', 'prestaciones', 'Prestaciones'], ['cont', 'contable', 'Contabilidad'], ['med', 'medico', 'Dra. Ana Torres']]) {
+  for (const [u, rol, nombre] of [['pres', 'liquidacion', 'Liquidación de facturas'], ['conv', 'prestaciones', 'Prestadores y convenios'], ['cont', 'contable', 'Contabilidad'], ['med', 'medico', 'Dra. Ana Torres']]) {
     assert.equal((await pedir(admin, '/api/usuarios', { json: { usuario: u, password: `clave-${u}-12345`, rol, nombre, email: `${u}@example.com` } })).status, 200);
   }
   const pres = await ingresar('pres', 'clave-pres-12345');
+  const conv = await ingresar('conv', 'clave-conv-12345');
   const cont = await ingresar('cont', 'clave-cont-12345');
   const med = await ingresar('med', 'clave-med-12345');
   const b = base();
@@ -115,7 +117,7 @@ test('circuito completo: enviar desde la liquidación, firmar con PIN, pagar sol
   assert.equal((await pedir(pres, '/api/prestacional/aprobar-liquidacion', { json: { id: 'lq1' } })).status, 409);
   assert.equal((await ops(pres, [{ op: 'update', col: 'liquidaciones', id: 'lq1', patch: { estado: 'Aprobada' } }])).status, 400, 'no se puede marcar aprobada a mano');
 
-  // 1. Prestaciones la envía a firmar desde la liquidación
+  // 1. Liquidación de facturas la envía a firmar desde la liquidación
   assert.equal((await pedir(cont, '/api/firmas/enviar', { json: { tipo: 'liquidacion', refId: 'lq1' } })).status, 403, 'Contabilidad no envía liquidaciones');
   const env = await pedir(pres, '/api/firmas/enviar', { json: { tipo: 'liquidacion', refId: 'lq1', mensaje: 'Revisar los débitos por valor superior al convenio.' } });
   assert.equal(env.status, 201);
@@ -173,7 +175,9 @@ test('circuito completo: enviar desde la liquidación, firmar con PIN, pagar sol
   // 6. Si el documento cambia entre el envío y la firma, no se firma
   await ops(admin, [{ op: 'insert', col: 'liquidaciones', rec: Object.assign({}, b.liquidaciones[0], { id: 'lq2', estado: 'En revisión', factura: Object.assign({}, b.liquidaciones[0].factura, { numero: '00009999' }) }) }]);
   const env2 = await pedir(pres, '/api/firmas/enviar', { json: { tipo: 'liquidacion', refId: 'lq2' } });
-  await ops(pres, [{ op: 'update', col: 'listasValores', id: 'lv1', patch: { items: [Object.assign({}, b.listasValores[0].items[0], { valor: 12000 })] } }]);
+  const nuevoValor = [{ op: 'update', col: 'listasValores', id: 'lv1', patch: { items: [Object.assign({}, b.listasValores[0].items[0], { valor: 12000 })] } }];
+  assert.equal((await ops(pres, nuevoValor)).status, 400, 'Liquidación de facturas no edita valores de convenio');
+  assert.equal((await ops(conv, nuevoValor)).status, 200, 'los valores los cambia Prestadores y convenios');
   const cambio = await pedir(med, `/api/firmas/${env2.data.firma.id}/firmar`, { json: { pin: '482915' } });
   assert.equal(cambio.status, 409);
   assert.match(cambio.data.error, /cambió/);
