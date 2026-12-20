@@ -4,7 +4,9 @@
    SALUD.prestacionalUI, para las pantallas de los cinco sectores:
    · empresa(id) / empresas(ids): chip con el color de cada empresa
      (Care Salud, Celius y MyC).
-   · solapasEmpresa(st, conteos): solapas Todas / Care Salud / Celius / MyC.
+   · solapasEmpresa(st, conteos): solapas Todas / Care Salud / Celius / MyC
+     (en Prestadores y convenios, con «Comparador entre empresas (IA)» a la
+     derecha de MyC).
    · tarjetaCobertura(st, opciones) + buscarCobertura(el, ctx): buscador puntual
      por DNI o CUIL/CUIT para confirmar la cobertura de un paciente antes de
      emitir la orden o autorizar el ingreso. Muestra solo a esa persona: el
@@ -26,14 +28,24 @@
   };
   const empresas = (ids) => `<span class="emp-chips">${(ids || []).map(empresa).join('')}</span>`;
 
-  /** Solapas por empresa (la elegida queda en st.emp: '' es «Todas»). */
-  function solapasEmpresa(st, conteos, accion = 'empresa') {
+  /**
+   * Solapas por empresa (la elegida queda en st.emp: '' es «Todas»).
+   * opciones.comparador: suma, a la derecha de MyC, la solapa «Comparador entre empresas (IA)» (Prestadores y
+   * convenios). opciones.enComparador: esa solapa es la activa, y cada empresa vuelve al padrón de esa empresa.
+   */
+  function solapasEmpresa(st, conteos, accion = 'empresa', opciones = {}) {
     const items = [{ id: '', nombre: 'Todas' }].concat(P.EMPRESAS);
+    const enComparador = !!opciones.enComparador;
     const actual = st.emp || '';
-    return `<div class="tabs emp-tabs" role="tablist" aria-label="Empresa">${items.map((e) => {
+    const ia = opciones.comparador
+      ? `<a class="tab emp-tab-ia${enComparador ? ' is-active' : ''}" role="tab" aria-selected="${enComparador}" href="#prestadores-comparador">${icon('sparkles', 'i-sm')}Comparador entre empresas (IA)</a>`
+      : '';
+    return `<div class="tabs emp-tabs" role="tablist" aria-label="Empresa"${opciones.comparador ? ' data-mantener="emp-solapas"' : ''}>${items.map((e) => {
       const n = conteos ? conteos[e.id || 'todas'] : null;
-      return `<button type="button" class="tab${actual === e.id ? ' is-active' : ''}" role="tab" aria-selected="${actual === e.id}" data-action="${accion}" data-emp="${e.id}">${e.id ? `<span class="emp-dot is-${e.id}"></span>` : ''}${esc(e.nombre)}${n != null ? ` <span class="n">${n}</span>` : ''}</button>`;
-    }).join('')}</div>`;
+      const texto = `${e.id ? `<span class="emp-dot is-${e.id}"></span>` : ''}${esc(e.nombre)}${n != null ? ` <span class="n">${n}</span>` : ''}`;
+      if (enComparador) return `<a class="tab" role="tab" aria-selected="false" href="#prestadores" data-emp-ir="${e.id}">${texto}</a>`;
+      return `<button type="button" class="tab${actual === e.id ? ' is-active' : ''}" role="tab" aria-selected="${actual === e.id}" data-action="${accion}" data-emp="${e.id}">${texto}</button>`;
+    }).join('')}${ia}</div>`;
   }
 
   /* ---------- Cobertura puntual por DNI o CUIL/CUIT ---------- */

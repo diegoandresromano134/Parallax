@@ -16,7 +16,7 @@
   'use strict';
 
   /** Versión de los datos de ejemplo: si cambia, la demostración regenera los guardados en el navegador. */
-  const VERSION = 19; // 2: legajos, vacaciones, legales y prestacional · 3: credenciales digitales · 4: firmas de la Dirección médica · 5: expedientes y buzón de Legales · 6: asistente telefónico, autorizaciones y telemedicina · 7: Ventas y Auditoría de Fichas · 8: Clave Fiscal al final, domicilio completo y trazabilidad por nombre · 9: Celius y MyC (antes Celsius y MIC) · 10: código de plan MyC-PMO · 11: correcciones que habilita Auditoría al observar y aporte mínimo PMO · 12: etapas con nombre claro, broker y auditora con nombre y apellido · 13: obra social del padrón RNAS y modalidad de pago de la cuota · 14: importaciones de altas y bajas del padrón ARCA/SSS · 15: altas de credenciales por plan, provisorias de 15 días, robot de avisos y tilde manual · 16: pedidos de autorización de familiares con la credencial suspendida o provisoria · 17: auditoría telefónica con rol propio, cuestionario de la empresa, intentos de llamado e informe orientativo · 18: DNI y CUIL/CUIT de cada titular y de cada familiar (buscador de la App del afiliado) · 19: Prestacional en cinco sectores: internaciones y cirugías, red por zona y empresa, consumo por zona y cobertura por fecha de la práctica
+  const VERSION = 20; // 2: legajos, vacaciones, legales y prestacional · 3: credenciales digitales · 4: firmas de la Dirección médica · 5: expedientes y buzón de Legales · 6: asistente telefónico, autorizaciones y telemedicina · 7: Ventas y Auditoría de Fichas · 8: Clave Fiscal al final, domicilio completo y trazabilidad por nombre · 9: Celius y MyC (antes Celsius y MIC) · 10: código de plan MyC-PMO · 11: correcciones que habilita Auditoría al observar y aporte mínimo PMO · 12: etapas con nombre claro, broker y auditora con nombre y apellido · 13: obra social del padrón RNAS y modalidad de pago de la cuota · 14: importaciones de altas y bajas del padrón ARCA/SSS · 15: altas de credenciales por plan, provisorias de 15 días, robot de avisos y tilde manual · 16: pedidos de autorización de familiares con la credencial suspendida o provisoria · 17: auditoría telefónica con rol propio, cuestionario de la empresa, intentos de llamado e informe orientativo · 18: DNI y CUIL/CUIT de cada titular y de cada familiar (buscador de la App del afiliado) · 19: Prestacional en cinco sectores: internaciones y cirugías, red por zona y empresa, consumo por zona y cobertura por fecha de la práctica · 20: comparador entre empresas: valores propios de cada empresa con prestadores compartidos, renegociaciones y días de internación por mes
 
   const { fechas, r2 } = calc;
 
@@ -1077,8 +1077,126 @@
     if (padron && ventas) padronDemo(db, { hoy, id });
     if (credAlta && ventas && cred) credencialesAltaDemo(db, { hoy, id });
     completarIdentidad(db);
-    if (prest && cred && credAlta) redZonasDemo(db, { hoy, semilla, id, ts, actual });
+    if (prest && cred && credAlta) { redZonasDemo(db, { hoy, semilla, id, ts, actual }); comparadorDemo(db, { hoy, semilla, id, ts, actual }); }
     return db;
+  }
+
+  /* ---------- Comparador entre empresas: lo que cada empresa negoció aparte con prestadores compartidos ----------
+     Listas propias de una empresa (con «unidad») sobre la lista general del prestador: el mismo prestador cobra
+     distinto a Care Salud, Celius y MyC en consultas, radiografías, laboratorios, ecografías, kinesiología,
+     resonancias, mamografías y días de internación. Hay casos en negociación y dos ya equiparados (la empresa más
+     cara bajó al mejor valor del grupo). Los días de internación del sanatorio suman su consumo mensual por código. */
+  function comparadorDemo(db, { hoy, semilla, id, ts, actual }) {
+    if (!Array.isArray(db.renegociaciones)) db.renegociaciones = [];
+    const rnd = rng(semilla + 131);
+    const EMP = ['care', 'celius', 'myc'];
+    const NOMBRE = { care: 'Care Salud', celius: 'Celius', myc: 'MyC' };
+    const POR = 'Prestadores y convenios (demo)';
+    const r10 = (v) => Math.round(v / 10) * 10;
+    const vigente = (c) => ['vigente', 'por vencer', 'renovado'].includes(prest.estadoContrato(c, hoy));
+    const conConvenio = (p) => {
+      const con = new Set();
+      db.contratosPrest.filter((c) => c.prestadorId === p.id && vigente(c)).forEach((c) => (c.unidad ? [prest.idEmpresa(c.unidad)] : prest.unidadesDe(p)).forEach((e) => con.add(e)));
+      return EMP.filter((e) => con.has(e));
+    };
+    const usados = new Set();
+    /** El primer prestador compartido que cumple: zona, nombre, códigos con valor y empresas con convenio. */
+    const elegir = ({ codigo, zona, nombre, codigos = [], empresas = EMP }) => db.prestadores.find((p) => !p.directorio && p.estado !== 'Baja' && !usados.has(p.id)
+      && (!codigo || p.codigo === codigo) && (!zona || prest.zonaDe(p) === zona) && (!nombre || nombre.test(p.nombreFantasia || p.razonSocial || ''))
+      && codigos.every((c) => prest.valorVigente(db, p.id, c, hoy)) && empresas.every((e) => conConvenio(p).includes(e)));
+    const dmy = (iso) => iso.split('-').reverse().join('/');
+    const pesos = (n) => `$ ${Math.round(n).toLocaleString('es-AR')}`;
+    const CASOS = [
+      // El sanatorio: días de internación y consulta; MyC ya equiparó la unidad coronaria y Care Salud negocia el día de internación clínica
+      { elegir: { codigo: 'PR-0001', codigos: ['M001', 'M002', 'M003', '42.01.01'] }, sube: { care: { M001: 11.8, M002: 9.2 }, myc: { M001: 6.4, '42.01.01': 14.3 } }, equiparado: { myc: { M003: 7.1 } }, negociacion: ['M001'] },
+      // Un laboratorio con las tres empresas: Celius paga el mejor valor del hemograma
+      { elegir: { nombre: /^(Laboratorio|Análisis|Bioquímica)/, codigos: ['66.01.01'] }, sube: { care: { '66.01.01': 31.8 }, myc: { '66.01.01': 22.4 } } },
+      { elegir: { zona: 'Zona Sur', nombre: /Imágenes|Diagnóstico|Radiol/, codigos: ['32.01.01', '34.02.01', '36.01.01'] }, sube: { care: { '32.01.01': 14.2 }, myc: { '34.02.01': 21.1 }, celius: { '36.01.01': 9.4 } } },
+      { elegir: { zona: 'Zona Sur', nombre: /Sanatorio/, codigos: ['42.01.01', '66.01.01'] }, sube: { care: { '42.01.01': 10.5 }, myc: { '66.01.01': 16.2 } } },
+      { elegir: { zona: 'Zona Oeste', nombre: /Clínica|Policlínico|Centro Médico/, codigos: ['42.01.01', '25.01.01'] }, sube: { celius: { '42.01.01': 12.1 }, care: { '25.01.01': 18.4 } } },
+      { elegir: { zona: 'Zona Oeste', nombre: /Laboratorio|Análisis|Bioquímica/, codigos: ['66.01.01'] }, sube: { care: { '66.01.01': 9.3 } }, negociacion: ['66.01.01'] },
+      { elegir: { zona: 'Zona Oeste', nombre: /Imágenes|Diagnóstico|Radiol/, codigos: ['32.01.01'] }, equiparado: { celius: { '32.01.01': 10.3 } } },
+      { elegir: { zona: 'Zona Norte', nombre: /Imágenes|Diagnóstico|Resonancia/, codigos: ['34.04.01', '36.01.01'] }, sube: { care: { '34.04.01': 11.2 }, myc: { '36.01.01': 19.3 } } },
+      { elegir: { zona: 'Zona Norte', nombre: /Laboratorio|Análisis|Bioquímica/, codigos: ['66.01.01'] }, sube: { celius: { '66.01.01': 13.4 } } },
+      { elegir: { zona: 'CABA', nombre: /Centro Médico|Instituto Médico|Consultorios/, codigos: ['42.01.01', '17.01.01'] }, sube: { myc: { '42.01.01': 16.5 }, care: { '17.01.01': 12.2 } } },
+      { elegir: { codigo: 'PR-0005', codigos: ['34.02.01', '34.04.01'] }, sube: { care: { '34.02.01': 8.1 }, myc: { '34.04.01': 15.2 } }, negociacion: ['34.04.01'] },
+      { elegir: { codigo: 'PR-0004', codigos: ['66.01.01'], empresas: ['care', 'myc'] }, sube: { myc: { '66.01.01': 18.6 } } },
+      { elegir: { zona: 'Interior', nombre: /Sanatorio|Clínica|Policlínico/, codigos: ['42.01.01'], empresas: ['care', 'myc'] }, sube: { care: { '42.01.01': 8.4 } } }
+    ];
+    CASOS.forEach((caso) => {
+      // Con las tres empresas (salvo que el caso diga otras): siempre queda una que paga la lista general, el mejor valor
+      const p = elegir(Object.assign({}, caso.elegir, { empresas: caso.elegir.empresas || EMP }));
+      if (!p) return;
+      usados.add(p.id);
+      const empresas = conConvenio(p);
+      EMP.filter((e) => empresas.includes(e) && ((caso.sube && caso.sube[e]) || (caso.equiparado && caso.equiparado[e]))).forEach((e) => {
+        const sube = (caso.sube && caso.sube[e]) || {};
+        const equip = (caso.equiparado && caso.equiparado[e]) || {};
+        const codigos = Object.keys(sube).concat(Object.keys(equip));
+        const generales = codigos.map((c) => prest.valorVigente(db, p.id, c, hoy)).filter(Boolean);
+        if (generales.length !== codigos.length) return;
+        // La lista propia rige desde la última actualización de la lista general (se negoció junto con ella)
+        const desde = generales.map((g) => g.lista.vigenciaDesde).sort().pop();
+        const item = (c, valor) => { const g = prest.valorVigente(db, p.id, c, hoy); return Object.assign({}, g.item, { valor }); };
+        const base = { prestadorId: p.id, unidad: e, grupo: `Valores propios · ${NOMBRE[e]}`, estado: 'aprobada', documentoId: null, origen: 'manual', conIA: false, confianza: 'alta', aprobadaPor: 'prestaciones', creadoEn: ts, comparativo: null };
+        if (Object.keys(equip).length) {
+          // Antes de equiparar: pagaba más; desde la última actualización paga lo mismo que el mejor valor del grupo
+          const antes = fechas.sumarDias(desde, -1);
+          const desdeV1 = `${fechas.sumarMeses(desde.slice(0, 7), -6)}-01`;
+          const itemsV1 = codigos.map((c) => { const g = prest.valorVigente(db, p.id, c, antes) || prest.valorVigente(db, p.id, c, hoy); const pct = sube[c] != null ? sube[c] : equip[c]; return Object.assign({}, g.item, { valor: r10(g.valor * (1 + pct / 100)) }); });
+          db.listasValores.push(Object.assign({ id: id('lst'), version: 1, vigenciaDesde: desdeV1, vigenciaHasta: antes, items: itemsV1, aprobadaEn: `${desdeV1}T12:00:00.000Z`, observaciones: `Valores que ${NOMBRE[e]} negoció aparte de la lista general del prestador.` }, base));
+          db.listasValores.push(Object.assign({ id: id('lst'), version: 2, vigenciaDesde: desde, vigenciaHasta: null, items: codigos.map((c) => { const g = prest.valorVigente(db, p.id, c, hoy); return item(c, sube[c] != null ? r10(g.valor * (1 + sube[c] / 100)) : g.valor); }), aprobadaEn: `${desde}T12:00:00.000Z`, observaciones: `Equiparación: ${Object.keys(equip).map((c) => prest.valorVigente(db, p.id, c, hoy).item.descripcion).join(', ')} al mejor valor del grupo.` }, base));
+          Object.keys(equip).forEach((c) => {
+            const g = prest.valorVigente(db, p.id, c, hoy);
+            const previo = itemsV1.find((x) => x.codigo === c);
+            const pedido = fechas.sumarDias(desde, -34);
+            db.renegociaciones.push({ id: id('rng'), prestadorId: p.id, codigo: c, descripcion: g.item.descripcion, estado: 'equiparado', actualizadoPor: POR, actualizadoEn: `${desde}T13:00:00.000Z`, creadoEn: `${pedido}T15:10:00.000Z`,
+              historial: [
+                { estado: 'negociacion', por: POR, en: `${pedido}T15:10:00.000Z`, nota: `Se le pidió al prestador que ${NOMBRE[e]} pague lo mismo que el resto del grupo (pagaba ${pesos(previo.valor)}, +${String(equip[c]).replace('.', ',')} %).` },
+                { estado: 'equiparado', por: POR, en: `${desde}T13:00:00.000Z`, nota: `Acordado: desde el ${dmy(desde)} ${NOMBRE[e]} paga ${pesos(g.valor)}, el mejor valor del grupo.` }
+              ] });
+          });
+        } else {
+          db.listasValores.push(Object.assign({ id: id('lst'), version: 1, vigenciaDesde: desde, vigenciaHasta: null, items: codigos.map((c) => { const g = prest.valorVigente(db, p.id, c, hoy); return item(c, r10(g.valor * (1 + sube[c] / 100))); }), aprobadaEn: `${desde}T12:00:00.000Z`, observaciones: `Valores que ${NOMBRE[e]} negoció aparte de la lista general del prestador.` }, base));
+        }
+      });
+      (caso.negociacion || []).forEach((c, k) => {
+        const g = prest.valorVigente(db, p.id, c, hoy);
+        if (!g) return;
+        const en = `${fechas.sumarDias(hoy, -(6 + k * 5))}T14:${String(20 + k).padStart(2, '0')}:00.000Z`;
+        db.renegociaciones.push({ id: id('rng'), prestadorId: p.id, codigo: c, descripcion: g.item.descripcion, estado: 'negociacion', actualizadoPor: POR, actualizadoEn: en, creadoEn: en,
+          historial: [{ estado: 'negociacion', por: POR, en, nota: 'Se le mandó al prestador la propuesta de equiparación; espera respuesta.' }] });
+      });
+    });
+
+    // Días de internación del sanatorio por mes (para el volumen del comparador; el Buscador por zona no los lee)
+    const sanatorio = db.prestadores.find((p) => p.codigo === 'PR-0001');
+    if (!sanatorio) return;
+    const PESO = { care: 0.62, celius: 0.22, myc: 0.16 };
+    const unidades = conConvenio(sanatorio);
+    const reparto = (cant) => {
+      const tot = unidades.reduce((s, e) => s + PESO[e], 0);
+      const crudo = unidades.map((e) => ({ e, x: (cant * PESO[e]) / tot }));
+      const out = {};
+      let asignado = 0;
+      crudo.forEach((c) => { out[c.e] = Math.floor(c.x); asignado += out[c.e]; });
+      crudo.sort((a, b) => (b.x - Math.floor(b.x)) - (a.x - Math.floor(a.x))).forEach((c) => { if (asignado < cant) { out[c.e] += 1; asignado += 1; } });
+      return out;
+    };
+    const diaHoy = Number(hoy.slice(8, 10));
+    const diasMes = Number(fechas.ultimoDia(actual).slice(8, 10));
+    const DIAS = { M001: 148, M002: 41, M003: 17 };
+    fechas.rango(fechas.sumarMeses(actual, -12), actual).forEach((periodo) => {
+      Object.keys(DIAS).forEach((c) => {
+        const mes = Number(periodo.slice(5, 7));
+        let cant = DIAS[c] * (mes >= 6 && mes <= 8 ? 1.12 : mes === 1 ? 0.86 : 1) * (0.92 + rnd() * 0.16);
+        if (periodo === actual) cant *= diaHoy / diasMes;
+        cant = Math.round(cant);
+        const v = prest.valorVigente(db, sanatorio.id, c, `${periodo}-15`);
+        if (cant < 1 || !v) return;
+        db.consumosPrest.push({ id: id('cns'), periodo, prestadorId: sanatorio.id, practica: 'internacion', codigo: c, cantidad: cant, importe: Math.round(cant * v.valor), porUnidad: reparto(cant), origen: 'historico' });
+      });
+    });
   }
 
   /* ---------- Legales: expedientes y buzón de notificaciones ----------

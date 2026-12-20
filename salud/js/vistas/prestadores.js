@@ -31,6 +31,8 @@
      Ayudas compartidas (también las usan Auditorías y Liquidaciones)
      ====================================================================== */
   const PUI = () => SALUD.prestacionalUI;
+  // Solapa «Comparador entre empresas (IA)» (js/comparador-ui.js)
+  const CMP = () => SALUD.comparadorUI;
   const veArea = (a) => datos.veArea(a);
   const nombresEmpresas = (ids) => (ids || []).map(P.nombreEmpresa).filter(Boolean);
   /** Contratos del prestador (de la empresa elegida, si hay una: los que no dicen empresa valen para todas). */
@@ -660,7 +662,7 @@
     const nombreEmp = emp ? P.nombreEmpresa(emp) : '';
     const verDebitos = veArea('liquidacion');
     return `
-      ${PUI().solapasEmpresa(st, conteos)}
+      ${PUI().solapasEmpresa(st, conteos, 'empresa', { comparador: !!(CMP() && CMP().ve()) })}
       ${emp ? `<div class="emp-franja is-${esc(emp)}">${PUI().empresa(emp)}<span>Red, convenios y valores de <strong>${esc(nombreEmp)}</strong>. Los convenios que no dicen empresa valen para todas las que atiende el prestador.</span></div>` : ''}
       <div class="grid grid-kpi">
         ${ui.kpi({ label: emp ? `Prestadores activos · ${nombreEmp}` : 'Prestadores activos', value: h.num(enEmpresa.filter((p) => p.estado === 'Activo').length), hint: Object.entries(porTipo).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${v} ${k}`).join(' · '), ic: 'office' })}
@@ -695,6 +697,11 @@
   }
 
   /* ---------- Vista ---------- */
+  function cabecera() {
+    const buscador = SALUD.modelo.veBuscadorValores(datos.rol) ? `<a class="btn btn-sm" href="#valores">${icon('map', 'i-sm')} Buscador de valores por zona</a>` : '';
+    return h.pagina({ titulo: 'Prestadores y convenios', sub: 'Red de Care Salud, Celius y MyC: alta de prestadores, convenios por empresa, nomencladores y valores, zonas de cobertura y habilitaciones.', acciones: `${buscador}<button class="btn btn-sm" data-action="exportar">${icon('download', 'i-sm')} Exportar</button>${h.btn('prestadores', 'nuevo', 'Nuevo prestador', 'plus')}` });
+  }
+
   SALUD.prestUI = { opcionesPrestadores, aplicarOps, leerDocumento, zonaIA, conectarZonas, venceBadge, pct, claseVar, marcarLeyendo, get leyendo() { return leyendo; }, set leyendo(v) { leyendo = v; } };
 
   SALUD.vistas.prestadores = {
@@ -704,6 +711,8 @@
     sinAcceso: 'La red de prestadores, sus convenios y valores la administra Prestadores y convenios. Tu sector consulta la cobertura con el buscador por DNI o CUIL/CUIT.',
     render(ctx) {
       const st = ctx.state;
+      // Solapa «Comparador entre empresas (IA)»: la misma cabecera y las mismas solapas, con la del comparador activa
+      if (ctx.sub === 'comparador') return `${cabecera()}${CMP() ? CMP().pagina(st) : ''}`;
       const p = ctx.sub ? prestador(ctx.sub) : null;
       if (ctx.sub && !p) return `${h.pagina({ titulo: 'Prestador no encontrado' })}<a class="btn btn-sm" href="#prestadores">Volver</a>`;
       if (p) {
@@ -711,12 +720,12 @@
         st.irTab = null; st.irLista = null;
         return legajo(p, st);
       }
-      const buscador = SALUD.modelo.veBuscadorValores(datos.rol) ? `<a class="btn btn-sm" href="#valores">${icon('map', 'i-sm')} Buscador de valores por zona</a>` : '';
-      return `${h.pagina({ titulo: 'Prestadores y convenios', sub: 'Red de Care Salud, Celius y MyC: alta de prestadores, convenios por empresa, nomencladores y valores, zonas de cobertura y habilitaciones.', acciones: `${buscador}<button class="btn btn-sm" data-action="exportar">${icon('download', 'i-sm')} Exportar</button>${h.btn('prestadores', 'nuevo', 'Nuevo prestador', 'plus')}` })}${padron(st)}`;
+      return `${cabecera()}${padron(st)}`;
     },
     montar(ctx) {
       // Desde el padrón: ir directo a la lista pendiente
       document.querySelectorAll('#view [data-ir-lista]').forEach((a) => a.addEventListener('click', () => { ctx.state.irTab = 'valores'; ctx.state.irLista = a.dataset.irLista; ctx.state.actual = null; }));
+      if (ctx.sub === 'comparador') { if (CMP()) CMP().montar(ctx); return; }
       if (!ctx.sub) return;
       SALUD.auditoriasUI.conectarActas();
       document.querySelectorAll('#view .tabs .tab').forEach((a, i) => a.addEventListener('click', (e) => { e.preventDefault(); ctx.state.tab = (ctx.state._tabs || [])[i] || 'datos'; ctx.render(); }));
@@ -744,7 +753,7 @@
         } catch (e) { ui.toast(e.message, 'warn'); }
       }));
     },
-    acciones: Object.assign({}, SALUD.auditoriasUI.acciones, {
+    acciones: Object.assign({}, SALUD.auditoriasUI.acciones, CMP() ? CMP().acciones : {}, {
       nuevo: () => SALUD.forms.prestador(),
       'editar-prestador': (el, e, ctx) => SALUD.forms.prestador(ctx.sub),
       tipos: () => ui.modal({ title: 'Tipos y especialidades', size: 'narrow', noFooter: true, body: `<p class="small">Los menús de alta son editables: agregá o quitá opciones.</p><div class="row mt" style="gap:8px"><button class="btn btn-sm" data-maction="tipos">${icon('office', 'i-sm')} Tipos de prestador</button><button class="btn btn-sm" data-maction="esps">${icon('stethoscope', 'i-sm')} Especialidades</button></div>`, onAction: { tipos: () => administrarCatalogo('tiposPrestador', 'Tipos de prestador', P.TIPOS_PRESTADOR), esps: () => administrarCatalogo('especialidades', 'Especialidades', P.ESPECIALIDADES) } }),
@@ -803,23 +812,24 @@
       'zona-red': (el, e, ctx) => { ctx.state.zona = ctx.state.zona === el.dataset.zona ? '' : el.dataset.zona; ctx.render(); },
       'aud-nueva': (el, e, ctx) => SALUD.forms.auditoria(null, { prestadorId: ctx.sub }),
       'liq-nueva': (el, e, ctx) => SALUD.forms.liquidacion({ prestadorId: ctx.sub }),
-      exportar: () => h.csv('prestadores.csv', [['N.º', 'Nombre', 'Razón social', 'Tipo', 'Especialidad', 'CUIT', 'Estado', 'Zona', 'Empresas', 'Localidad', 'Provincia', 'Teléfono', 'Email', 'Contrato hasta', 'Habilitaciones vencidas', 'Valores vigentes desde']].concat(datos.all('prestadores').map((p) => {
+      // En la solapa del comparador, Exportar baja la comparativa que se ve
+      exportar: (el, e, ctx) => (ctx && ctx.sub === 'comparador' && CMP() ? CMP().exportar(ctx.state) : h.csv('prestadores.csv', [['N.º', 'Nombre', 'Razón social', 'Tipo', 'Especialidad', 'CUIT', 'Estado', 'Zona', 'Empresas', 'Localidad', 'Provincia', 'Teléfono', 'Email', 'Contrato hasta', 'Habilitaciones vencidas', 'Valores vigentes desde']].concat(datos.all('prestadores').map((p) => {
         const c = datos.where('contratosPrest', (x) => x.prestadorId === p.id).sort((a, b) => String(b.vigenciaDesde).localeCompare(String(a.vigenciaDesde)))[0];
         const vig = P.listasDe(datos.db, p.id).find((l) => P.estadoLista(l) === 'vigente');
         return [p.codigo, P.nombre(p), p.razonSocial, p.tipo, p.especialidad || '', util.fmtCuit(p.cuit || ''), p.estado, P.zonaDe(p) || '', nombresEmpresas(P.unidadesDe(p)).join(' / '), p.localidad || '', p.provincia || '', (p.contacto || {}).telefono || '', (p.contacto || {}).email || '', c && c.vigenciaHasta ? h.fecha(c.vigenciaHasta) : '', datos.where('habilitaciones', (x) => x.prestadorId === p.id && P.estadoVencimiento(x.vencimiento) === 'vencida').length, vig ? h.fecha(vig.vigenciaDesde) : ''];
-      })))
+      }))))
     }),
-    cambios: {
+    cambios: Object.assign({
       tipo: (el, e, ctx) => { ctx.state.tipo = el.value; ctx.render(); },
       zona: (el, e, ctx) => { ctx.state.zona = el.value; ctx.render(); },
       estado: (el, e, ctx) => { ctx.state.estado = el.value; ctx.render(); },
       'filtro-var': (el, e, ctx) => { ctx.state.filtroVar = el.value; ctx.render(); },
       'lista-desde': (el) => { const l = datos.get('listasValores', el.dataset.id); datos.update('listasValores', l.id, { vigenciaDesde: el.value }); },
       'lista-grupo': (el) => { const l = datos.get('listasValores', el.dataset.id); const tmp = Object.assign({}, l, { grupo: el.value }); const ant = P.anteriorDe(datos.db, tmp); datos.update('listasValores', l.id, { grupo: el.value, version: proximaVersion(l.prestadorId, el.value), comparativo: ant ? Object.assign({ contraId: ant.id }, P.comparar(ant, tmp, P.consumoPorCodigo(datos.db, l.prestadorId)).resumen) : null }); }
-    },
-    entradas: {
+    }, CMP() ? CMP().cambios : {}),
+    entradas: Object.assign({
       buscar: (el, e, ctx) => { ctx.state.q = el.value; ctx.render(); },
       item: (el, e, ctx) => { ctx.state.qItem = el.value; ctx.render(); }
-    }
+    }, CMP() ? CMP().entradas : {})
   };
 })(window);

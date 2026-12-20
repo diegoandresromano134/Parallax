@@ -10,11 +10,11 @@ Cada sector es un rol de `js/core/modelo.js` con `prestacional: { ve, opera }`: 
 
 | Rol (`id`) | Entra a | Menú | Ve | Opera |
 |---|---|---|---|---|
-| **Prestadores y convenios** (`prestaciones`) | Prestadores y convenios | Prestadores y convenios · Buscador de valores por zona | La red completa, con solapas por empresa (Care Salud, Celius, MyC) y zonas | Prestadores, convenios (`contratosPrest`), valores y habilitaciones |
+| **Prestadores y convenios** (`prestaciones`) | Prestadores y convenios | Prestadores y convenios · Buscador de valores por zona | La red completa, con solapas por empresa (Care Salud, Celius, MyC), zonas y el Comparador entre empresas | Prestadores, convenios (`contratosPrest`), valores, habilitaciones y el estado de las renegociaciones |
 | **Autorizaciones (ambulatorio)** (`autorizaciones`) | Autorizaciones ambulatorias | Autorizaciones | Sus pedidos ambulatorios y la cobertura puntual | Autoriza, observa, rechaza y **deriva a Internaciones y cirugías** |
 | **Internaciones y cirugías** (`internaciones`) | Internaciones y cirugías | Internaciones y cirugías | Sus internaciones, el directorio de sanatorios y la cobertura puntual | Ingresos, cirugías, prórrogas, sector, materiales y egresos (por el servidor) |
 | **Liquidación de facturas** (`liquidacion`) | Liquidación de facturas | Liquidación de facturas | Liquidaciones, valores vigentes (solo lectura) y los débitos de Auditoría médica (solo lectura) | Liquidaciones: control, débitos y envío a la firma del Director médico |
-| **Dirección médica / Auditoría médica** (`medico`) | Tablero de Dirección médica | Tablero · Auditoría médica de Fichas · Auditoría de débitos y no conformes · Monitor de internaciones · Buscador de valores · Telemedicina | Además, el Monitor y el Buscador en solo lectura | Auditoría de débitos (`auditorias`), dictamen de Fichas (etapa 3) y firmas |
+| **Dirección médica / Auditoría médica** (`medico`) | Tablero de Dirección médica | Tablero · Auditoría médica de Fichas · Auditoría de débitos y no conformes · Monitor de internaciones · Buscador de valores · Comparador entre empresas (IA) · Telemedicina | Además, el Monitor, el Buscador y el Comparador entre empresas en solo lectura | Auditoría de débitos (`auditorias`), dictamen de Fichas (etapa 3) y firmas |
 
 Ninguno de los cinco usa el **validador del token en vivo** (`modelo.usaValidador`) ni ve el listado abierto del **Padrón general** (`modelo.PADRON_GENERAL_ROLES = ['admin', 'credenciales']`). El **Buscador de valores** lo abren Prestadores y convenios, Dirección médica y Dirección (`modelo.veBuscadorValores`).
 
@@ -24,7 +24,7 @@ Ninguno de los cinco usa el **validador del token en vivo** (`modelo.usaValidado
 
 | Rol | Recibe | No recibe |
 |---|---|---|
-| Prestadores y convenios | `prestadores`, `contratosPrest`, `listasValores`, `habilitaciones`, `legalesPrest`, `consumosPrest`, catálogos | Afiliados, autorizaciones, internaciones, liquidaciones, auditorías, firmas. `padronCobertura: []` |
+| Prestadores y convenios | `prestadores`, `contratosPrest`, `listasValores`, `habilitaciones`, `legalesPrest`, `consumosPrest`, `renegociaciones`, catálogos | Afiliados, autorizaciones, internaciones, liquidaciones, auditorías, firmas. `padronCobertura: []` |
 | Autorizaciones | `autorizaciones`; en `padronCobertura`, solo la cobertura de las personas de sus pedidos | Afiliados, convenios, valores, liquidaciones, auditorías |
 | Internaciones y cirugías | `internaciones`, directorio reducido de prestadores; en `padronCobertura`, solo sus pacientes | Afiliados, autorizaciones, liquidaciones, valores |
 | Liquidación de facturas | `liquidaciones`, `auditorias`, valores, prestadores, `firmas` de sus liquidaciones y `historialCobertura` | Afiliados (en su lugar, el historial mínimo), autorizaciones, internaciones. `padronCobertura: []` |
@@ -113,7 +113,7 @@ Vista `#valores` (`js/vistas/valores.js`) sobre `valoresZona.analizar(db, { zona
 ## 7. Prestadores y convenios por empresa
 
 - El prestador tiene `zona` (una de las cinco) y `unidades` (las empresas que atiende; sin dato, las tres). Cada convenio puede tener `unidad` (sin dato, vale para todas las empresas del prestador).
-- La pantalla tiene solapas Todas · Care Salud · Celius · MyC, tarjetas por zona, alertas de la empresa elegida y la columna Convenio por empresa. Ya no muestra «Liquidaciones sin aprobar»: muestra **Convenios vigentes**.
+- La pantalla tiene solapas Todas · Care Salud · Celius · MyC (y, a la derecha, **Comparador entre empresas (IA)**: [comparador-empresas.md](comparador-empresas.md)), tarjetas por zona, alertas de la empresa elegida y la columna Convenio por empresa. Ya no muestra «Liquidaciones sin aprobar»: muestra **Convenios vigentes**.
 - El legajo muestra la zona y las empresas, y las pestañas de Auditorías y Liquidaciones solo a quien ve esas áreas. Quien no puede editar valores (Liquidación, Dirección médica) ve una lista pendiente como «Valores pendientes de aprobación», sin los botones Aprobar y Rechazar.
 
 ## 8. Archivos

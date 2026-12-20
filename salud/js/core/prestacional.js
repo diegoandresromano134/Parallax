@@ -202,7 +202,14 @@
   }
 
   /* ---------- Listas de valores y vigencia ---------- */
-  const listasDe = (db, prestadorId) => L(db, 'listasValores').filter((l) => l.prestadorId === prestadorId).sort((a, b) => String(b.vigenciaDesde).localeCompare(String(a.vigenciaDesde)) || (b.version || 0) - (a.version || 0));
+  const masNuevaPrimero = (a, b) => String(b.vigenciaDesde).localeCompare(String(a.vigenciaDesde)) || (b.version || 0) - (a.version || 0);
+  /**
+   * Listas generales del prestador: valen para todas las empresas que atiende (liquidación, Buscador por zona, legajo).
+   * Las listas propias de una empresa (con «unidad») las lee solo el Comparador entre empresas.
+   */
+  const listasDe = (db, prestadorId) => L(db, 'listasValores').filter((l) => l.prestadorId === prestadorId && !l.unidad).sort(masNuevaPrimero);
+  /** Listas propias de una empresa con el prestador (lo que esa empresa negoció aparte de la lista general). */
+  const listasEmpresaDe = (db, prestadorId, unidad) => { const u = idEmpresa(unidad); return u ? L(db, 'listasValores').filter((l) => l.prestadorId === prestadorId && l.unidad && idEmpresa(l.unidad) === u).sort(masNuevaPrimero) : []; };
   /** Estado para mostrar: pendiente, rechazada, vigente, programada (aprobada, rige más adelante) o histórica. */
   function estadoLista(l, hoy = fechas.hoy()) {
     if (l.estado === 'pendiente' || l.estado === 'rechazada') return l.estado;
@@ -576,7 +583,7 @@
     personasCobertura, personaDeLinea, coberturaEnFecha, coberturaLineas, historialCoberturaPara, empresaAfiliado, consumoDeLiquidacion,
     catalogo, tiposPrestador, especialidades, esMedico, nombre,
     importe, normCodigo, leerCsv, detectarColumnas, itemsDesdeFilas, lineasDesdeFilas,
-    listasDe, estadoLista, listaEn, valorVigente, anteriorDe, consumoPorCodigo, comparar, aplicarPorcentaje, opsAprobarLista,
+    listasDe, listasEmpresaDe, estadoLista, listaEn, valorVigente, anteriorDe, consumoPorCodigo, comparar, aplicarPorcentaje, opsAprobarLista,
     estadoVencimiento, estadoContrato, claveAfiliado, auditoriasDe, valorizar, categoriaGasto, opsAprobarLiquidacion,
     resumenPrestador, alertas
   };

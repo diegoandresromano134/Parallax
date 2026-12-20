@@ -52,6 +52,7 @@ Tablero que se adapta al rol: ingresos, egresos, resultado, **siniestralidad**, 
 - **Prestadores y convenios.** Solapas por empresa (Care Salud, Celius y MyC), zona de cobertura y empresas que atiende cada prestador, y convenios por empresa. Alta con **tipo editable** (Sanatorio, Clínica, Hospital, Red de Farmacia, Red de Odontología, Médico Particular y los que se agreguen) y **especialidad obligatoria** para el Médico Particular. Legajo con datos, domicilio, contacto, pago y cartilla; **habilitaciones** leídas con IA desde el archivo o la foto (tipo, número, organismo, fechas y domicilio), que completan el legajo solas; **contratos** leídos con IA (vigencia, renovación, preaviso, plazos de pago y de presentación, cláusula de actualización) y adendas; **legales** (cartas documento, telegramas y notificaciones formales con su copia).
 - **Valores con histórico.** Se sube la planilla de valores (Excel, CSV, PDF o foto) y la IA la convierte en una tabla; queda como versión **pendiente** con el **comparativo automático ítem por ítem** contra la vigente (porcentaje exacto, nuevos, eliminados, promedio, mediana, ponderado por consumo e impacto mensual). Al aprobarla pasa a vigente y la anterior queda en el histórico. Aumento general por porcentaje, informe imprimible y consulta del valor vigente a cualquier fecha.
 - **Buscador de valores y consumo por zona** (Prestadores y convenios, Dirección médica en solo lectura y Dirección). Por zona, práctica, empresa y período: cuántas prácticas se hicieron, el gasto y el valor promedio; el ranking de prestadores del más económico al más caro con la etiqueta «Más económico en la zona»; y el ahorro mensual si se deriva el volumen al más económico o se renegocian los demás convenios.
+- **Comparador entre empresas (IA)** (solapa a la derecha de MyC en Prestadores y convenios; opera Prestadores y convenios y Dirección, Dirección médica lo consulta en solo lectura). Cruza a los prestadores con convenio en 2 o en las 3 empresas y compara lo que paga cada una práctica por práctica: mejor valor (empresa referencia) en verde, brecha máxima en $ y % en ámbar o rojo, y el ahorro mensual si las más caras igualan el mejor valor ya negociado. Filtros por prestador o práctica, zona y «Mostrar solo valores con diferencia»; estado de la renegociación en un clic (Pendiente, En negociación, Equiparado) con historial; **«Oportunidades detectadas por IA»** con la recomendación de equiparación por empresa; y la **propuesta de negociación** lista para copiar (mail y argumentos con el valor de referencia, la brecha y el volumen combinado de las tres empresas). Cada empresa puede tener su lista de valores propia con el prestador; la liquidación y el legajo siguen usando la lista general. Detalle: [docs/comparador-empresas.md](docs/comparador-empresas.md).
 - **Auditorías** de débitos y no conformes (Dirección médica / Auditoría médica), de terreno y compartidas, vinculadas al prestador y al período de facturación, con débitos y acta firmada.
 - **Liquidación de facturas** (ambulatorio e internación): el detalle se sube (IA), se pega desde Excel o se carga a mano; cada prestación se valoriza con el **valor de convenio aprobado vigente a su fecha** y se calculan los débitos (valor superior, sin convenio, sin autorización, duplicados y auditorías). Las internaciones necesitan su auditoría compartida. Al aprobarla, la factura neta de débitos pasa a **Facturas de gastos** para pagarla y entra en el costo prestacional y la siniestralidad.
   - **Cobertura a la fecha de la práctica**, no la del token de hoy: cada línea muestra «Activo el 14/11/2026» en verde o «Baja previa — Debitar» en rojo, según el alta y la baja del padrón. Un botón debita juntas las prácticas sin cobertura.
@@ -268,7 +269,7 @@ Detalle técnico: [docs/auditoria-telefonica.md](docs/auditoria-telefonica.md).
 | Dirección y administración | ✔ | Ve los legajos completos (no los modifica) | ✔ | ✔ | ✔ | ✔ |
 | Contabilidad y finanzas | ✔ | Ve los legajos sin datos de salud; carga recibos | Solo ve | ✔ | ✔ | — |
 | Recursos humanos | — | **Crea y modifica los legajos**, salud y certificados | — | — | ✔ | — |
-| **Prestadores y convenios** | — | — | Prestadores, convenios, valores y habilitaciones | — | ✔ | — |
+| **Prestadores y convenios** | — | — | Prestadores, convenios, valores, habilitaciones y Comparador entre empresas | — | ✔ | — |
 | **Autorizaciones (ambulatorio)** | — | — | Autorizaciones ambulatorias | — | Autoriza y deriva | — |
 | **Internaciones y cirugías** | — | — | Internaciones y cirugías | — | Opera las internaciones | — |
 | **Liquidación de facturas** | — | — | Liquidaciones (ve valores y débitos sin editarlos) | — | Liquida y envía a firma | — |
@@ -465,7 +466,7 @@ salud/
   css/ventas.css · firma.css    Ventas: stepper, semáforo, cadena de firmas; firma del afiliado en el celular
   css/padron.css                Afiliados: importador de altas y bajas (carga, tarjetas, tabla e historial)
   css/telefonica.css            Auditoría telefónica: bandeja, vista dividida, cuestionario, editor e informe
-  css/prestacional.css          Prestacional: solapas por empresa, cobertura, internaciones, Monitor y Buscador de valores
+  css/prestacional.css          Prestacional: solapas por empresa, cobertura, internaciones, Monitor, Buscador de valores y Comparador entre empresas
   firma.html                    Página pública de firma del afiliado (enlace por WhatsApp o email)
   papeles.html · css/papeles.css Página pública del afiliado para cargar los papeles de las provisorias
   img/icono.svg                 Ícono de la aplicación
@@ -478,6 +479,7 @@ salud/
   js/core/prestacional.js       Prestadores: valor vigente, comparativos, valorización, aprobaciones, empresas, zonas y cobertura a la fecha
   js/core/internaciones.js      Internaciones y cirugías: derivación, ingreso, prórrogas, egreso, cobertura puntual y Monitor
   js/core/valores-zona.js       Buscador de valores y consumo por zona: consumo, ranking y ahorro
+  js/core/comparador-empresas.js Comparador entre empresas: valores por empresa, brecha, ahorro, renegociaciones y propuesta
   js/core/chat.js               Chat: presencia (verde, amarillo, rojo), permisos y tipos de archivo
   js/core/credenciales.js       Credenciales: grupo familiar, estados, vencimientos, renovación, TOTP y QR
   js/core/credenciales-alta.js  Altas de credenciales: regla por plan, provisorias de 15 días, papeles, robot, tildes y Padrón General
@@ -511,6 +513,7 @@ salud/
   js/padron-servicio.js         Importador del padrón: vista previa en el navegador y confirmación (servidor o demostración)
   js/internaciones-servicio.js  Internaciones y cobertura puntual: servidor o demostración
   js/prestacional-ui.js         Solapas por empresa y tarjeta de cobertura por DNI o CUIL/CUIT
+  js/comparador-ui.js           Comparador entre empresas (IA): tarjetas, filtros, oportunidades, tabla, estado y propuesta
   js/video-ejemplo.js           Video corto de ejemplo para la videollamada del broker (solo en el modo demostración)
   js/firma-afiliado.js          Firma del afiliado: documentos, código, trazo, selfie y constancia
   js/app.js                     Enrutador y armazón

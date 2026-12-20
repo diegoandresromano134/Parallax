@@ -52,6 +52,7 @@ const internacionesCore = require('../js/core/internaciones.js');
 const whatsappFichas = require('./whatsapp.js');
 const juridicoCore = require('../js/core/juridico.js');
 const credAlta = require('../js/core/credenciales-alta.js');
+const comparador = require('../js/core/comparador-empresas.js');
 
 const APP = path.resolve(__dirname, '..');           // carpeta de la aplicación
 const PORT = Number(process.env.PORT) || 3100;
@@ -136,6 +137,7 @@ function etiquetaRegistro(col, r) {
   if (!r) return '';
   if (col === 'ausencias') return `${r.tipo || 'Ausencia'} · ${r.desde || ''}`.slice(0, 90);
   if (col === 'listasValores') return `${r.grupo || 'Valores'} v${r.version || 1} · desde ${r.vigenciaDesde || ''}`.slice(0, 90);
+  if (col === 'renegociaciones') return `${r.codigo || ''} ${r.descripcion || ''} · ${comparador.nombreEstado(r.estado)}`.trim().slice(0, 90);
   if (col === 'liquidaciones') return `${r.tipo || ''} ${r.periodo || ''} · ${(r.factura && r.factura.numero) || ''}`.trim().slice(0, 90);
   if (col === 'prestadores') return String(r.nombreFantasia || r.razonSocial || '').slice(0, 90);
   return String(r.numero || r.legajo || [r.apellido, r.nombre].filter(Boolean).join(', ') || r.nombre || r.titulo || r.concepto || r.periodo || '').slice(0, 90);
@@ -476,6 +478,11 @@ function applyOp(op, user) {
     const paga = c && c.estado === 'liquidada' && p.estado === 'pagada';
     const otros = Object.keys(p).filter((k) => !(k === 'estado' || k === 'actualizadoEn' || (liquida && (k === 'gastoId' || k === 'liquidadaEn'))));
     if (c && ((!liquida && !paga) || otros.length)) throw new Error('De una comisión solo se registra la liquidación: de «a liquidar» a liquidada, y de liquidada a pagada.');
+  }
+  // Comparador entre empresas: el estado de cada renegociación cambia de a un paso, con su historial (no se borra)
+  if (op.col === 'renegociaciones') {
+    const e = comparador.validarOp(db, op, { usuario: user.nombre || user.usuario });
+    if (e) throw new Error(e);
   }
   // Sin la firma del Director médico no se paga: liquidaciones de prestadores y compras de medicamentos, insumos y prestaciones
   if (op.col === 'movimientos' && (op.op === 'insert' || op.op === 'update')) {

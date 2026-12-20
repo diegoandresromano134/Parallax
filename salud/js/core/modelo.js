@@ -38,7 +38,9 @@
       corto: 'Prestacional',
       colecciones: ['prestadores', 'habilitaciones', 'contratosPrest', 'listasValores', 'legalesPrest', 'auditorias', 'liquidaciones', 'catalogos', 'autorizaciones',
         // Internaciones y cirugías (sector propio) y el consumo mensual por prestador y práctica (Buscador de valores por zona)
-        'internaciones', 'consumosPrest']
+        'internaciones', 'consumosPrest',
+        // Comparador entre empresas: el estado de la renegociación de cada práctica de un prestador compartido
+        'renegociaciones']
     },
     legal: {
       nombre: 'Legales',
@@ -84,7 +86,7 @@
    * de los prestadores (nombre, tipo, zona y empresas, sin contratos ni valores) para elegir dónde derivar.
    */
   const AREAS_PRESTACIONAL = {
-    red: { nombre: 'Prestadores y convenios', colecciones: ['prestadores', 'habilitaciones', 'contratosPrest', 'listasValores', 'legalesPrest', 'consumosPrest'] },
+    red: { nombre: 'Prestadores y convenios', colecciones: ['prestadores', 'habilitaciones', 'contratosPrest', 'listasValores', 'legalesPrest', 'consumosPrest', 'renegociaciones'] },
     autorizaciones: { nombre: 'Autorizaciones (ambulatorio)', colecciones: ['autorizaciones'] },
     internaciones: { nombre: 'Internaciones y cirugías', colecciones: ['internaciones'] },
     liquidacion: { nombre: 'Liquidación de facturas', colecciones: ['liquidaciones'] },
@@ -280,7 +282,7 @@
       buscadorValores: true,
       inicio: 'direccion',
       menu: [
-        { titulo: 'Dirección médica / Auditoría médica', items: ['direccion', { href: 'fichas', texto: 'Auditoría médica de Fichas' }, 'auditorias', 'internaciones-monitor', 'valores'] },
+        { titulo: 'Dirección médica / Auditoría médica', items: ['direccion', { href: 'fichas', texto: 'Auditoría médica de Fichas' }, 'auditorias', 'internaciones-monitor', 'valores', { href: 'prestadores-comparador', texto: 'Comparador entre empresas (IA)' }] },
         { titulo: 'Telemedicina', items: ['telemedicina'] },
         { titulo: 'Organización', items: ['asistente', 'vencimientos', 'configuracion'] }
       ]
@@ -417,12 +419,20 @@
   const vePadronGeneral = (rol) => PADRON_GENERAL_ROLES.includes(rol);
   /** Buscador de valores y consumo por zona: Prestadores y convenios, Dirección médica (solo lectura) y Dirección. */
   const veBuscadorValores = (rol) => rol === 'admin' || !!(rolDe(rol) || {}).buscadorValores;
+  /**
+   * Comparador entre empresas (IA), solapa de Prestadores y convenios: lo operan Prestadores y convenios y Dirección
+   * (cambian el estado de la renegociación y generan la propuesta); Dirección médica lo consulta.
+   */
+  const COMPARADOR_ROLES = { operan: ['admin', 'prestaciones'], consultan: ['medico'] };
+  const veComparadorEmpresas = (rol) => COMPARADOR_ROLES.operan.includes(rol) || COMPARADOR_ROLES.consultan.includes(rol);
+  const operaComparadorEmpresas = (rol) => COMPARADOR_ROLES.operan.includes(rol) && !!(rolDe(rol) || {}).escritura;
   /** Validar la credencial con el token en vivo: no la usan los sectores de Prestacional (cobertura puntual o por fecha). */
   const usaValidador = (rol) => { const r = rolDe(rol); return !!r && !r.prestacional; };
   const puedeEscribir = (rol, col) => {
     const r = rolDe(rol);
     if (!r || !r.escritura) return false;
     if (SOLO_SERVIDOR.includes(col)) return false;
+    if (col === 'renegociaciones') return operaComparadorEmpresas(rol);
     if (GENERALES.includes(col)) return true;
     if (LEGAJO.includes(col)) return editaLegajos(rol);
     if (AJUSTES_RRHH.includes(col)) return editaLegajos(rol) || !!r.configuracion;
@@ -663,6 +673,8 @@
       else if (c === 'consultasTele' && !(rolDe(rol) || {}).modulos.includes('telemedicina')) out[c] = [];
       else if (c === 'consultasTele' && rol !== 'telemedico') out[c] = list.map((x) => Object.assign({}, x, { nota: x.nota ? { reservado: true } : null }));
       else if (c === 'ausencias' && !salud) out[c] = list.map((a) => { const x = {}; AUSENCIA_BASICA.forEach((k) => { if (a[k] !== undefined) x[k] = a[k]; }); x.conCertificado = !!a.certificadoId; return x; });
+      // Comparador entre empresas: el estado de las renegociaciones viaja solo a quienes ven el comparador
+      else if (c === 'renegociaciones' && !veComparadorEmpresas(rol)) out[c] = [];
       else out[c] = list;
     });
     // Un rol que consulta el importador recibe el historial de lotes aunque no tenga el módulo Comercial
@@ -861,6 +873,9 @@
     PADRON_GENERAL_ROLES,
     vePadronGeneral,
     veBuscadorValores,
+    COMPARADOR_ROLES,
+    veComparadorEmpresas,
+    operaComparadorEmpresas,
     usaValidador,
     ETAPAS,
     LISTAS,
