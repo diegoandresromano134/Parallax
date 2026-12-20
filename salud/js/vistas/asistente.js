@@ -32,6 +32,11 @@
       ['CRM', '¿Qué oportunidades tengo que priorizar esta semana?']
     ]
   };
+  // Los roles que no ven Afiliados (cuotas, altas y bajas, facturación) preguntan solo por el CRM
+  const SUGERENCIAS_CRM = [
+    ['Comercial', '¿Cómo viene el embudo del CRM este mes?'],
+    ['CRM', '¿Qué oportunidades tengo que priorizar esta semana?']
+  ];
 
   function st() {
     const s = (SALUD.app.estado.asistente = SALUD.app.estado.asistente || {});
@@ -197,7 +202,7 @@
       if (t) t.corriendo = true; else a.herramientas.push({ etiqueta, corriendo: true });
       pintarActual();
     };
-    const disponibles = H.HERRAMIENTAS.filter((t) => !t.modulo || datos.puede(t.modulo));
+    const disponibles = H.HERRAMIENTAS.filter((t) => (!t.modulo || datos.puede(t.modulo)) && (!t.soloAfiliados || SALUD.modelo.veAfiliados(datos.rol)));
     const max = cl.limites && cl.limites.tools ? cl.limites.tools.maxCount : 0;
     const tools = disponibles.slice(0, max).map((t) => ({
       name: t.name,
@@ -237,7 +242,7 @@
   }
 
   function bienvenida() {
-    const sugs = [].concat(...Object.keys(SUGERENCIAS).filter((m) => datos.puede(m)).map((m) => SUGERENCIAS[m]));
+    const sugs = [].concat(...Object.keys(SUGERENCIAS).filter((m) => datos.puede(m)).map((m) => (m === 'comercial' && !SALUD.modelo.veAfiliados(datos.rol) ? SUGERENCIAS_CRM : SUGERENCIAS[m])));
     const ia = datos.ia;
     return `<div class="ia-welcome">
       <div class="ia-avatar">${icon('sparkles')}</div>

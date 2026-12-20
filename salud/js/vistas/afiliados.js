@@ -193,8 +193,13 @@
   SALUD.vistas.afiliados = {
     titulo: 'Afiliados',
     modulo: 'comercial',
-    /** El padrón es de Comercial; la pestaña del importador la ven Dirección (opera), Comercial y Prestacional (consultan). */
-    accesible: (sub) => (sub === 'importar' ? veImportador() : datos.puede('comercial')),
+    /**
+     * Solo Dirección y administración y Contabilidad y finanzas (cuotas, altas y bajas, facturación estimada y
+     * exportación). El resto no la ve en el menú y, si la abre por dirección o por un enlace, ve el aviso.
+     * La pestaña del importador: la opera Dirección y la consulta Contabilidad.
+     */
+    accesible: (sub) => modelo.veAfiliados(datos.rol) && (sub !== 'importar' || veImportador()),
+    sinAcceso: 'Afiliados (cuotas, altas y bajas del mes, facturación estimada y exportación del padrón) es solo para Dirección y administración y Contabilidad y finanzas.',
     render(ctx) {
       if (ctx.sub === 'importar' && IMP) return IMP.render(ctx);
       const st = ctx.state;

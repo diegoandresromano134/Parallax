@@ -63,7 +63,8 @@
   /** Contadores del circuito de altas (cada uno lleva a su pestaña). */
   function circuito(ra) {
     const item = (href, n, texto, tono) => `<a class="cred-circ${n && tono ? ` tono-${tono}` : ''}" href="${href}"><strong>${h.num(n)}</strong><span>${esc(texto)}</span></a>`;
-    return `<nav class="cred-circuito" aria-label="Circuito de altas">
+    // data-mantener: al tocar una tarjeta, la pantalla no vuelve arriba (ver app.js)
+    return `<nav class="cred-circuito" aria-label="Circuito de altas" data-mantener="cred-circuito">
       ${item('#credenciales-altas', ra.altasPendientes, 'Altas esperando requisitos', 'ambar')}
       ${item('#credenciales-provisorias', ra.provisorias, `Provisorias (15 días)${ra.provisoriasPorVencer ? ` · ${ra.provisoriasPorVencer} por vencer` : ''}`, 'ambar')}
       ${item('#credenciales-provisorias', ra.suspendidasDoc, 'Suspendidas por documentación', 'rojo')}
@@ -76,7 +77,8 @@
     const pend = datos.all('renovacionesCredencial').filter((r) => r.estado === 'pendiente').length;
     const ra = CA.resumen(datos.db, h.hoy());
     return ui.tabs([
-      { id: '', label: 'Afiliados', href: '#credenciales' },
+      // «Titulares»: la lista de credenciales por titular (no es la pantalla Afiliados, que es de Dirección y Contabilidad)
+      { id: '', label: 'Titulares', href: '#credenciales' },
       { id: 'altas', label: 'Altas por plan', href: '#credenciales-altas', n: ra.altasPendientes || null },
       { id: 'provisorias', label: 'Provisorias', href: '#credenciales-provisorias', n: ra.provisorias + ra.suspendidasDoc || null },
       { id: 'documentacion', label: 'Documentación recibida', href: '#credenciales-documentacion', n: ra.papelesPorValidar || null },
@@ -87,8 +89,9 @@
       { id: 'avisos', label: 'Avisos de vencimiento', href: '#credenciales-avisos' },
       { id: 'validaciones', label: 'Validaciones y tokens', href: '#credenciales-validaciones' },
       { id: 'config', label: 'Configuración', href: '#credenciales-config' }
-    // Diez secciones: la barra baja a una segunda línea en vez de esconder pestañas a la derecha
-    ], activa).replace('<nav class="tabs"', '<nav class="tabs cred-tabs"');
+    // Diez secciones: la barra baja a una segunda línea en vez de esconder pestañas a la derecha.
+    // data-mantener: al cambiar de pestaña, la barra queda en el mismo lugar de la pantalla (ver app.js)
+    ], activa).replace('<nav class="tabs"', '<nav class="tabs cred-tabs" data-mantener="cred-tabs"');
   }
 
   /* ---------- Lista de titulares ---------- */
@@ -585,7 +588,7 @@
         ${kpis(r)}
         ${circuito(CA.resumen(datos.db, h.hoy()))}
         ${tabs(sub)}
-        <div class="mt">${sub === 'altas' ? altas(st)
+        <div class="mt cred-panel">${sub === 'altas' ? altas(st)
           : sub === 'provisorias' ? provisorias(st)
           : sub === 'documentacion' ? documentacion(st)
           : sub === 'bajas' ? bajas(st)

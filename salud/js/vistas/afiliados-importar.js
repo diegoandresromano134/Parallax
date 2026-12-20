@@ -8,8 +8,9 @@
      antes de aplicar nada (tarjetas de cálculo y tabla por pestañas).
    · Confirmar y aplicar al Padrón, e historial de importaciones con el detalle
      de cada lote.
-   Opera Dirección y administración; Comercial y ventas y Prestacional la ven
-   en modo consulta (historial y detalle de cada lote).
+   Opera Dirección y administración; Contabilidad y finanzas la ve en modo
+   consulta (historial y detalle de cada lote). Como el resto de Afiliados, los
+   demás roles no la ven.
    ========================================================================== */
 (function (root) {
   'use strict';
@@ -123,7 +124,8 @@
 
   /* ---------- Pantalla ---------- */
   function cabecera() {
-    const padron = datos.puede('comercial');
+    // La pestaña «Padrón de afiliados» solo para quien puede abrir Afiliados (Dirección y Contabilidad)
+    const padron = SALUD.modelo.veAfiliados(datos.rol);
     return `${h.pagina({ titulo: padron ? 'Afiliados' : 'Altas y bajas del padrón', sub: 'Importá el padrón de altas y bajas que informan ARCA o la Superintendencia de Servicios de Salud: el sistema lo cruza por CUIL/DNI con el padrón y las Fichas aprobadas, y te muestra el resultado antes de aplicar nada.' })}
       ${padron ? `<nav class="tabs" role="tablist"><a class="tab" role="tab" aria-selected="false" href="#afiliados">${icon('users', 'i-sm')} Padrón de afiliados</a><a class="tab tab-padron is-active" role="tab" aria-selected="true" href="#afiliados-importar">${icon('upload', 'i-sm')} Importar Altas y Bajas (ARCA / SSS)</a></nav>` : ''}`;
   }

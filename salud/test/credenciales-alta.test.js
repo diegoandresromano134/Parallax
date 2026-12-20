@@ -236,7 +236,8 @@ test('rol «Credenciales digitales (operativo)»: opera el circuito, entra direc
   const r = modelo.ROLES.credenciales;
   assert.ok(r, 'existe el rol del área operativa');
   assert.equal(r.inicio, 'credenciales');
-  assert.deepEqual(r.menu[0].items, ['credenciales', 'padron', 'afiliados']);
+  // Su menú: Credenciales digitales (con «Ver como la App»), Padrón general (cobertura) y Agenda y tareas. Sin Afiliados
+  assert.deepEqual(r.menu.map((g) => g.items), [['credenciales', 'padron'], ['vencimientos']]);
   assert.equal(modelo.operaCredenciales({ rol: 'credenciales' }), true, 'opera sin permiso extra');
   assert.equal(modelo.veCredenciales('credenciales'), true);
   assert.equal(modelo.puede('credenciales', 'ventas'), false, 'no ve las Fichas');

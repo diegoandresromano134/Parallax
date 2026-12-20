@@ -88,9 +88,22 @@
     // Lotes de altas y bajas del padrón ARCA/SSS: los aplica el servidor (lee el archivo de nuevo y cruza)
     'importacionesPadron'];
 
-  /** Importador de altas y bajas del padrón ARCA/SSS: lo opera Dirección; Comercial y Prestacional lo consultan. */
-  const PADRON_ROLES = { operan: ['admin'], consultan: ['comercial', 'prestaciones'] };
+  /**
+   * Importador de altas y bajas del padrón ARCA/SSS (pestaña de Afiliados): lo opera Dirección y lo consulta
+   * Contabilidad, los dos únicos roles que ven Afiliados.
+   */
+  const PADRON_ROLES = { operan: ['admin'], consultan: ['contable'] };
   const vePadronArca = (rol) => PADRON_ROLES.operan.includes(rol) || PADRON_ROLES.consultan.includes(rol);
+
+  /**
+   * Pantalla «Afiliados» (padrón con la cuota de cada uno, altas y bajas del mes, cuota promedio por cápita,
+   * facturación mensual estimada, exportación del padrón e importador ARCA/SSS): solo Dirección y
+   * administración y Contabilidad y finanzas. Los demás roles no la ven en el menú, no la abren por dirección
+   * directa ni desde enlaces, y no reciben esos indicadores en Inicio ni en el asistente. El Padrón General
+   * (cobertura) es otra pantalla, sin cuotas ni facturación.
+   */
+  const AFILIADOS_ROLES = ['admin', 'contable'];
+  const veAfiliados = (rol) => AFILIADOS_ROLES.includes(rol) && !!ROLES[rol] && ROLES[rol].modulos.includes('comercial');
 
   /**
    * Credenciales digitales: quién opera el circuito de altas (confirmar la 1.ª cuota, validar u observar los
@@ -180,7 +193,7 @@
     },
     legales: {
       nombre: 'Legales',
-      descripcion: 'Equipo jurídico: expedientes (amparos, juicios laborales, penales, civiles), buzón de notificaciones y cartas documento. Ve afiliados, prestadores y legajos (sin datos de salud del personal) para vincular los casos, sin modificarlos.',
+      descripcion: 'Equipo jurídico: expedientes (amparos, juicios laborales, penales, civiles), buzón de notificaciones y cartas documento. Ve los afiliados de sus casos, prestadores y legajos (sin datos de salud del personal) para vincularlos, sin modificarlos. No ve la pantalla de Afiliados (cuotas y facturación).',
       modulos: ['legal', 'comercial', 'prestacional', 'personal'],
       lectura: ['comercial', 'prestacional', 'personal'],
       escritura: true,
@@ -216,14 +229,14 @@
     },
     auditor: {
       nombre: 'Auditoría comercial (Fichas)',
-      descripcion: 'Audita las Fichas en su turno (mañana o tarde): documentación, DDJJ y pre-dictamen de la IA, auditoría telefónica, firma con hash, traspaso y aprobación. Califica las No aprobadas (lista negra). Consulta la base normativa. Ve el padrón en solo lectura.',
+      descripcion: 'Audita las Fichas en su turno (mañana o tarde): documentación, DDJJ y pre-dictamen de la IA, auditoría telefónica, firma con hash, traspaso y aprobación. Califica las No aprobadas (lista negra). Consulta la base normativa. No ve la pantalla de Afiliados.',
       modulos: ['ventas', 'comercial'],
       lectura: ['comercial'],
       escritura: true,
       configuracion: false,
       firmaAuditoria: true,
       // Entra directo a la bandeja. Su menú lateral muestra solo lo de auditoría (ver «menu» en js/app.js);
-      // el resto sigue abriéndose desde los enlaces de sus pantallas (por ejemplo, el padrón en solo lectura)
+      // el resto sigue abriéndose desde los enlaces de sus pantallas (Afiliados, no: es de Dirección y Contabilidad)
       inicio: 'fichas',
       menu: [
         { titulo: 'Auditoría comercial', items: ['fichas', 'fichas-normativa'] },
@@ -232,38 +245,40 @@
     },
     comercial: {
       nombre: 'Comercial y ventas',
-      descripcion: 'CRM, afiliados, planes y consultorios. Sigue las Fichas (en solo lectura) y a cada broker. No ve finanzas ni recursos humanos.',
+      descripcion: 'CRM, planes y consultorios. Sigue las Fichas (en solo lectura) y a cada broker. No ve la pantalla de Afiliados (cuotas y facturación), finanzas ni recursos humanos.',
       modulos: ['comercial', 'ventas'],
       lectura: ['ventas'],
       escritura: true,
       configuracion: false,
-      // Entra directo al CRM. Su menú: lo comercial primero (CRM, seguimiento de Fichas, brokers y afiliados)
+      // Entra directo al CRM. Su menú: lo comercial primero (CRM, seguimiento de Fichas y brokers). Afiliados, no:
+      // es solo de Dirección y Contabilidad
       inicio: 'crm',
       menu: [
-        { titulo: 'Comercial y ventas', items: ['crm', { href: 'fichas', texto: 'Seguimiento de Fichas' }, 'fichas-brokers', 'afiliados'] },
+        { titulo: 'Comercial y ventas', items: ['crm', { href: 'fichas', texto: 'Seguimiento de Fichas' }, 'fichas-brokers'] },
         { titulo: 'Herramientas comerciales', items: ['credenciales', 'planes', 'appafiliado', 'llamadas', 'consultorios'] },
         { titulo: 'Organización', items: ['asistente', 'vencimientos', 'configuracion'] }
       ]
     },
     credenciales: {
       nombre: 'Credenciales digitales (operativo)',
-      descripcion: 'Área operativa de Credenciales: altas por plan, credenciales provisorias del grupo familiar, validación de papeles, robot de avisos, tilde manual de alta y baja y bajas del padrón. Ve los afiliados y el Padrón General en solo lectura. No ve finanzas, recursos humanos ni las Fichas.',
+      descripcion: 'Área operativa de Credenciales: altas por plan, credenciales provisorias del grupo familiar, validación de papeles, robot de avisos, tilde manual de alta y baja y bajas del padrón. Ve el Padrón General (solo la cobertura) en solo lectura. No ve la pantalla de Afiliados (cuotas y facturación), finanzas, recursos humanos ni las Fichas.',
       modulos: ['comercial'],
       lectura: ['comercial'],
       escritura: true,
       configuracion: false,
       // Opera todo el módulo Credenciales digitales sin necesitar el permiso explícito en su usuario
       operaCredenciales: true,
-      // Entra directo a Credenciales. Su menú: el módulo, el Padrón General y los afiliados (para el legajo)
+      // Entra directo a Credenciales. Su menú: el módulo (con «Ver como la App»), el Padrón General (cobertura) y la
+      // Agenda. El legajo de cada grupo familiar lo abre desde Credenciales: Afiliados es de Dirección y Contabilidad
       inicio: 'credenciales',
       menu: [
-        { titulo: 'Credenciales digitales', items: ['credenciales', 'padron', 'afiliados'] },
+        { titulo: 'Credenciales digitales', items: ['credenciales', 'padron'] },
         { titulo: 'Organización', items: ['vencimientos'] }
       ]
     },
     consulta: {
       nombre: 'Solo lectura',
-      descripcion: 'Ve finanzas, prestacional y comercial sin poder modificar. No ve recursos humanos.',
+      descripcion: 'Ve finanzas, prestacional y comercial sin poder modificar. No ve recursos humanos ni la pantalla de Afiliados (cuotas y facturación).',
       modulos: ['finanzas', 'prestacional', 'comercial'],
       escritura: false,
       configuracion: false
@@ -428,7 +443,7 @@
       else if (c === 'fichas' && (rolDe(rol) || {}).broker) out[c] = list.filter((f) => usuario && f.broker && f.broker.id === usuario.id).map((f) => fichaParaBroker(f, usuario));
       else if (['listaNegra', 'normativa', 'eventos', 'firmasFicha', 'motivosFicha'].includes(c) && (rolDe(rol) || {}).broker) out[c] = c === 'firmasFicha' ? list.filter((x) => usuario && (db.fichas || []).some((f) => f.id === x.fichaId && f.broker && f.broker.id === usuario.id)).map((x) => ({ id: x.id, fichaId: x.fichaId, etapa: x.etapa === 'override' ? 'medico' : x.etapa, firmadoEn: x.firmadoEn, orden: x.orden })) : [];
       else if (c === 'fichas') out[c] = list.map(sinSecretosFicha);
-      // Historial de lotes del padrón ARCA/SSS: solo Dirección, Comercial y Prestacional
+      // Historial de lotes del padrón ARCA/SSS: solo Dirección (opera) y Contabilidad (consulta)
       else if (c === 'importacionesPadron' && !vePadronArca(rol)) out[c] = [];
       // Notas clínicas de telemedicina: solo para los profesionales de telemedicina
       else if (c === 'consultasTele' && !(rolDe(rol) || {}).modulos.includes('telemedicina')) out[c] = [];
@@ -436,7 +451,7 @@
       else if (c === 'ausencias' && !salud) out[c] = list.map((a) => { const x = {}; AUSENCIA_BASICA.forEach((k) => { if (a[k] !== undefined) x[k] = a[k]; }); x.conCertificado = !!a.certificadoId; return x; });
       else out[c] = list;
     });
-    // Prestacional consulta el historial de lotes del padrón aunque no tenga el módulo Comercial
+    // Un rol que consulta el importador recibe el historial de lotes aunque no tenga el módulo Comercial
     if (!out.importacionesPadron && vePadronArca(rol)) out.importacionesPadron = Array.isArray(db.importacionesPadron) ? db.importacionesPadron : [];
     // El broker cotiza: recibe la lista de planes vigentes (sin el resto de Comercial)
     if ((rolDe(rol) || {}).broker) out.planes = (Array.isArray(db.planes) ? db.planes : []).filter((p) => p.activo !== false);
@@ -636,6 +651,8 @@
     SOLO_SERVIDOR,
     PADRON_ROLES,
     vePadronArca,
+    AFILIADOS_ROLES,
+    veAfiliados,
     operaCredenciales,
     veCredenciales,
     editaLegajos,

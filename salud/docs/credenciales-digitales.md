@@ -356,13 +356,17 @@ Cada persona del padrón tiene una etiqueta de cobertura, que se calcula de su c
 | Quién | Credenciales |
 |---|---|
 | Dirección y administración | Opera todo |
-| **Credenciales digitales (operativo)**, el rol del área | Opera todo. Su menú: Credenciales digitales, Padrón general, Afiliados (lectura) y Agenda. Entra directo a Credenciales. No ve las Fichas, Finanzas ni Recursos humanos |
+| **Credenciales digitales (operativo)**, el rol del área | Opera todo. Su menú: Credenciales digitales (con «Ver como la App»), Padrón general (cobertura) y Agenda y tareas. Entra directo a Credenciales. No ve Afiliados (cuotas y facturación), las Fichas, Finanzas ni Recursos humanos |
 | Usuario con **permiso de Credenciales** (*Configuración → Usuarios → Permisos especiales*) | Opera todo, si su rol escribe en Comercial |
 | Comercial y ventas sin ese permiso, Contabilidad | Solo lectura del circuito. Siguen emitiendo, renovando y generando tokens como antes |
 | Auditoría comercial | No ve el módulo |
 | Prestacional y Telemedicina | Solo el Padrón General |
 
 El servidor revisa el permiso en cada ruta del panel y responde 403 si falta.
+
+Credenciales y el Padrón General no tienen enlaces a la pantalla Afiliados, que solo ven Dirección y Contabilidad. La primera pestaña de Credenciales se llama **Titulares**: es la lista de credenciales por titular, no la pantalla Afiliados.
+
+Las pestañas de Credenciales y las tarjetas del circuito cambian de sección sin mover la pantalla: la barra de pestañas (o la tarjeta tocada) queda en el mismo lugar. Cada bloque lleva `data-mantener` (`js/vistas/credenciales.js`) y `js/app.js` lo vuelve a poner donde estaba después de dibujar la sección nueva. Cada pestaña tiene un alto mínimo (`.cred-panel`) para que una sección corta no obligue a subir. El legajo de un afiliado y las demás pantallas siguen abriendo desde arriba.
 
 Los roles que ven Credenciales sin ver las Fichas o las cobranzas (el área operativa, Contabilidad, Legales, Consulta y, para la 1.ª cuota, Comercial) no tienen con qué calcular los requisitos del alta. El servidor se los manda ya calculados en `/api/datos` (`requisitosAltas`: cumplido, cuándo, quién y un detalle por requisito), sin el resto de la Ficha.
 

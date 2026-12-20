@@ -43,8 +43,15 @@
   /** Si el usuario puede ver la pantalla actual. Una vista puede decidirlo por pestaña (accesible(sub)); si no, manda su módulo. */
   const accesible = () => (actual.accesible ? actual.accesible(sub) : !actual.modulo || datos.puede(actual.modulo));
 
+  /** Si el usuario puede abrir una pantalla (y una pestaña suya), con la misma regla que se usa al mostrarla. */
+  function puedeAbrir(nombre, s) {
+    const v = vistas[nombre];
+    if (!v) return false;
+    return v.accesible ? !!v.accesible(s || '') : !v.modulo || datos.puede(v.modulo);
+  }
+
   function contenido() {
-    if (!accesible()) return h.pagina({ titulo: actual.titulo }) + h.bloqueo(actual.modulo && datos.puede(actual.modulo) ? null : actual.modulo);
+    if (!accesible()) return h.pagina({ titulo: actual.titulo }) + h.bloqueo(actual.modulo && datos.puede(actual.modulo) ? null : actual.modulo, actual.sinAcceso);
     return actual.render(ctx());
   }
 
@@ -83,6 +90,9 @@
     const activo = doc.activeElement;
     const keepId = activo && viewEl.contains(activo) && activo.id ? activo.id : null;
     const sel = keepId && 'selectionStart' in activo ? activo.selectionStart : null;
+    // Un enlace de un bloque data-mantener (las pestañas de Credenciales) no tiene id: se lo reconoce por su destino
+    const zonaFoco = !keepId && activo && viewEl.contains(activo) && activo.closest ? activo.closest('[data-mantener]') : null;
+    const focoEnlace = zonaFoco && activo.getAttribute('href') ? { clave: zonaFoco.dataset.mantener, href: activo.getAttribute('href') } : null;
     const y = root.scrollY;
     pintar(contenido());
     if (keepId) {
@@ -92,6 +102,7 @@
         if (sel != null && el.setSelectionRange) { try { el.setSelectionRange(sel, sel); } catch (e) { /* sin selección */ } }
       }
     }
+    if (focoEnlace) enfocarEnlace(focoEnlace.clave, focoEnlace.href);
     root.scrollTo(0, y);
     if (actual.montar && accesible()) actual.montar(ctx());
     contadores();
@@ -103,6 +114,41 @@
     pendiente = requestAnimationFrame(() => { pendiente = 0; render(); });
   }
 
+  /*
+   * Pestañas y tarjetas que cambian de sección sin mover la pantalla. Un enlace dentro de un bloque marcado con
+   * data-mantener="<clave>" (las pestañas y las tarjetas del circuito de Credenciales) abre la otra sección de la
+   * misma pantalla con ese bloque en el mismo lugar, en vez de volver arriba. Los demás enlaces (otra pantalla,
+   * el legajo de un afiliado) siguen empezando desde arriba.
+   */
+  let ancla = null;
+  viewEl.addEventListener('click', (e) => {
+    const a = e.target.closest && e.target.closest('a[href^="#"]');
+    const zona = a && a.closest('[data-mantener]');
+    ancla = zona && viewEl.contains(zona) ? { clave: zona.dataset.mantener, top: zona.getBoundingClientRect().top, href: a.getAttribute('href'), ruta, t: Date.now() } : null;
+  });
+  function mantenerEnPantalla(previa) {
+    const m = ancla;
+    ancla = null;
+    if (!m || m.ruta !== previa || previa !== ruta || m.href !== root.location.hash || Date.now() - m.t > 2000) return false;
+    const zona = viewEl.querySelector(`[data-mantener="${m.clave}"]`);
+    if (!zona) return false;
+    // Sin la animación del desplazamiento suave: el bloque queda quieto donde estaba
+    const html = doc.documentElement;
+    const antes = html.style.scrollBehavior;
+    html.style.scrollBehavior = 'auto';
+    root.scrollTo(0, root.scrollY + zona.getBoundingClientRect().top - m.top);
+    html.style.scrollBehavior = antes;
+    if (!enfocarEnlace(m.clave, m.href)) viewEl.focus({ preventScroll: true });
+    return true;
+  }
+  /** Pone el foco en el enlace de un bloque data-mantener que lleva a ese destino (la pestaña tocada). */
+  function enfocarEnlace(clave, href) {
+    const zona = viewEl.querySelector(`[data-mantener="${clave}"]`);
+    const enlace = zona && Array.from(zona.querySelectorAll('a[href]')).find((x) => x.getAttribute('href') === href);
+    if (enlace) enlace.focus({ preventScroll: true });
+    return !!enlace;
+  }
+
   function navegar() {
     const r = leerHash();
     const siguiente = vistas[r.nombre] ? r.nombre : 'inicio';
@@ -110,6 +156,7 @@
     if (siguiente === 'inicio' && inicioDelRol()) { root.location.replace(`#${inicioDelRol()}`); return; }
     // Otra vista u otra página de la misma (por ejemplo, del tablero a una Ficha): se empieza desde arriba
     const cambio = siguiente !== ruta || r.sub !== sub;
+    const previa = ruta;
     ruta = siguiente;
     sub = r.sub;
     actual = vistas[ruta];
@@ -127,7 +174,7 @@
     pintar(contenido());
     if (actual.montar && accesible()) actual.montar(ctx());
     contadores();
-    if (cambio) { root.scrollTo(0, 0); viewEl.focus({ preventScroll: true }); }
+    if (cambio && !mantenerEnPantalla(previa)) { root.scrollTo(0, 0); viewEl.focus({ preventScroll: true }); }
   }
 
   /* ---------- Indicadores del menú ---------- */
@@ -282,11 +329,42 @@
     ui.toast(`Ahora ves el sistema como ${datos.rolInfo.nombre}.`);
     // Un rol con pantalla de entrada propia empieza en ella
     if (inicioDelRol()) { if (ruta !== inicioDelRol() || sub) root.location.hash = `#${inicioDelRol()}`; }
-    else if (actual && !accesible()) root.location.hash = sub && (!actual.modulo || datos.puede(actual.modulo)) ? `#${ruta}` : '#inicio';
+    else if (actual && !accesible()) root.location.hash = sub && puedeAbrir(ruta, '') ? `#${ruta}` : '#inicio';
     // Una Ficha o una pestaña del rol anterior puede no ser del nuevo: vuelve a la pantalla principal de esa sección
     // (salvo en las vistas que deciden por pestaña quién la ve, como el importador del padrón)
     else if (sub && !actual.accesible) root.location.hash = `#${ruta}`;
   });
+
+  /*
+   * Un enlace a una pantalla que el rol no puede abrir y que lo pide con «sinAcceso» (Afiliados: solo Dirección y
+   * Contabilidad) no navega: avisa y la pantalla queda donde estaba. Cubre los enlaces de cualquier pantalla o
+   * ventana (por ejemplo, el afiliado de una oportunidad del CRM). La dirección escrita a mano muestra el aviso
+   * de pantalla bloqueada.
+   */
+  doc.addEventListener('click', (e) => {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const a = e.target.closest && e.target.closest('a[href^="#"]');
+    if (!a) return;
+    const raw = a.getAttribute('href').replace(/^#\/?/, '').split('?')[0];
+    const [nombre, ...resto] = raw.split('-');
+    const v = vistas[nombre];
+    if (!v || !v.sinAcceso || puedeAbrir(nombre, resto.join('-'))) return;
+    e.preventDefault();
+    e.stopPropagation();
+    // Con una ventana abierta, el aviso flotante quedaría detrás de ella: se avisa al lado del enlace
+    if (a.closest('dialog[open]')) {
+      if (!(a.nextElementSibling && a.nextElementSibling.classList.contains('aviso-sin-acceso'))) {
+        const nota = doc.createElement('span');
+        nota.className = 'aviso-sin-acceso small neg';
+        nota.setAttribute('role', 'status');
+        nota.style.display = 'block';
+        nota.textContent = v.sinAcceso;
+        a.after(nota);
+      }
+      return;
+    }
+    ui.toast(v.sinAcceso, 'warn');
+  }, true);
 
   doc.addEventListener('click', (e) => {
     const g = e.target.closest('[data-action-global]');
@@ -357,7 +435,7 @@
     if (origen === 'externo') armarMenu();
   });
   root.addEventListener('hashchange', navegar);
-  SALUD.app = { render: programarRender, estado, navegar };
+  SALUD.app = { render: programarRender, estado, navegar, puedeAbrir };
 
   /* ---------- Arranque ---------- */
   viewEl.innerHTML = '<div class="empty" style="padding:80px 0">Cargando…</div>';

@@ -457,19 +457,22 @@ Formato de respuesta:
       name: 'resumen_comercial',
       modulo: 'comercial',
       etiqueta: 'Analizando afiliados y ventas',
-      description: 'Indicadores comerciales de un mes: afiliados activos y suspendidos, cápitas, altas, bajas y tasa de bajas, motivos de baja, facturación mensual estimada, cuota promedio por cápita, distribución por plan y embudo del CRM (oportunidades por etapa, pipeline, conversión, ciclo de venta y ventas por asesor).',
+      description: 'Indicadores comerciales de un mes: afiliados activos y suspendidos, cápitas, altas, bajas y tasa de bajas, motivos de baja, facturación mensual estimada, cuota promedio por cápita, distribución por plan y embudo del CRM (oportunidades por etapa, pipeline, conversión, ciclo de venta y ventas por asesor). Los indicadores de afiliados solo llegan a Dirección y administración y a Contabilidad y finanzas; al resto, solo el embudo del CRM.',
       input_schema: { type: 'object', properties: { periodo: P }, additionalProperties: false },
       run(db, i, ctx) {
         const r = calc.resumenComercial(db, i.periodo || fechas.periodo(ctx.hoy), ctx.hoy);
         const pv = {};
         Object.entries(r.embudo.porVendedor).forEach(([k, v]) => (pv[nombrePersona(db, k) || 'Sin asignar'] = v));
         r.embudo.porVendedor = pv;
+        // Afiliados activos, altas y bajas, cuotas y facturación son de la pantalla Afiliados: solo Dirección y Contabilidad
+        if (!modelo.veAfiliados(ctx.rol)) return { periodo: r.periodo, embudo: r.embudo, nota: 'Los indicadores de afiliados (activos, altas y bajas, cuotas y facturación estimada) son solo para Dirección y administración y Contabilidad y finanzas.' };
         return r;
       }
     },
     {
       name: 'buscar_afiliados',
       modulo: 'comercial',
+      soloAfiliados: true, // cuota, medio de pago y deuda de cada afiliado: lo de la pantalla Afiliados (Dirección y Contabilidad)
       etiqueta: 'Buscando afiliados',
       description: 'Busca afiliados por nombre, número, empresa o plan; filtra por estado y, si el usuario ve finanzas, por deuda vencida. Devuelve plan, cápitas, cuota mensual, antigüedad y deuda.',
       input_schema: {
@@ -548,9 +551,12 @@ Formato de respuesta:
 
   const POR_NOMBRE = Object.fromEntries(HERRAMIENTAS.map((h) => [h.name, h]));
 
+  /** Si un rol puede usar una herramienta: su módulo y, para las de Afiliados, que el rol vea Afiliados. */
+  const habilitada = (h, rol) => (h.modulo == null || modelo.puede(rol, h.modulo)) && (!h.soloAfiliados || modelo.veAfiliados(rol));
+
   /** Herramientas habilitadas para un rol (definición para la API). */
   function herramientasPara(rol) {
-    return HERRAMIENTAS.filter((h) => h.modulo == null || modelo.puede(rol, h.modulo)).map((h) => ({
+    return HERRAMIENTAS.filter((h) => habilitada(h, rol)).map((h) => ({
       name: h.name,
       description: h.description,
       input_schema: h.input_schema,
@@ -560,7 +566,7 @@ Formato de respuesta:
 
   function ejecutarHerramienta(bloque, db, ctx) {
     const h = POR_NOMBRE[bloque.name];
-    if (!h || (h.modulo && !modelo.puede(ctx.rol, h.modulo))) {
+    if (!h || !habilitada(h, ctx.rol)) {
       return { type: 'tool_result', tool_use_id: bloque.id, is_error: true, content: 'Esta herramienta no está disponible para el rol del usuario.' };
     }
     const err = validar(h.input_schema, bloque.input);
@@ -577,7 +583,7 @@ Formato de respuesta:
   /** Ejecuta una herramienta ya validada y devuelve sus datos (o lanza un error con el motivo). */
   function ejecutar(nombre, input, db, ctx) {
     const h = POR_NOMBRE[nombre];
-    if (!h || (h.modulo && !modelo.puede(ctx.rol, h.modulo))) throw new Error('Esta herramienta no está disponible para el rol del usuario.');
+    if (!h || !habilitada(h, ctx.rol)) throw new Error('Esta herramienta no está disponible para el rol del usuario.');
     const err = validar(h.input_schema, input || {});
     if (err) throw new Error(err);
     return h.run(db, input || {}, ctx);

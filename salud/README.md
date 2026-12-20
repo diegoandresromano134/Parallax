@@ -110,14 +110,14 @@ Tablero que se adapta al rol: ingresos, egresos, resultado, **siniestralidad**, 
 
 ### Comercial
 - **CRM.** Tablero por etapas con arrastrar y soltar (nuevo, contactado, cotización, negociación, ganado, perdido), lista, valor mensual y pipeline ponderado, asesor, próxima acción con fecha, historial de actividades (llamadas, WhatsApp, reuniones, cotizaciones), motivos de pérdida, meta mensual de cápitas y **alta del afiliado** desde la oportunidad ganada.
-- **Afiliados.** Padrón de titulares, grupos familiares y convenios corporativos; cuota calculada por **franja de edad** con bonificaciones; altas, bajas con motivo, suspensiones; cuenta corriente y deuda.
+- **Afiliados.** Padrón de titulares, grupos familiares y convenios corporativos; cuota calculada por **franja de edad** con bonificaciones; altas, bajas con motivo, suspensiones; cuenta corriente y deuda. Solo la ven **Dirección y administración** y **Contabilidad y finanzas** (ver *Roles*).
 - **Importar Altas y Bajas (ARCA / SSS).** Pestaña de Afiliados para el padrón que informan ARCA y la Superintendencia:
   - **Carga:** unidad de negocio, período, tipo de padrón (consolidado, solo altas o solo bajas) y el archivo: TXT separado o de ancho fijo, CSV, o Excel `.xlsx` o `.xls`. También se puede probar con un archivo de ejemplo.
   - **Vista previa:** cruza por CUIL o DNI con el padrón y las Fichas aprobadas, sin cambiar nada. Muestra altas (con Ficha, sin ficha previa y reingresos), bajas por motivo, variación neta del padrón, aportes con la alerta del mínimo PMO y, aparte, los registros con error.
   - **Confirmar:** da las altas, las bajas (con «Pendiente baja de credencial») y actualiza el último aporte. Con el servidor, el archivo se vuelve a leer antes de aplicar.
   - **Historial:** cada lote queda con fecha y hora, usuario, unidad, período, archivo, altas, bajas y variación neta, y su detalle.
 
-  La opera Dirección; Comercial y Prestacional la consultan. Detalle técnico: [docs/padron-arca-sss.md](docs/padron-arca-sss.md).
+  La opera Dirección y la consulta Contabilidad, los dos roles que ven Afiliados. Detalle técnico: [docs/padron-arca-sss.md](docs/padron-arca-sss.md).
 - **Planes de salud.** Catálogo con cobertura, copagos, IVA y precios por edad; actualización masiva de precios por porcentaje.
 - **Credenciales digitales.** Para los afiliados activos y su grupo familiar:
   - **carrusel apilado 3D**: deslizando a la izquierda pasa al cónyuge, a cada hijo y vuelve al titular;
@@ -254,11 +254,13 @@ Detalle técnico:
 | **Credenciales digitales (operativo)** | — | — | — | Solo ve (sin las Fichas) | Opera el circuito de credenciales: altas, papeles, tildes, bajas y robot | — |
 | Solo lectura | ✔ | — | Solo ve | ✔ | — | — |
 
-Auditoría de Fichas, Comercial y ventas y Credenciales digitales (operativo) tienen su propio menú (`menu` en `js/core/modelo.js`). Auditoría entra directo a «Fichas y auditoría» y solo ve Fichas y auditoría, Consulta normativa y Agenda y tareas. Comercial y ventas entra directo al CRM; su menú empieza por CRM · Oportunidades, Seguimiento de Fichas, Brokers y Afiliados. Credenciales digitales (operativo) entra directo a Credenciales digitales; su menú tiene Credenciales digitales, Padrón general, Afiliados y Agenda y tareas. Lo que no está en el menú de un rol sigue abriéndose desde los enlaces de sus pantallas.
+Auditoría de Fichas, Comercial y ventas y Credenciales digitales (operativo) tienen su propio menú (`menu` en `js/core/modelo.js`). Auditoría entra directo a «Fichas y auditoría» y solo ve Fichas y auditoría, Consulta normativa y Agenda y tareas. Comercial y ventas entra directo al CRM; su menú empieza por CRM · Oportunidades, Seguimiento de Fichas y Brokers. Credenciales digitales (operativo) entra directo a Credenciales digitales; su menú tiene solo Credenciales digitales (con «Ver como la App»), Padrón general (cobertura) y Agenda y tareas. Lo que no está en el menú de un rol sigue abriéndose desde los enlaces de sus pantallas, salvo Afiliados.
+
+**Afiliados** (afiliados activos, altas y bajas del mes, cuota promedio por cápita, facturación mensual estimada, la columna de cuota, la exportación del padrón y el importador) es solo para **Dirección y administración** y **Contabilidad y finanzas** (`modelo.veAfiliados`). Para los demás roles no está en el menú; la dirección escrita a mano muestra un aviso y los enlaces de otras pantallas (por ejemplo, el afiliado de una oportunidad del CRM) no navegan a ella. Esos indicadores tampoco aparecen en su Inicio ni en las respuestas del asistente, que para ellos solo informa el embudo del CRM.
 
 El servidor envía a cada usuario solo los datos de sus módulos y rechaza cualquier cambio fuera de ellos. Los archivos adjuntos siguen el mismo permiso (un recibo de haberes solo lo descarga quien ve Personal).
 
-El **importador de altas y bajas del padrón** (ARCA / SSS) lo opera Dirección. Comercial y ventas y Prestacional ven la pestaña y el historial de lotes, sin cargar ni confirmar.
+El **importador de altas y bajas del padrón** (ARCA / SSS) lo opera Dirección. Contabilidad y finanzas ve la pestaña y el historial de lotes, sin cargar ni confirmar.
 
 Solo **Dirección médica** firma liquidaciones y compras médicas: Dirección (admin) ve las firmas pero no firma por el médico. Las **credenciales digitales** son de Comercial; las valida también Prestacional. El **circuito de altas de credenciales** (cuota, papeles, tildes, bajas y robot) lo operan Dirección, el rol **Credenciales digitales (operativo)** y los usuarios con **permiso de Credenciales** (*Configuración → Usuarios → Permisos especiales*). Comercial sin ese permiso y Contabilidad lo ven en solo lectura, y Auditoría comercial no lo ve. Prestacional y Telemedicina ven el **Padrón General** con la cobertura de cada persona.
 

@@ -98,8 +98,9 @@
 
     /* ---------- Permisos ---------- */
     puedeEditar: (col) => datos.escribe(col),
-    bloqueo(modulo) {
-      return `<div class="pcard"><div class="lock-note">${icon('lock')}<span>Tu usuario no tiene acceso a ${esc((modelo.MODULOS[modulo] || {}).nombre || 'este módulo')}. Pedíselo a Dirección.</span></div></div>`;
+    /** Aviso de pantalla sin acceso. Una vista puede dar su propio texto (p. ej. Afiliados: solo Dirección y Contabilidad). */
+    bloqueo(modulo, texto) {
+      return `<div class="pcard"><div class="lock-note">${icon('lock')}<span>${texto ? esc(texto) : `Tu usuario no tiene acceso a ${esc((modelo.MODULOS[modulo] || {}).nombre || 'este módulo')}. Pedíselo a Dirección.`}</span></div></div>`;
     },
     /** Botón que solo aparece si el usuario puede escribir en la colección. */
     btn(col, accion, texto, ic = 'plus', cls = 'btn-primary', extra = '') {

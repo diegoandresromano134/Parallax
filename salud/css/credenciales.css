@@ -288,6 +288,8 @@ td .cred-indicador { font-size: 12.5px; padding: 4px 8px; }
 
 /* Pestañas del módulo: con diez secciones bajan a una segunda línea en vez de esconderse a la derecha */
 .tabs.cred-tabs { flex-wrap: wrap; width: auto; overflow: visible; border-radius: 22px; }
+/* Alto mínimo de cada pestaña: aunque su contenido sea corto, la barra puede quedar donde estaba al cambiar de pestaña */
+.cred-panel { min-height: calc(100vh - 120px); }
 /* Acciones de las tablas del módulo: una debajo de la otra, enteras (antes se cortaban en el borde) */
 .cred-acc { display: grid; gap: 6px; justify-items: stretch; min-width: 170px; max-width: 230px; }
 .cred-acc .btn { white-space: normal; height: auto; min-height: 32px; line-height: 1.25; padding-top: 6px; padding-bottom: 6px; text-align: left; justify-content: flex-start; }

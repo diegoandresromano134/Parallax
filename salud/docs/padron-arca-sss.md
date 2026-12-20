@@ -18,9 +18,8 @@ Dentro de **Afiliados**, la pestaña **«Importar Altas y Bajas (ARCA / SSS)»**
 | Rol | Qué puede hacer |
 |---|---|
 | Dirección y administración | Carga el archivo, ve la vista previa y **confirma el lote** |
-| Comercial y ventas | Ve la pestaña y el historial con el detalle de cada lote (modo consulta: sin cargar ni confirmar) |
-| Prestacional | Lo mismo, desde «Altas y bajas del padrón» en su menú (no ve el resto de Afiliados) |
-| Los demás roles | No ven la pestaña ni reciben el historial |
+| Contabilidad y finanzas | Ve la pestaña y el historial con el detalle de cada lote (modo consulta: sin cargar ni confirmar) |
+| Los demás roles (también Comercial y ventas y Prestacional) | No ven Afiliados, la pestaña ni el historial. El importador es una pestaña de Afiliados, que solo ven Dirección y Contabilidad |
 
 La regla está en `modelo.PADRON_ROLES`. El servidor la vuelve a controlar: solo Dirección puede llamar a `POST /api/padron/lotes`, y nadie escribe el historial por la vía general de operaciones (`importacionesPadron` está en `modelo.SOLO_SERVIDOR`).
 
@@ -212,7 +211,7 @@ El servidor además deja el lote en el registro de actividad («padrón ARCA/SSS
 |---|---|
 | `201 { lote }` | Lote aplicado y guardado |
 | `400` | Falta el archivo, está vacío, no se reconoce (por ejemplo, un PDF), no tiene registros, o la unidad, el período o el tipo no son válidos. El período puede ir hasta dos meses hacia adelante |
-| `401` / `403` | Sin sesión, o un rol que no es Dirección (Comercial y Prestacional solo consultan) |
+| `401` / `403` | Sin sesión, o un rol que no es Dirección (Contabilidad solo consulta) |
 | `413` | Más de 15 MB o de 50.000 registros |
 | `429` | Más de 20 importaciones en 10 minutos por usuario |
 

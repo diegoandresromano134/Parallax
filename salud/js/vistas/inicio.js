@@ -20,6 +20,9 @@
     personal: [['Personal', '¿Cuánto me cuesta el personal por área y cómo evolucionó?']],
     comercial: [['Comercial', '¿Cómo vienen las altas, bajas y el embudo de ventas este mes?']]
   };
+  // Los roles que no ven Afiliados (cuotas, altas y bajas, facturación) preguntan solo por el embudo del CRM
+  const SUGERENCIAS_CRM = [['Comercial', '¿Cómo viene el embudo de ventas del CRM este mes?']];
+  const veAfiliados = () => SALUD.modelo.veAfiliados(datos.rol);
 
   function alertasHtml(lista) {
     if (!lista.length) return ui.empty('Sin alertas: todo al día.', 'check');
@@ -84,10 +87,13 @@
 
   function bloqueComercial(db, hoy) {
     const rc = calc.resumenComercial(db, h.periodoActual(), hoy);
+    const pipeline = ui.kpi({ label: 'Pipeline del CRM', value: h.M(rc.embudo.pipelineMensual), hint: `${rc.embudo.abiertas} oportunidades abiertas · ponderado ${h.M(rc.embudo.pipelinePonderado)}`, ic: 'target' });
+    // Afiliados activos, altas y bajas, facturación y cuota por cápita son de la pantalla Afiliados: solo Dirección y Contabilidad
+    if (!veAfiliados()) return `<div class="grid grid-kpi">${pipeline}</div>`;
     return `<div class="grid grid-kpi">
       ${ui.kpi({ label: 'Afiliados activos', value: h.num(rc.afiliadosActivos), hint: `${h.num(rc.capitas)} cápitas · ${rc.suspendidos} suspendidos`, ic: 'heart' })}
       ${ui.kpi({ label: 'Altas del mes', value: h.num(rc.altas), hint: `${rc.capitasAlta} cápitas · ${rc.bajas} bajas`, ic: 'user-plus' })}
-      ${ui.kpi({ label: 'Pipeline del CRM', value: h.M(rc.embudo.pipelineMensual), hint: `${rc.embudo.abiertas} oportunidades abiertas · ponderado ${h.M(rc.embudo.pipelinePonderado)}`, ic: 'target' })}
+      ${pipeline}
       ${ui.kpi({ label: 'Facturación mensual estimada', value: h.M(rc.facturacionMensualEstimada), hint: `Cuota promedio por cápita ${h.$(rc.cuotaPromedioPorCapita)}`, ic: 'coins' })}
     </div>`;
   }
@@ -150,7 +156,7 @@
       // Primero lo del área propia del rol (p. ej. Legales ve primero sus plazos)
       const orden = (a) => { const i = (datos.rolInfo.modulos || []).indexOf(a.modulo); return i < 0 ? 99 : i; };
       const alertas = calc.alertas(db, hoy).concat(datos.puede('prestacional') && SALUD.prestacional ? SALUD.prestacional.alertas(db, hoy) : [], datos.puede('comercial') && SALUD.credenciales && db.credenciales ? SALUD.credenciales.alertas(db, hoy) : [], datos.puede('legal') && SALUD.juridico ? SALUD.juridico.alertas(db, hoy) : []).filter((a) => !a.modulo || datos.puede(a.modulo)).sort((x, y) => (x.nivel === y.nivel ? orden(x) - orden(y) : x.nivel === 'alta' ? -1 : 1));
-      const sugs = [].concat(...Object.keys(SUGERENCIAS).filter((m) => datos.puede(m)).map((m) => SUGERENCIAS[m])).slice(0, 5);
+      const sugs = [].concat(...Object.keys(SUGERENCIAS).filter((m) => datos.puede(m)).map((m) => (m === 'comercial' && !veAfiliados() ? SUGERENCIAS_CRM : SUGERENCIAS[m]))).slice(0, 5);
       const ia = h.tarjeta({
         titulo: 'Preguntale al asistente', ic: 'sparkles', sub: 'Consultas, estadísticas, cuentas y consejos con tus datos',
         cuerpo: `<div class="ia-sugs">${sugs.map(([t, q]) => `<button type="button" class="ia-sug" data-action="preguntar" data-q="${esc(q)}"><strong>${esc(t)}</strong>${esc(q)}</button>`).join('')}</div>`

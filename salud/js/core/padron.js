@@ -56,8 +56,8 @@
   const MAX_BYTES = 15 * 1024 * 1024;
   const MAX_REGISTROS = 50000;
   const DETALLE_MAX = 2000;
-  /** Opera Dirección y administración; Comercial y ventas y Prestacional lo ven en modo consulta (la regla está en modelo.js). */
-  const ROLES_PADRON = (modelo && modelo.PADRON_ROLES) || { operan: ['admin'], consultan: ['comercial', 'prestaciones'] };
+  /** Opera Dirección y administración; Contabilidad y finanzas lo ve en modo consulta (la regla está en modelo.js). */
+  const ROLES_PADRON = (modelo && modelo.PADRON_ROLES) || { operan: ['admin'], consultan: ['contable'] };
   const ROLES_OPERAN = ROLES_PADRON.operan;
   const ROLES_CONSULTAN = ROLES_PADRON.consultan;
   const puedeImportar = (rol) => ROLES_OPERAN.includes(rol);

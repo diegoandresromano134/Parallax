@@ -7,9 +7,10 @@
    Rutas (con sesión):
      POST /api/padron/lotes   { unidad, periodo: 'AAAA-MM', tipo, archivo: { nombre, contenido (base64) } }
                               → 201 { lote }. Solo Dirección y administración.
-   El historial (db.importacionesPadron) viaja con los datos del panel para
-   Dirección, Comercial y Prestacional (estos dos, en modo consulta). Nadie lo
-   escribe por la vía genérica de operaciones (modelo.SOLO_SERVIDOR).
+   El historial (db.importacionesPadron) viaja con los datos del panel solo para
+   Dirección y Contabilidad (esta, en modo consulta): son los dos roles que ven
+   Afiliados. Nadie lo escribe por la vía genérica de operaciones
+   (modelo.SOLO_SERVIDOR).
    ========================================================================== */
 'use strict';
 
@@ -26,7 +27,7 @@ function crearPadron(o) {
   const { json, fail, readJsonBody } = o.http;
 
   async function importarLote(req, res, user) {
-    if (!P.puedeImportar(user.rol)) throw err(403, 'Solo Dirección y administración importa y aplica altas y bajas del padrón. Tu rol lo puede consultar.');
+    if (!P.puedeImportar(user.rol)) throw err(403, `Solo Dirección y administración importa y aplica altas y bajas del padrón.${P.veImportador(user.rol) ? ' Tu rol lo puede consultar.' : ''}`);
     if (o.limitado(`padron:${user.id || user.usuario}`, 20, 10 * 60 * 1000)) throw err(429, 'Demasiadas importaciones seguidas. Esperá unos minutos y volvé a intentar.');
     // 15 MB de archivo son unos 20 MB en base64
     const body = await readJsonBody(req, Math.ceil(P.MAX_BYTES * 4 / 3) + 512 * 1024);

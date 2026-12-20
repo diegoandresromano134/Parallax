@@ -62,7 +62,6 @@
         <a class="side-link" href="#liquidaciones" data-route="liquidaciones" data-modulo="prestacional"><svg class="i" aria-hidden="true"><use href="#i-receipt"/></svg> Liquidación de facturas <span class="count" id="count-liquidaciones" hidden></span></a>
         <a class="side-link" href="#autorizaciones" data-route="autorizaciones" data-modulo="prestacional"><svg class="i" aria-hidden="true"><use href="#i-file-check"/></svg> Autorizaciones <span class="count" id="count-autorizaciones" hidden></span></a>
         <a class="side-link" href="#validador" data-route="validador" data-modulo="prestacional"><svg class="i" aria-hidden="true"><use href="#i-scan"/></svg> Validar credencial</a>
-        <a class="side-link" href="#afiliados-importar" data-route="afiliados" data-sub="importar" data-roles="prestaciones"><svg class="i" aria-hidden="true"><use href="#i-upload"/></svg> Altas y bajas del padrón</a>
         <a class="side-link" href="#padron" data-route="padron" data-modulo="prestacional"><svg class="i" aria-hidden="true"><use href="#i-id-card"/></svg> Padrón general (cobertura)</a>
 
         <p class="side-label" data-modulo="direccionMedica">Dirección médica</p>
@@ -82,7 +81,8 @@
 
         <p class="side-label" data-modulo="comercial">Comercial</p>
         <a class="side-link" href="#crm" data-route="crm" data-modulo="comercial"><svg class="i" aria-hidden="true"><use href="#i-target"/></svg> CRM · Oportunidades <span class="count" id="count-crm" hidden></span></a>
-        <a class="side-link" href="#afiliados" data-route="afiliados" data-modulo="comercial"><svg class="i" aria-hidden="true"><use href="#i-heart"/></svg> Afiliados</a>
+        <!-- Afiliados (cuotas, altas y bajas, facturación estimada, exportación e importador): solo Dirección y Contabilidad -->
+        <a class="side-link" href="#afiliados" data-route="afiliados" data-modulo="comercial" data-roles="admin contable"><svg class="i" aria-hidden="true"><use href="#i-heart"/></svg> Afiliados</a>
         <a class="side-link" href="#appafiliado" data-route="appafiliado" data-modulo="comercial"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg> App del afiliado</a>
         <a class="side-link" href="#llamadas" data-route="llamadas" data-modulo="comercial"><svg class="i" aria-hidden="true"><use href="#i-mic"/></svg> Asistente telefónico IA</a>
         <a class="side-link" href="#planes" data-route="planes" data-modulo="comercial"><svg class="i" aria-hidden="true"><use href="#i-shield"/></svg> Planes de salud</a>

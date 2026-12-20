@@ -75,7 +75,7 @@
       <div class="pcard-body">
         ${n.texto ? `<p class="legal-texto">${esc(n.texto.slice(0, 700))}${n.texto.length > 700 ? '…' : ''}</p>` : ''}
         <dl class="kv legal-detectado">
-          <dt>Afiliado</dt><dd>${n.afiliadoId ? `<a class="link" href="#afiliados">${esc(nom.afiliado(n.afiliadoId))}</a> ${ui.badge('Alerta activada', 'magenta')}` : '<span class="muted">No identificado</span>'}</dd>
+          <dt>Afiliado</dt><dd>${n.afiliadoId ? `${SALUD.app && SALUD.app.puedeAbrir('afiliados') ? `<a class="link" href="#afiliados">${esc(nom.afiliado(n.afiliadoId))}</a>` : esc(nom.afiliado(n.afiliadoId))} ${ui.badge('Alerta activada', 'magenta')}` : '<span class="muted">No identificado</span>'}</dd>
           ${n.personalId ? `<dt>Empleado</dt><dd>${esc(nom.personal(n.personalId))}</dd>` : ''}
           ${n.prestadorId ? `<dt>Prestador</dt><dd>${esc(nom.prestador(n.prestadorId))}</dd>` : ''}
           ${(n.coincidencias || []).length ? `<dt>Se identificó por</dt><dd class="small">${n.coincidencias.map((c) => `${esc(c.por)}: ${esc(c.valor)}`).join(' · ')}</dd>` : ''}

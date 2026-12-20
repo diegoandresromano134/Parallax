@@ -1,5 +1,5 @@
 /* Importador de altas y bajas del padrón (ARCA / SSS): lectura de los formatos, cruce con el padrón y las Fichas,
-   lote aplicado e historial, archivo de ejemplo y permisos (opera Dirección; consultan Comercial y Prestacional).
+   lote aplicado e historial, archivo de ejemplo y permisos (opera Dirección; consulta Contabilidad: los dos roles que ven Afiliados).
    node --test test/padron.test.js */
 'use strict';
 
@@ -300,12 +300,13 @@ test('datos de demostración: lotes ya aplicados en el historial y afiliados sin
 });
 
 /* ---------- Permisos ---------- */
-test('permisos: opera Dirección; consultan Comercial y Prestacional; el resto no ve el historial y nadie lo escribe por la vía general', () => {
+test('permisos: opera Dirección; consulta Contabilidad (los dos roles que ven Afiliados); el resto no ve el historial y nadie lo escribe por la vía general', () => {
   const demo = require('../js/core/demo.js');
   const db = demo.generar({ hoy: HOY });
   const roles = Object.keys(modelo.ROLES);
   assert.deepEqual(roles.filter(P.puedeImportar), ['admin']);
-  assert.deepEqual(roles.filter(P.veImportador).sort(), ['admin', 'comercial', 'prestaciones']);
+  assert.deepEqual(roles.filter(P.veImportador).sort(), ['admin', 'contable']);
+  assert.deepEqual(roles.filter(P.veImportador), roles.filter(modelo.veAfiliados), 'el importador es una pestaña de Afiliados');
   roles.forEach((rol) => {
     const vista = modelo.filtrar(db, rol, { id: `u-${rol}`, rol });
     const lotes = vista.importacionesPadron || [];
@@ -337,7 +338,7 @@ async function ingresar(usuario, password) {
   return r.headers.get('set-cookie').split(';')[0];
 }
 
-test('servidor: solo Dirección aplica el lote (relee el archivo y deja quién, cuándo y qué); Comercial y Prestacional lo consultan', async (t) => {
+test('servidor: solo Dirección aplica el lote (relee el archivo y deja quién, cuándo y qué); Contabilidad lo consulta', async (t) => {
   const { server, chat, credenciales, eventos, esperarRegistro, _db } = require('../server/server.js');
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   BASE = `http://127.0.0.1:${server.address().port}`;
@@ -361,12 +362,14 @@ test('servidor: solo Dirección aplica el lote (relee el archivo y deja quién, 
   const bytes = Buffer.from(texto, 'latin1');
   const cuerpo = (o = {}, archivo = {}) => ({ json: Object.assign({ unidad: 'care', periodo: per, tipo: 'consolidado', archivo: Object.assign({ nombre: 'padron-care.txt', contenido: bytes.toString('base64') }, archivo) }, o) });
 
-  // Comercial y Prestacional (consulta), Contable y el broker: no aplican nada
+  // Contabilidad (consulta), Comercial, Prestacional y el broker: no aplican nada
   for (const rol of ['comercial', 'prestaciones', 'contable', 'broker']) {
     const r = await pedir(sesion[rol], '/api/padron/lotes', cuerpo());
     assert.equal(r.status, 403, rol);
   }
   assert.match((await pedir(sesion.comercial, '/api/padron/lotes', cuerpo())).data.error || '', /Solo Dirección y administración/);
+  assert.doesNotMatch((await pedir(sesion.comercial, '/api/padron/lotes', cuerpo())).data.error || '', /Tu rol lo puede consultar/);
+  assert.match((await pedir(sesion.contable, '/api/padron/lotes', cuerpo())).data.error || '', /Solo Dirección y administración.*Tu rol lo puede consultar/);
   assert.equal((await pedir(null, '/api/padron/lotes', cuerpo())).status, 401, 'sin sesión');
   // Pedidos mal armados: mensaje claro
   const mal = async (o, archivo, re) => { const r = await pedir(admin, '/api/padron/lotes', cuerpo(o, archivo)); assert.equal(r.status, 400, JSON.stringify(r.data)); assert.match(r.data.error, re); };
@@ -403,8 +406,8 @@ test('servidor: solo Dirección aplica el lote (relee el archivo y deja quién, 
   assert.notEqual(op2.status, 200, 'no se inventa un lote');
   assert.equal(_db().importacionesPadron.length, 1);
 
-  // El historial: Dirección, Comercial y Prestacional lo ven; Contable y el broker, no
-  for (const [quien, cookie, ve] of [['admin', admin, 1], ['comercial', sesion.comercial, 1], ['prestaciones', sesion.prestaciones, 1], ['contable', sesion.contable, 0], ['broker', sesion.broker, 0]]) {
+  // El historial: Dirección y Contabilidad lo ven; Comercial, Prestacional y el broker, no
+  for (const [quien, cookie, ve] of [['admin', admin, 1], ['contable', sesion.contable, 1], ['comercial', sesion.comercial, 0], ['prestaciones', sesion.prestaciones, 0], ['broker', sesion.broker, 0]]) {
     const datos = await pedir(cookie, '/api/datos');
     assert.equal(datos.status, 200, quien);
     assert.equal((datos.data.importacionesPadron || []).length, ve, quien);
