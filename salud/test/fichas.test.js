@@ -754,7 +754,15 @@ const JPG = Buffer.from('ffd8ffe000104a46494600010100000100010000ffd9', 'hex');
 const PNG = Buffer.from('89504e470d0a1a0a', 'hex');
 /** Control completo del Estado 1 (el servidor exige el que corresponde a cada Ficha). */
 const CONTROL = { documentos: true, identidad: true, aportes: true, vinculos: true, ddjj: true, predictamen: true };
-const GUION = { identidad: true, plan: true, precio: true, ddjj: true, traspaso: true, grabacion: true };
+const TEL = require('../js/core/telefonica.js');
+/** El cuestionario completo de la auditoría telefónica: control «Verificado»; salud, lo que declara la DDJJ. */
+const respuestasTel = (f) => {
+  const vig = V.ddjjVigente(f);
+  const declara = (temas) => V.personasDe(f).some((p) => { const r = (((vig.personas || {})[p.clave]) || {}).respuestas || {}; return temas.some((q) => r[q] && r[q].si); });
+  const out = {};
+  TEL.preguntasPara(f, TEL.config({})).forEach((q) => { out[q.id] = { valor: q.tipo === 'salud' ? (declara(q.ddjj || []) ? 'si' : 'no') : 'verificado', aclaracion: '' }; });
+  return out;
+};
 const chatNucleo = require('../js/core/chat.js');
 
 test('servidor: Híbrido de punta a punta con override y Clave Fiscal tardía, Directo con el Médico Auditor, Único con la videollamada del broker y autogestión, Rechazada con lista negra y bot en el chat del broker', async (t) => {
@@ -936,12 +944,23 @@ test('servidor: Híbrido de punta a punta con override y Clave Fiscal tardía, D
   assert.equal(e1.data.ficha.auditoria.auditora.nombre, 'Auditora Mañana');
   assert.match(e1.data.ficha.auditoria.hashDocumento, /^[0-9a-f]{64}$/);
 
-  // 4. Estado 2: auditoría telefónica de la auditora, con la grabación, que queda en el legajo para siempre
+  // 4. Estado 2: auditoría telefónica con el cuestionario de la empresa y la grabación, que queda en el legajo para siempre
   const g = await subir(aud, id, 'grabacion_auditoria', crypto.randomBytes(200000), 'audio/mpeg');
   assert.equal(g.status, 201);
-  assert.match((await pedir(aud, `/api/fichas/${id}/telefonica`, { json: { grabacionId: g.data.documento.id, resultado: 'conforme', checklist: Object.assign({}, GUION, { precio: false }) } })).data.error, /todos los puntos/);
-  const tel = await pedir(aud, `/api/fichas/${id}/telefonica`, { json: { grabacionId: g.data.documento.id, medio: 'videollamada', resultado: 'conforme', checklist: GUION } });
+  const fTel = () => _db().fichas.find((x) => x.id === id);
+  const resp = respuestasTel(fTel());
+  const unaMenos = Object.assign({}, resp);
+  delete unaMenos[Object.keys(unaMenos)[0]];
+  assert.equal((await pedir(aud, `/api/fichas/${id}/tel-guardar`, { json: { origenAuditoria: 'auditora_humana', respuestas: unaMenos, comentarios: 'Respondió sin dudas.' } })).status, 200);
+  assert.match((await pedir(aud, `/api/fichas/${id}/telefonica`, { json: { resultado: 'conforme' } })).data.error, /Respondé la pregunta que falta/);
+  const tel = await pedir(aud, `/api/fichas/${id}/telefonica`, { json: { resultado: 'conforme', avance: { respuestas: resp } } });
+  assert.equal(tel.status, 200, JSON.stringify(tel.data));
   assert.equal(tel.data.ficha.estado, 'firma_afiliado');
+  assert.match(tel.data.cierre.hash, /^[0-9a-f]{64}$/);
+  assert.equal(tel.data.cierre.por.nombre, 'Auditora Mañana');
+  assert.equal(tel.data.cierre.evidenciaId, g.data.documento.id, 'la grabación queda sellada en el cierre');
+  assert.equal(TEL.verificarCierre(fTel()).valido, true);
+  assert.ok(TEL.vigente(fTel()).informeIA, 'el informe orientativo queda adjunto al cerrar');
   assert.equal((await pedir(admin, `/api/fichas/${id}/documentos/${g.data.documento.id}`, { method: 'DELETE' })).status, 403, 'nadie borra la grabación, ni Dirección');
 
   // 5. Contrato + DDJJ: salen solos al afiliado; Sí/No por integrante, «Otras declaraciones» obligatoria, aclaración y hash con IP y dispositivo
@@ -1107,7 +1126,7 @@ test('servidor: Híbrido de punta a punta con override y Clave Fiscal tardía, D
   assert.equal(fila(traz, 'documental').texto, 'Documentación aprobada por: Auditora Mañana');
   assert.equal(fila(traz, 'documental').hash, e1.data.ficha.auditoria.hashDocumento);
   assert.equal(fila(traz, 'telefonica').texto, 'Auditoría telefónica realizada por: Auditora Mañana');
-  assert.equal(fila(traz, 'telefonica').hash, g.data.documento.sha256);
+  assert.equal(fila(traz, 'telefonica').hash, tel.data.cierre.hash, 'el hash del cierre de la auditoría');
   assert.equal(fila(traz, `video-${sv.data.documento.id}`).texto, 'Videollamada aportada por el broker (Broker Uno)');
   assert.equal(fila(traz, 'afiliado').texto, 'Contrato y DDJJ firmados por el afiliado: Laura Fernández');
   assert.equal(fila(traz, 'auditora').texto, 'Sello de la auditora: Auditora Mañana');
@@ -1196,8 +1215,11 @@ test('servidor: Híbrido de punta a punta con override y Clave Fiscal tardía, D
   assert.equal(v4.status, 201);
   assert.equal((await pedir(bro1, `/api/fichas/${id4}/enviar`, { json: {} })).status, 200);
   assert.equal((await pedir(aud, `/api/fichas/${id4}/fase1`, { json: { resultado: 'aprobar', checklist: CONTROL } })).data.ficha.estado, 'auditoria_telefonica');
-  assert.match((await pedir(aud, `/api/fichas/${id4}/telefonica`, { json: { origen: 'broker', videoId: 'otro', resultado: 'conforme', checklist: GUION } })).data.error, /Elegí la videollamada/);
-  const t4 = await pedir(aud, `/api/fichas/${id4}/telefonica`, { json: { origen: 'broker', videoId: v4.data.documento.id, resultado: 'conforme', checklist: GUION } });
+  assert.match((await pedir(aud, `/api/fichas/${id4}/tel-guardar`, { json: { origenAuditoria: 'videollamada_broker', videoId: 'otro' } })).data.error, /Elegí una videollamada que haya aportado el broker/);
+  const t4 = await pedir(aud, `/api/fichas/${id4}/telefonica`, { json: { resultado: 'conforme', avance: { origenAuditoria: 'videollamada_broker', videoId: v4.data.documento.id, respuestas: respuestasTel(_db().fichas.find((x) => x.id === id4)) } } });
+  assert.equal(t4.status, 200, JSON.stringify(t4.data));
+  assert.equal(t4.data.cierre.origenAuditoria, 'videollamada_broker');
+  assert.equal(t4.data.cierre.evidenciaId, v4.data.documento.id);
   assert.equal(t4.data.ficha.estado, 'firma_auditora', 'Plan Único: sin contrato comercial');
   assert.equal(t4.data.firma, null);
   assert.equal(t4.data.ficha.telefonica.aportadaPor.nombre, 'Broker Uno');
@@ -1247,7 +1269,7 @@ test('servidor: Híbrido de punta a punta con override y Clave Fiscal tardía, D
   const traz4 = (await pedir(aud, `/api/fichas/${id4}`)).data.trazabilidad;
   assert.equal(fila(traz4, 'telefonica').texto, 'Videollamada aportada por el broker (Broker Uno)');
   assert.match(fila(traz4, 'telefonica').detalle, /^Auditada por: Auditora Mañana/);
-  assert.equal(fila(traz4, 'telefonica').hash, v4.data.documento.sha256);
+  assert.equal(fila(traz4, 'telefonica').hash, t4.data.cierre.hash);
   assert.equal(fila(traz4, 'clave-carga').texto, 'Autogestión realizada por el afiliado (informada por el broker Broker Uno)');
   assert.equal(fila(traz4, 'afiliado').id, undefined, 'el Plan Único no lleva contrato');
 

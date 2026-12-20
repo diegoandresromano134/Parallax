@@ -30,6 +30,8 @@
     auditor: { usuario: 'auditoria', nombre: 'Lic. Carla Bustos', rol: 'auditor', turno: 'manana' },
     // Área operativa de Credenciales (la misma operadora que figura en el historial de ejemplo)
     credenciales: { usuario: 'credenciales', nombre: 'Sabrina Godoy', rol: 'credenciales' },
+    // Auditora telefónica (rol propio, con su bandeja): la misma que figura en las auditorías de ejemplo
+    telefonica: { usuario: 'telefonica', nombre: 'Marina Pereyra', rol: 'telefonica' },
     consulta: { usuario: 'consulta', nombre: 'Solo lectura (demo)', rol: 'consulta' }
   };
 
@@ -172,7 +174,7 @@
     /** Base completa: en la demostración la usan los servicios que en el servidor corren del lado del servidor (p. ej. credenciales). */
     get completa() { return datos.modo === 'demo' ? full : vista; },
     /** En la demostración, después de operar sobre la base completa: recalcula lo que ve el rol y avisa a las vistas. */
-    refrescar() { if (datos.modo === 'demo') { recalcularVista(); persistirDemo(); } emit(); },
+    refrescar(opts) { if (datos.modo === 'demo') { recalcularVista(); persistirDemo(); } if (!(opts && opts.silencioso)) emit(); },
     get rol() { return datos.usuario ? datos.usuario.rol : null; },
     get rolInfo() { return modelo.rolDe(datos.rol) || {}; },
     puede(modulo) { return modelo.puede(datos.rol, modulo); },

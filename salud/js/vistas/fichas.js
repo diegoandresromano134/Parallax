@@ -900,31 +900,16 @@
       }
     } else if (e === 'auditoria_telefonica') {
       titulo = '2. Auditoría telefónica / Contratos · Llamada de auditoría';
-      const g = (f.documentos || []).filter((d) => d.tipo === 'grabacion_auditoria' && !d.eliminado);
-      const videos = V.docsDe(f, 'consentimiento');
-      // Lo que se va tildando queda en el estado de la pantalla: subir la grabación no lo borra
-      if (!st.tel || st.tel.id !== f.id) st.tel = { id: f.id, ck: {}, origen: 'interna', medio: 'telefono', dur: '', grab: '', video: '', notas: '' };
-      const tl = st.tel;
-      if (!videos.length) tl.origen = 'interna';
-      if (!g.some((d) => d.id === tl.grab)) tl.grab = g.length ? g[g.length - 1].id : '';
-      if (!videos.some((d) => d.id === tl.video)) tl.video = videos.length ? videos[videos.length - 1].id : '';
-      const delBroker = tl.origen === 'broker';
-      const opc = (v, txt, sel) => `<option value="${esc(v)}"${v === sel ? ' selected' : ''}>${esc(txt)}</option>`;
-      const quienBroker = (f.broker || {}).nombre || 'el broker';
-      cuerpo = `<p class="small">${m.contrato ? 'Si es conforme, sigue el contrato y la DDJJ.' : 'El Plan Único no lleva contrato comercial: si es conforme, pasa a Auditoría Médica.'}</p>
-        ${videos.length ? `<div class="fi-origen" role="radiogroup" aria-label="Cómo se valida">
-          <label class="check"><input type="radio" name="tel-origen" value="interna" data-change="tel-origen"${delBroker ? '' : ' checked'}><span><strong>Llamada de la auditora</strong><br><span class="small muted">La hace una auditora interna y sube la grabación.</span></span></label>
-          <label class="check"><input type="radio" name="tel-origen" value="broker" data-change="tel-origen"${delBroker ? ' checked' : ''}><span><strong>Videollamada aportada por el broker</strong><br><span class="small muted">${videos.length === 1 ? '1 video' : `${videos.length} videos`} de ${esc(quienBroker)}: la auditora lo mira y lo valida con el mismo guion.</span></span></label></div>` : ''}
-        <p class="small">Guion obligatorio:</p>
-        <div class="fi-checklist">${V.GUION_TELEFONICA.map(([k, t]) => `<label class="check"><input type="checkbox" id="tel-${k}" data-change="tel" data-k="${k}"${tl.ck[k] ? ' checked' : ''}><span>${esc(t)}</span></label>`).join('')}</div>
-        <div class="grid grid-2 mt">
-          ${delBroker ? `<label class="field"><span class="label">Videollamada del broker</span><select class="input" id="tel-video" data-change="tel" data-k="video">${videos.map((d) => opc(d.id, `${d.nombre}${d.subidoPor ? ` · ${d.subidoPor}` : ''}`, tl.video)).join('')}</select></label>` : `<label class="field"><span class="label">Medio</span><select class="input" id="tel-medio" data-change="tel" data-k="medio">${opc('telefono', 'Teléfono', tl.medio)}${opc('videollamada', 'Videollamada', tl.medio)}</select></label>`}
-          <label class="field"><span class="label">Duración (minutos)</span><input class="input" id="tel-dur" type="number" min="1" data-input="tel-dur" data-change="tel" data-k="dur" value="${esc(tl.dur)}"></label>
-          ${delBroker ? '' : `<label class="field"><span class="label">Grabación</span><select class="input" id="tel-grab" data-change="tel" data-k="grab">${g.length ? g.map((d) => opc(d.id, d.nombre, tl.grab)).join('') : '<option value="">Subí la grabación</option>'}</select></label>`}
-          <label class="field"><span class="label">Notas internas</span><input class="input" id="tel-notas" data-input="tel-notas" data-change="tel" data-k="notas" value="${esc(tl.notas)}"></label></div>
-        ${audita() && !delBroker ? `<p class="mt-sm"><label class="btn btn-xs">${icon('mic', 'i-sm')} Subir la grabación<input type="file" hidden accept="audio/*,video/*" data-change="subir" data-tipo="grabacion_auditoria"></label> <span class="small muted">Queda en el legajo: no se puede borrar ni reemplazar.</span></p>` : ''}
-        ${audita() ? enLegajo(delBroker ? `«Videollamada aportada por el broker (${esc(quienBroker)})», auditada por ${esc(yoNombre())}.` : `«Auditoría telefónica realizada por: ${esc(yoNombre())}».`) : ''}`;
-      if (audita()) b.push(boton('telefonica-conforme', 'Conforme', 'check', 'btn-primary'), boton('telefonica-no', 'No conforme', 'alert'));
+      const T = SALUD.telefonica;
+      const TU = SALUD.telefonicaUI;
+      const r = T.vigente(f);
+      const espera = T.esperaDecision(f);
+      const quien = r && r.cierre && r.cierre.por ? r.cierre.por.nombre : 'la auditora';
+      cuerpo = `<p class="small">${m.contrato ? 'Si la auditoría cierra conforme, sigue el contrato y la DDJJ.' : 'El Plan Único no lleva contrato comercial: si la auditoría cierra conforme, pasa a Auditoría Médica.'} La hace la auditora telefónica en su pantalla, con el cuestionario de la empresa.</p>
+        ${TU ? TU.resumenEtapa(f) : ''}
+        ${espera ? `<div class="fi-alerta is-rojo">${icon('alert', 'i-sm')}<div><strong>Auditoría no conforme</strong> (la cerró ${esc(quien)}). ${audita() ? 'Decidí: seguir con la Ficha, pedir una nueva auditoría, observarla o rechazarla.' : 'Decide Auditoría comercial.'} El Informe IA, los tildes y las notas están en la tarjeta «Auditoría telefónica».</div></div>` : ''}`;
+      if (M().veInformeTelefonico(datos.rol)) b.push(`<a class="btn btn-sm${espera || !audita() || !T.pendiente(f) ? '' : ' btn-primary'}" href="#telefonica-${esc(f.id)}">${icon('phone', 'i-sm')} ${audita() && T.pendiente(f) ? 'Abrir la auditoría telefónica' : 'Ver la auditoría telefónica'}</a>`);
+      if (espera && audita()) b.push(boton('tel-seguir', 'Seguir con la Ficha', 'check', 'btn-primary'), boton('tel-repetir', 'Pedir una nueva auditoría', 'refresh'));
     } else if (e === 'firma_afiliado') {
       titulo = '2. Auditoría telefónica / Contratos · Firma de contrato + DDJJ';
       const fa = f.firmaAfiliado;
@@ -1104,7 +1089,7 @@
       ${s && (s.vencida || s.porVencer) ? `<div class="fi-alerta is-${s.vencida ? 'rojo' : 'amarillo'} mb">${icon('clock-alert', 'i-sm')}<div><strong>${s.vencida ? 'Demorada' : 'Por vencer'}:</strong> ${horasTxt(s.transcurridas)} en «${esc(V.etapaDe(f).nombre)}» · ${esc(estadoDe(f.estado).nombre)} (plazo ${s.horas} h). Responsable: ${esc(s.responsable)}.</div></div>` : ''}
       ${stepper(f)}
       <div class="fi-columnas">
-        <div class="grid">${acciones(st, f)}${f.estado === 'aprobada' ? tarjetaPago(f) : ''}${tarjetaPreDictamen(f)}${tarjetaDdjj(f)}${tarjetaDatos(f, { interno: true })}${f.estado === 'aprobada' ? '' : tarjetaPago(f)}</div>
+        <div class="grid">${acciones(st, f)}${SALUD.telefonicaUI ? SALUD.telefonicaUI.tarjetaLegajo(f) : ''}${f.estado === 'aprobada' ? tarjetaPago(f) : ''}${tarjetaPreDictamen(f)}${tarjetaDdjj(f)}${tarjetaDatos(f, { interno: true })}${f.estado === 'aprobada' ? '' : tarjetaPago(f)}</div>
         <div class="grid">${trazabilidadCard(f)}${cadenaFirmas(st, f)}${h.tarjeta({ titulo: 'DNI del titular', ic: 'id-card', sub: 'Tocá el DNI para girarlo.', cuerpo: `${visorDni(st, f, null)}${tablaCruce(cruceVivo(null, f), { broker: false })}` })}
           ${documentos(st, f, { interno: true, titulo: 'Legajo y documentación', subir: (t) => subeInterno(f, t) })}
           ${registroAuditoria(f)}${historial(f)}</div>
@@ -1460,6 +1445,8 @@
       escuchar(ctx);
       const f = ctx.sub && !TABS.includes(ctx.sub) ? fichaPorId(ctx.sub) : null;
       if (f) cargarFotos(ctx, f);
+      // La grabación o la videollamada de la auditoría telefónica (en el legajo)
+      if (f && !esBroker() && SALUD.telefonicaUI) SALUD.telefonicaUI.cargarMedios(ctx, f);
       engancharObraSocial(ctx);
       if (st.foco) { const x = document.getElementById(st.foco); st.foco = null; if (x) x.focus(); }
       // Con el servidor, la lectura del DNI es asíncrona: se consulta hasta que termina (lo guardado y lo que está en espera)
@@ -1682,12 +1669,9 @@
       },
       rechazar: (el, e, ctx) => modalMotivo(ctx, 'rechazada'),
       desistir: (el, e, ctx) => ui.modal({ title: 'Marcar como desistida', size: 'narrow', body: ui.form([{ name: 'motivo', label: 'Motivo', required: true }]), onSubmit: (v) => accion(ctx, 'desistir', v, 'Desistida.') }),
-      'telefonica-conforme': (el, e, ctx) => accion(ctx, 'telefonica', datosTelefonica(ctx.state, 'conforme'), 'Validación telefónica conforme.'),
-      'telefonica-no': (el, e, ctx) => {
-        const b = datosTelefonica(ctx.state, 'no_conforme');
-        const f = fichaPorId(ctx.sub);
-        ui.modal({ title: 'Auditoría telefónica no conforme', sub: `La Ficha queda Observada con el motivo «${esc((V.motivoPorCodigo(datos.db, 'telefonica_no_conforme') || {}).texto || 'Auditoría telefónica no conforme')}».`, size: 'narrow', body: `${ui.form([{ name: 'comentarioBroker', label: 'Comentario para el broker (opcional)', type: 'textarea', hint: `Si lo dejás vacío, ve: «${esc(V.AVISO_SIN_COMENTARIO)}»` }])}${f ? casillasPermisos(f, []) : ''}`, submitLabel: 'Registrar', onMount: f ? (d, form) => engancharPermisos(form, f) : null, onSubmit: (v) => accion(ctx, 'telefonica', Object.assign(b, v, { permisos: v.permisos || [] }), 'Registrada como no conforme: el broker recibió el aviso.') });
-      },
+      // Auditoría no conforme: la decide Auditoría comercial (también puede observarla o rechazarla)
+      'tel-seguir': (el, e, ctx) => modalDecisionTel(ctx, 'continuar'),
+      'tel-repetir': (el, e, ctx) => modalDecisionTel(ctx, 'repetir'),
       // «4. Cierre y emisión de QR»: Administración pide la Clave Fiscal al broker (aviso al tablero y al chat)
       'solicitar-clave': (el, e, ctx) => {
         const f = fichaPorId(ctx.sub);
@@ -1781,8 +1765,6 @@
       reintentar: async (el, e, ctx) => { try { await svc().reintentar(el.dataset.id); ctx.state.recargarEventos = true; ctx.render(); } catch (err) { ui.toast(err.message, 'warn'); } }
     },
     cambios: {
-      tel: (el, e, ctx) => { const t = ctx.state.tel; if (!t) return; if (el.type === 'checkbox') t.ck[el.dataset.k] = el.checked; else t[el.dataset.k] = el.value; },
-      'tel-origen': (el, e, ctx) => { const t = ctx.state.tel; if (!t) return; t.origen = el.value === 'broker' ? 'broker' : 'interna'; ctx.render(); },
       campo: (el, e, ctx) => {
         const st = ctx.state;
         if (!st.edit) return;
@@ -1886,8 +1868,6 @@
     entradas: {
       buscar: (el, e, ctx) => { ctx.state.q = el.value; ctx.render(); },
       // Una entrada por campo: la demora del despachador es por nombre y no se pisan entre sí
-      'tel-dur': (el, e, ctx) => { if (ctx.state.tel) ctx.state.tel.dur = el.value; },
-      'tel-notas': (el, e, ctx) => { if (ctx.state.tel) ctx.state.tel.notas = el.value; },
       // La edad se actualiza mientras se escribe la fecha de nacimiento (sin repintar el formulario)
       nacimiento: (el) => {
         const o = document.getElementById(el.dataset.edad || '');
@@ -2002,18 +1982,25 @@
       ui.toast([ok, extra].filter(Boolean).join(' '));
     } else if (ok) ui.toast(ok);
     st.verificacion = null;
-    if (nombreAccion === 'telefonica') st.tel = null;
     ctx.render();
     return undefined;
   }
-  /** Validación telefónica: la llamada de la auditora o la videollamada que aportó el broker. */
-  function datosTelefonica(st, resultado) {
-    const ck = {};
-    V.GUION_TELEFONICA.forEach(([k]) => { ck[k] = !!(document.getElementById(`tel-${k}`) || {}).checked; });
-    const v = (id) => (document.getElementById(id) || {}).value || '';
-    const base = { resultado, checklist: ck, duracionSeg: (Number(v('tel-dur')) || 0) * 60, notas: v('tel-notas') };
-    if (st.tel && st.tel.origen === 'broker') return Object.assign(base, { origen: 'broker', videoId: v('tel-video') });
-    return Object.assign(base, { origen: 'interna', medio: v('tel-medio'), grabacionId: v('tel-grab') });
+  /** Auditoría telefónica no conforme: Auditoría comercial decide si la Ficha sigue o si se pide una nueva. */
+  function modalDecisionTel(ctx, que) {
+    const seguir = que === 'continuar';
+    ui.modal({
+      title: seguir ? 'Seguir con la Ficha' : 'Pedir una nueva auditoría telefónica',
+      sub: seguir ? 'La auditoría quedó no conforme. Si decidís seguir, la Ficha avanza y tu motivo queda en el legajo junto al sello de la auditora.' : 'La auditoría actual queda en el legajo con su sello. La Ficha vuelve a la bandeja de la auditora para hacer una nueva.',
+      size: 'narrow',
+      body: ui.form([{ name: 'motivo', label: seguir ? 'Por qué sigue (queda en el legajo)' : 'Qué hay que confirmar en la nueva auditoría', type: 'textarea', required: true, attrs: 'maxlength="500" rows="3"' }]),
+      submitLabel: seguir ? 'Seguir con la Ficha' : 'Pedir la nueva auditoría',
+      onSubmit: (v) => {
+        const motivo = String(v.motivo || '').trim();
+        if (motivo.length < (seguir ? 10 : 5)) { ui.toast(seguir ? 'Explicá por qué sigue (al menos 10 caracteres).' : 'Contá qué hay que confirmar en la nueva auditoría.', 'warn'); return false; }
+        accion(ctx, 'tel-decidir', { accion: que, motivo }, seguir ? 'La Ficha sigue: tu motivo quedó en el legajo.' : 'Nueva auditoría pedida: la Ficha volvió a la bandeja de la auditora.');
+        return undefined;
+      }
+    });
   }
   let espera = null;
   function verificarIdentidad(ctx) {

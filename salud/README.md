@@ -213,6 +213,21 @@ Detalle técnico:
 - esquema SQL completo, aislamiento, máquina de estados, QR y Clave Fiscal, bot de avisos y componentes: [docs/modulo-comercial.md](docs/modulo-comercial.md);
 - firmas, webhooks e IA: [docs/ventas-fichas.md](docs/ventas-fichas.md).
 
+### Auditoría telefónica
+Pantalla propia para las auditoras telefónicas, sin el resto del sistema.
+
+- **Bandeja sin ruido.** La auditora ve solo las Fichas que ya pasaron la «1. Revisión administrativa» y están en «2. Auditoría telefónica / Contratos» con llamada: Plan Único de Care Salud, PMO de Celius y de MyC, y Génesis Híbrido. No ve borradores, Génesis Directo (no lleva llamada), CRM, Afiliados, Credenciales, Contabilidad ni otros módulos. Tiene dos pestañas: **Pendientes de auditar** (Todas / Para llamar / Revisar videollamada) e **Historial auditado**. Las que traen video dicen «Videollamada del broker: [nombre del broker]».
+- **Vista dividida.**
+  - A la izquierda: los datos del titular y del grupo familiar en solo lectura, la DDJJ con los «Sí» y «No» resaltados, y la grabación (el video del broker o el audio de la llamada, que una vez guardado no se borra).
+  - También a la izquierda, dos campos preparados para la futura voz IA: el **origen de la auditoría** (Auditora humana, Videollamada broker o Asistente IA, deshabilitado hasta conectar la voz IA) y el **historial de intentos de llamado** con la franja horaria (por defecto, de lunes a sábado de 09:00 a 20:00).
+  - A la derecha: el cuestionario para tildar en vivo (Sí / No / Verificado, con una aclaración por pregunta) y los comentarios de la auditora.
+- **Fórmula y parámetros IA**, solo para Dirección: las preguntas (versionadas: un cambio vale para las auditorías nuevas), la franja horaria y los parámetros con que la empresa «educa» al análisis.
+- **Informe de Análisis IA, orientativo.** Cruza la grabación (a través de su transcripción), la DDJJ y lo que tildó y escribió la auditora, con los parámetros de la empresa. Muestra un semáforo, el cuadro «Audio/Video vs. DDJJ marcada», las observaciones de cada parámetro y los fragmentos clave. No aprueba ni rechaza: decide una persona. Si la IA no está configurada o falla, el informe sale de las reglas de la empresa.
+- **Cierre con hash.** La auditora cierra con «Auditoría telefónica realizada por: [nombre y apellido]», el origen, la fecha, la hora y el hash. El legajo sigue con la grabación, el cuestionario, los comentarios y el informe. Si cierra «no conforme», la Ficha queda en la etapa 2 y Auditoría comercial decide si se repite la auditoría o si sigue.
+- **Quién ve el informe y las notas:** Auditoría comercial, el Médico Auditor y Dirección. Comercial ve solo el estado y el sello del cierre. El broker no ve nada de esto.
+
+Detalle técnico: [docs/auditoria-telefonica.md](docs/auditoria-telefonica.md).
+
 ### Chat interno (en todas las pantallas)
 - **Burbuja flotante** abajo a la derecha. Se arrastra a cualquier parte de la pantalla (con el mouse, el dedo o las flechas del teclado) y recuerda dónde la dejó cada persona. Un clic abre el panel. Muestra los mensajes sin leer, y el título de la pestaña también.
 - **Personas y Grupos de trabajo** en secciones separadas. Todos los usuarios del sistema aparecen con su área y un **puntito de estado en tiempo real**:
@@ -251,10 +266,11 @@ Detalle técnico:
 | Comercial y ventas | — | — | — | ✔ | ✔ | — |
 | **Broker / asesor** | — | — | — | Solo sus Fichas | Carga sus Fichas | — |
 | **Auditoría de Fichas** | — | — | — | Solo ve | Audita, firma, pide la Clave Fiscal, envía el QR y aprueba Fichas | — |
+| **Auditoría telefónica** | — | — | — | Solo las Fichas de su bandeja | Audita por teléfono o videollamada y cierra con su hash | — |
 | **Credenciales digitales (operativo)** | — | — | — | Solo ve (sin las Fichas) | Opera el circuito de credenciales: altas, papeles, tildes, bajas y robot | — |
 | Solo lectura | ✔ | — | Solo ve | ✔ | — | — |
 
-Auditoría de Fichas, Comercial y ventas y Credenciales digitales (operativo) tienen su propio menú (`menu` en `js/core/modelo.js`). Auditoría entra directo a «Fichas y auditoría» y solo ve Fichas y auditoría, Consulta normativa y Agenda y tareas. Comercial y ventas entra directo al CRM; su menú empieza por CRM · Oportunidades, Seguimiento de Fichas y Brokers. Credenciales digitales (operativo) entra directo a Credenciales digitales; su menú tiene solo Credenciales digitales (con «Ver como la App»), Padrón general (cobertura) y Agenda y tareas. Lo que no está en el menú de un rol sigue abriéndose desde los enlaces de sus pantallas, salvo Afiliados.
+Auditoría de Fichas, Comercial y ventas, Credenciales digitales (operativo) y Auditoría telefónica tienen su propio menú (`menu` en `js/core/modelo.js`). Auditoría entra directo a «Fichas y auditoría» y solo ve Fichas y auditoría, Consulta normativa y Agenda y tareas. Comercial y ventas entra directo al CRM; su menú empieza por CRM · Oportunidades, Seguimiento de Fichas y Brokers. Credenciales digitales (operativo) entra directo a Credenciales digitales; su menú tiene solo Credenciales digitales (con «Ver como la App»), Padrón general (cobertura) y Agenda y tareas. Auditoría telefónica entra directo a su bandeja y su menú tiene solo «Auditoría telefónica»; no abre ninguna otra pantalla, salvo «Mi cuenta» (`soloPantallas`). Lo que no está en el menú de los demás roles sigue abriéndose desde los enlaces de sus pantallas, salvo Afiliados.
 
 **Afiliados** (afiliados activos, altas y bajas del mes, cuota promedio por cápita, facturación mensual estimada, la columna de cuota, la exportación del padrón y el importador) es solo para **Dirección y administración** y **Contabilidad y finanzas** (`modelo.veAfiliados`). Para los demás roles no está en el menú; la dirección escrita a mano muestra un aviso y los enlaces de otras pantallas (por ejemplo, el afiliado de una oportunidad del CRM) no navegan a ella. Esos indicadores tampoco aparecen en su Inicio ni en las respuestas del asistente, que para ellos solo informa el embudo del CRM.
 
@@ -269,6 +285,7 @@ Los **expedientes y el buzón legal** los ven Legales y Dirección; las demás �
 En **Ventas**:
 - El broker ve solo sus Fichas, sin el pre-dictamen, las notas internas, las grabaciones ni la evidencia de las firmas.
 - Auditoría trabaja la bandeja de su turno.
+- La auditora telefónica ve solo su bandeja: sin el pre-dictamen, la Clave Fiscal, las firmas ni la lista negra.
 - El Médico Auditor dictamina y valida.
 - Comercial ve el embudo sin cargar Fichas.
 - La Lista Negra no se puede borrar.
@@ -309,6 +326,7 @@ Entrá a `http://localhost:3100`. Si no definís `SALUD_ADMIN_PASSWORD`, el serv
 | `SALUD_IA_MODELO` | Modelo de Claude | `claude-opus-5-5` |
 | `SALUD_IA_ESFUERZO` | Profundidad de razonamiento: `low`, `medium`, `high`, `xhigh`, `max` | `medium` |
 | `SALUD_ORDENES_ESFUERZO` | Profundidad de razonamiento para leer órdenes y recetas (también manuscritas) | `high` |
+| `SALUD_TELEFONICA_ESFUERZO` | Profundidad de razonamiento del informe orientativo de la auditoría telefónica | `medium` |
 | `SALUD_CREDENCIALES_CLAVE` | Clave maestra de las credenciales (QR y tokens). Si no se define, se genera una y se guarda en `credenciales/` | generada |
 | `SALUD_CREDENCIALES_REVISION_MIN` | Cada cuántos minutos se revisan los vencimientos de credenciales | `60` |
 | `SALUD_CLAVES_KEY` | Clave maestra (32 bytes en hex o base64) con la que se cifra la Clave Fiscal de ARCA de las Fichas (AES-256-GCM). Conviene definirla fuera del disco de datos. Si no se define, se genera una y se guarda en `fichas/claves-arca.key` (permisos 600) | generada |
@@ -434,6 +452,7 @@ salud/
   css/atencion.css              App del afiliado, telemedicina y asistente telefónico
   css/ventas.css · firma.css    Ventas: stepper, semáforo, cadena de firmas; firma del afiliado en el celular
   css/padron.css                Afiliados: importador de altas y bajas (carga, tarjetas, tabla e historial)
+  css/telefonica.css            Auditoría telefónica: bandeja, vista dividida, cuestionario, editor e informe
   firma.html                    Página pública de firma del afiliado (enlace por WhatsApp o email)
   papeles.html · css/papeles.css Página pública del afiliado para cargar los papeles de las provisorias
   img/icono.svg                 Ícono de la aplicación
@@ -456,6 +475,7 @@ salud/
   js/core/medios.js             Fichas: ¿el archivo tiene video? (la videollamada del broker, solo video)
   js/core/normativa.js          Consulta normativa: fragmentos, BM25 en español y base inicial
   js/core/padron.js             Padrón ARCA/SSS: lectura de TXT, CSV y Excel, cruce, resumen, lote y archivo de ejemplo
+  js/core/telefonica.js         Auditoría telefónica: fórmula versionada, franja, intentos, informe orientativo y cierre con hash
   js/lib/qrcode.js              Generador de QR (qrcode-generator, MIT)
   js/core/demo.js               Datos de demostración (12 meses, empresa ficticia)
   js/core/datos.js              Datos, sesión y archivos en el navegador (servidor o demo)
@@ -473,6 +493,7 @@ salud/
   js/voz-servicio.js            Asistente telefónico: configuración y probador del flujo
   js/fichas-servicio.js         Fichas: servidor o demostración (subida con progreso, acciones, normativa)
   js/padron-servicio.js         Importador del padrón: vista previa en el navegador y confirmación (servidor o demostración)
+  js/video-ejemplo.js           Video corto de ejemplo para la videollamada del broker (solo en el modo demostración)
   js/firma-afiliado.js          Firma del afiliado: documentos, código, trazo, selfie y constancia
   js/app.js                     Enrutador y armazón
   server/server.js              Servidor (Node.js)

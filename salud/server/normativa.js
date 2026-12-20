@@ -89,7 +89,7 @@ function crearNormativa(o) {
 
   async function api(req, res, url, ruta, user) {
     try {
-      if (!modelo.puede(user.rol, 'ventas') || (modelo.rolDe(user.rol) || {}).broker) throw err(403, 'La consulta normativa es del equipo de Auditoría.');
+      if (!modelo.puede(user.rol, 'ventas') || (modelo.rolDe(user.rol) || {}).broker || (modelo.rolDe(user.rol) || {}).telefonica) throw err(403, 'La consulta normativa es del equipo de Auditoría.');
       const edita = modelo.firmaAuditoria(user.rol) || user.rol === 'admin' || modelo.firmaMedica(user.rol);
       if (ruta === 'normativa' && req.method === 'GET') return json(res, 200, { documentos: L().map((d) => ({ id: d.id, titulo: d.titulo, fuente: d.fuente, tipo: d.tipo, orientativo: !!d.orientativo, fragmentos: (d.fragmentos || []).length, activo: d.activo !== false, creadoEn: d.creadoEn, cargadoPor: d.cargadoPor })), vectorial: !!voyage(), modelo: voyage() ? MODELO_EMB : null });
       if (ruta === 'normativa' && req.method === 'POST') {

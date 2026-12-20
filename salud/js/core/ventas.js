@@ -1188,6 +1188,17 @@
    * revisión administrativa», «Falta firma de contrato y DDJJ del afiliado», «Falta aprobación del Médico
    * Auditor»… '' si ya no espera nada (aprobada, rechazada o desistida). `broker`: dicho para el broker.
    */
+  /**
+   * La auditoría telefónica vigente de la Ficha (la arma js/core/telefonica.js). Una auditoría cerrada antes de la
+   * última vez que la Ficha entró a la etapa ya no vale (la observaron y volvió): hace falta una nueva.
+   */
+  function telefonicaVigente(f) {
+    const r = f && f.auditoriaTelefonica;
+    if (!r || !r.estado) return null;
+    const t = ((f && f.transiciones) || []).filter((x) => x.a === 'auditoria_telefonica').slice(-1)[0];
+    if (r.estado === 'cerrada' && r.cierre && t && r.cierre.en < t.en) return null;
+    return r;
+  }
   function queFalta(db, f, { broker = false, hoy } = {}) {
     if (!f) return '';
     const clave = broker ? 'Falta que cargues la Clave Fiscal o informes la autogestión' : 'Falta que el broker cargue la Clave Fiscal o informe la autogestión';
@@ -1204,7 +1215,12 @@
       case 'enviada': return faltaSubir(f) || 'Falta aprobar revisión administrativa (todavía nadie la tomó)';
       case 'en_auditoria':
       case 'auditoria_medica': return faltaSubir(f) || 'Falta aprobar revisión administrativa';
-      case 'auditoria_telefonica': return 'Falta hacer la auditoría telefónica';
+      case 'auditoria_telefonica': {
+        const r = telefonicaVigente(f);
+        if (r && r.estado === 'cerrada' && r.cierre && r.cierre.resultado === 'no_conforme' && !r.decision) return 'Falta decidir sobre la auditoría telefónica no conforme';
+        if (r && r.estado === 'en_curso') return 'Falta cerrar la auditoría telefónica';
+        return 'Falta hacer la auditoría telefónica';
+      }
       case 'firma_afiliado': return f.firmaAfiliado ? 'Falta firma de contrato y DDJJ del afiliado' : 'Falta enviar el contrato y la DDJJ al afiliado';
       case 'firma_auditora': return 'Falta el sello de la auditora';
       case 'firma_medico': return 'Falta aprobación del Médico Auditor';
@@ -1464,14 +1480,33 @@
     const au = f.auditoria || {};
     if (au.resultado === 'aprobada') add({ id: 'documental', etapa: '1. Revisión administrativa', texto: `Documentación aprobada por: ${nombrePor(au.auditora)}`, nombre: nombrePor(au.auditora), detalle: 'Control de documentación y aportes', en: au.aprobadaEn, hash: au.hashDocumento || '', hashTipo: au.hashDocumento ? 'Ficha aprobada' : '', tono: 'verde' });
     else if (abierta) add({ id: 'documental', etapa: '1. Revisión administrativa', texto: 'Falta aprobar revisión administrativa', nombre: f.asignadaA ? nombrePor(f.asignadaA) : '', detalle: f.asignadaA ? `La tiene: ${nombrePor(f.asignadaA)}` : 'Todavía nadie la tomó', pendiente: true });
-    // Estado 2: validación telefónica (auditora interna) o videollamada aportada por el broker
-    const tel = f.telefonica;
+    // Estado 2: validación telefónica (auditora interna) o videollamada aportada por el broker. Al cerrarla queda el
+    // hash del cierre (js/core/telefonica.js): quién la hizo, el origen, la fecha y hora y todo lo auditado
+    const atel = f.auditoriaTelefonica || {};
+    const vigTel = telefonicaVigente(f);
+    // Volvió a la etapa (la observaron y la reenviaron): la auditoría de la vuelta anterior queda como antecedente
+    const telVieja = f.estado === 'auditoria_telefonica' && !(vigTel && vigTel.estado === 'cerrada');
+    const tel = telVieja ? null : f.telefonica;
+    const ORIGEN_TEL = { auditora_humana: 'Auditora humana', videollamada_broker: 'Videollamada broker', asistente_ia: 'Asistente IA' };
+    const SEMAFORO_TEL = { consistente: 'Consistente', revisar: 'Revisar puntos', inconsistencias: 'Inconsistencias detectadas' };
     const tonoTel = (x) => (x.resultado === 'conforme' ? 'verde' : 'amarillo');
+    const detalleTel = (x) => [x.origenAuditoria ? `Origen: ${ORIGEN_TEL[x.origenAuditoria] || x.origenAuditoria}` : '', RESULTADO_TEL[x.resultado] || x.resultado, x.semaforoIA ? `Informe IA (orientativo): ${SEMAFORO_TEL[x.semaforoIA] || x.semaforoIA}` : ''].filter(Boolean).join(' · ');
+    const hashTel = (x, otro, tipo) => (x.hashCierre ? { hash: x.hashCierre, hashTipo: 'Cierre de la auditoría telefónica' } : { hash: otro || '', hashTipo: otro ? tipo : '' });
     const desdeE1 = (au.aprobadaEn || f.enviadaEn || f.creadoEn || '') + '~';
+    // Auditorías anteriores (de una vuelta previa, o la no conforme por la que se pidió una nueva): quedan en el legajo
+    const anteriores = (atel.anteriores || []).concat(atel.estado === 'cerrada' && !vigTel ? [atel] : []).filter((x) => x.cierre);
+    anteriores.forEach((x, i) => add({ id: `telefonica-anterior-${i}`, etapa: '2. Auditoría telefónica', texto: `Auditoría telefónica anterior realizada por: ${nombrePor(x.cierre.por)}`, nombre: nombrePor(x.cierre.por), detalle: [`Origen: ${ORIGEN_TEL[x.cierre.origenAuditoria] || '—'}`, RESULTADO_TEL[x.cierre.resultado] || x.cierre.resultado, x.decision && x.decision.accion === 'repetir' ? `Nueva auditoría pedida por: ${nombrePor(x.decision.por)}` : ''].filter(Boolean).join(' · '), en: x.cierre.en, hash: x.cierre.hash || '', hashTipo: x.cierre.hash ? 'Cierre de la auditoría telefónica' : '', tono: 'gris' }));
+    if (telVieja && f.telefonica && !f.telefonica.hashCierre) add({ id: 'telefonica-anterior', etapa: '2. Auditoría telefónica', texto: `Auditoría telefónica anterior realizada por: ${nombrePor(f.telefonica.auditora)}`, nombre: nombrePor(f.telefonica.auditora), detalle: RESULTADO_TEL[f.telefonica.resultado] || f.telefonica.resultado || '', en: f.telefonica.en || f.telefonica.fecha, tono: 'gris' });
     if (!m.llamada) add({ id: 'telefonica', etapa: '2. Auditoría telefónica', texto: `${m.corto}: no lleva auditoría telefónica`, ordenEn: desdeE1 });
-    else if (tel && tel.origen === 'broker') add({ id: 'telefonica', etapa: '2. Auditoría telefónica', texto: `Videollamada aportada por el broker (${nombrePor(tel.aportadaPor) || nombrePor(f.broker)})`, nombre: nombrePor(tel.auditora), detalle: `Auditada por: ${nombrePor(tel.auditora)} · ${RESULTADO_TEL[tel.resultado] || tel.resultado}`, en: tel.en || tel.fecha, hash: tel.videoSha256 || '', hashTipo: 'Video', tono: tonoTel(tel) });
-    else if (tel) add({ id: 'telefonica', etapa: '2. Auditoría telefónica', texto: `Auditoría telefónica realizada por: ${nombrePor(tel.auditora)}`, nombre: nombrePor(tel.auditora), detalle: `${tel.medio === 'videollamada' ? 'Videollamada' : 'Llamada'} de la auditora · ${RESULTADO_TEL[tel.resultado] || tel.resultado}`, en: tel.en || tel.fecha, hash: tel.grabacionSha256 || '', hashTipo: 'Grabación', tono: tonoTel(tel) });
-    else if (abierta) add({ id: 'telefonica', etapa: '2. Auditoría telefónica', texto: 'Falta hacer la auditoría telefónica', pendiente: true });
+    else if (tel && tel.origen === 'broker') add(Object.assign({ id: 'telefonica', etapa: '2. Auditoría telefónica', texto: `Videollamada aportada por el broker (${nombrePor(tel.aportadaPor) || nombrePor(f.broker)})`, nombre: nombrePor(tel.auditora), detalle: `Auditada por: ${nombrePor(tel.auditora)} · ${detalleTel(tel)}`, en: tel.en || tel.fecha, tono: tonoTel(tel) }, hashTel(tel, tel.videoSha256, 'Video')));
+    else if (tel) add(Object.assign({ id: 'telefonica', etapa: '2. Auditoría telefónica', texto: `Auditoría telefónica realizada por: ${nombrePor(tel.auditora)}`, nombre: nombrePor(tel.auditora), detalle: `${tel.medio === 'videollamada' ? 'Videollamada' : 'Llamada'} de la auditora · ${detalleTel(tel)}`, en: tel.en || tel.fecha, tono: tonoTel(tel) }, hashTel(tel, tel.grabacionSha256, 'Grabación')));
+    else if (abierta && vigTel && vigTel.estado === 'en_curso') add({ id: 'telefonica', etapa: '2. Auditoría telefónica', texto: 'Falta cerrar la auditoría telefónica', nombre: nombrePor(vigTel.iniciadaPor), detalle: [vigTel.iniciadaPor ? `En curso: ${nombrePor(vigTel.iniciadaPor)}` : 'En curso', `${(vigTel.intentos || []).length || vigTel.cantidadIntentos || 0} intento(s) de llamado`].join(' · '), pendiente: true });
+    else if (abierta) add({ id: 'telefonica', etapa: '2. Auditoría telefónica', texto: 'Falta hacer la auditoría telefónica', detalle: atel.pedidoNuevo ? `Nueva auditoría pedida por: ${nombrePor(atel.pedidoNuevo.por)}` : '', pendiente: true });
+    // Sobre la auditoría no conforme decide Auditoría comercial (seguir, nueva auditoría, observar o rechazar)
+    if (tel && vigTel && vigTel.cierre && vigTel.cierre.resultado === 'no_conforme') {
+      if (vigTel.decision) add({ id: 'telefonica-decision', etapa: '2. Auditoría telefónica', texto: `Decisión sobre la auditoría no conforme: ${vigTel.decision.accion === 'continuar' ? 'sigue' : 'nueva auditoría'}`, nombre: nombrePor(vigTel.decision.por), detalle: `Decidió: ${nombrePor(vigTel.decision.por)}`, en: vigTel.decision.en, tono: 'azul' });
+      else if (f.estado === 'auditoria_telefonica') add({ id: 'telefonica-decision', etapa: '2. Auditoría telefónica', texto: 'Falta decidir sobre la auditoría telefónica no conforme', detalle: 'Auditoría comercial: seguir, pedir una nueva auditoría, observar o rechazar', pendiente: true });
+    }
     // Videollamadas del broker que no fueron la validación (quedan como respaldo, con quién las subió)
     docsDe(f, 'consentimiento').filter((d) => !(tel && tel.origen === 'broker' && tel.videoId === d.id)).forEach((d) => add({ id: `video-${d.id}`, etapa: '2. Auditoría telefónica', texto: `Videollamada aportada por el broker (${d.subidoPor || nombrePor(f.broker)})`, nombre: d.subidoPor || nombrePor(f.broker), detalle: !m.llamada ? 'Respaldo: el plan no lleva auditoría telefónica.' : tel ? 'Respaldo: la validación fue la auditoría telefónica interna.' : 'Todavía no se auditó.', en: d.subidoEn, hash: d.sha256 || '', hashTipo: 'Video', tono: 'azul' }));
     // Contrato y DDJJ firmados por el afiliado (con la IP, el dispositivo y la hora en el hash)
@@ -1559,7 +1594,7 @@
     estadoDdjj, ddjjVigente, diferenciasDdjj, limpiarDdjj, cruceDni, fechaLeida, lecturasDe, recalcular,
     obraSocialDe, problemaObraSocial, MODALIDADES_PAGO, AVISO_SIN_CUOTA, NOTA_PAGO_SEGURO, pagaCuota, modalidadPagoPorId, modalidadPagoDe, limpiarModalidadPago, textoModalidadPago, PASOS_ADHESION, adhesionPago, mensajeEnlacePago, enviarEnlacePago, registrarAdhesion,
     APORTE_MINIMO_PMO, APORTE_MINIMO_PISO, MODALIDADES_PMO, esPmo, ROLES_APORTE_MINIMO, ajustaAporteMinimo, aporteMinimoPmo, nombrePmo, problemaAporteMinimo, leerPesos, validarAporteMinimo, fijarAporteMinimo,
-    problemasEnvio, validarEnvio, ETAPAS, etapaDe, queFalta, faltaSubir, minuscula, checklistIngreso, GUION_TELEFONICA, canalesTexto, patologiasDeclaradas, preDictamen, DOC_VERSION, documentoFicha, hashFicha, textoFirma, hashEslabon, hashEvidencia, firmasDe, eslabon, verificarCadena,
+    problemasEnvio, validarEnvio, ETAPAS, etapaDe, telefonicaVigente, queFalta, faltaSubir, minuscula, checklistIngreso, GUION_TELEFONICA, canalesTexto, patologiasDeclaradas, preDictamen, DOC_VERSION, documentoFicha, hashFicha, textoFirma, hashEslabon, hashEvidencia, firmasDe, eslabon, verificarCadena,
     trazabilidad, afiliadoDesde, comisionDe, pesos
   };
 });

@@ -33,6 +33,12 @@
    · Medio de pago (solo Génesis): el broker indica la modalidad, nunca datos de
      tarjeta ni CBU. Con la Ficha Aprobada, Administración envía el enlace seguro
      (simulado hasta conectar la pasarela de pago) y registra la adhesión.
+   · Auditoría telefónica (js/core/telefonica.js): la auditora (rol propio) ve solo su
+     bandeja; carga el cuestionario de la empresa (Sí / No / Verificado), los intentos
+     de llamado y la grabación (no se borra) o revisa la videollamada del broker. El
+     informe de análisis IA es orientativo: lo ven Auditoría comercial, el Médico
+     Auditor y Dirección; el broker, nunca. Al cerrar queda el hash. La fórmula y los
+     parámetros del análisis los edita solo Dirección (versionados).
    · Aprobación: evento «ficha.aprobada» → padrón, credenciales y comisiones.
    · SLA: revisa cada 10 minutos las Fichas demoradas.
    Rutas: ver docs/modulo-comercial.md.
@@ -43,6 +49,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const V = require('../js/core/ventas.js');
+const TEL = require('../js/core/telefonica.js');
 const R = require('../js/core/rnas.js');
 const modelo = require('../js/core/modelo.js');
 const medios = require('../js/core/medios.js');
@@ -146,8 +153,14 @@ function crearFichas(o) {
   const esMedico = (u) => modelo.firmaMedica(u.rol);
   const esAdminPrincipal = (u) => modelo.firmaOverride(u.rol);
   const propia = (u, f) => !!(f.broker && f.broker.id === u.id);
-  /** Aislamiento: el broker solo ve sus Fichas; el resto del equipo comercial e interno, todas. */
-  const verFicha = (u, f) => f && (esBroker(u) ? propia(u, f) : veVentas(u));
+  /** Auditoría telefónica: rol propio, con pantalla exclusiva (solo su bandeja). */
+  const esTelefonica = (u) => !!rol(u).telefonica;
+  /** La entrevista la hacen las auditoras telefónicas, y también Auditoría comercial y Dirección. */
+  const auditaTelefonica = (u) => esTelefonica(u) || audita(u);
+  /** Aislamiento: el broker solo ve sus Fichas; la auditora telefónica, las de su bandeja; el resto del equipo comercial e interno, todas. */
+  const verFicha = (u, f) => f && (esBroker(u) ? propia(u, f) : esTelefonica(u) ? modelo.visibleTelefonica(f, u) : veVentas(u));
+  /** La Ficha tal como la recibe cada rol: el informe de la IA y las notas de la auditora telefónica, nunca el broker ni Comercial. */
+  const vistaPara = (u, f) => (esBroker(u) ? modelo.fichaParaBroker(f, u) : esTelefonica(u) ? modelo.fichaParaTelefonica(f) : modelo.veInformeTelefonico(u.rol) ? modelo.sinSecretosFicha(f) : modelo.telefonicaResumida(modelo.sinSecretosFicha(f)));
   const yo = (u) => ({ id: u.id, nombre: u.nombre || u.usuario, usuario: u.usuario });
   const quien = (u) => (u ? { id: u.id, nombre: u.nombre || u.usuario, rol: u.rol } : null);
   const afiliado = (f) => ({ id: null, nombre: `${f.titular.nombre} ${f.titular.apellido}`, rol: 'afiliado' });
@@ -748,6 +761,32 @@ function crearFichas(o) {
     if (m.activo !== false) Object.assign(m, { activo: false, desactivadoEn: ahora(), desactivadoPor: 'sistema', nota: 'La Clave Fiscal se pide en «4. Cierre y emisión de QR»: si no sirve, Administración la vuelve a pedir.' });
     o.guardar();
   })();
+  /**
+   * Informe de análisis de la auditoría telefónica (orientativo: nunca aprueba ni rechaza). Con IA, Claude cruza la
+   * transcripción, la DDJJ y lo que marcó la auditora con los parámetros de la empresa; sin IA (o si no responde),
+   * las reglas de la empresa, y el informe lo dice en la cabecera.
+   */
+  async function analizarTelefonica(f, u) {
+    const e = TEL.entradasAnalisis(o.db(), f);
+    const d = o.agente && typeof o.agente.disponible === 'function' ? o.agente.disponible() : { disponible: false, motivo: 'La IA no está configurada en el servidor.' };
+    const porReglas = (motivo) => TEL.normalizarInforme(TEL.analisisPorReglas(e), e, { fuente: 'reglas', motivoSinIA: motivo, ahora: ahora(), por: quien(u) });
+    if (!d.disponible) return porReglas(d.motivo || 'La IA no está configurada en el servidor.');
+    try {
+      const raw = await o.agente.extraerJson({ texto: TEL.instruccionesIA(e), esquema: TEL.ESQUEMA_INFORME, maxTokens: 8000, esfuerzo: process.env.SALUD_TELEFONICA_ESFUERZO || 'medium' });
+      return TEL.normalizarInforme(raw, e, { fuente: 'ia', modelo: d.modelo || '', ahora: ahora(), por: quien(u) });
+    } catch (x) {
+      return porReglas(`La IA no respondió (${String((x && x.message) || x).slice(0, 160)}): se aplicaron las reglas de la empresa.`);
+    }
+  }
+  const sinSimular = (b) => (b && b.transcripcionFuente === 'simulada' ? Object.assign({}, b, { transcripcionFuente: 'pegada' }) : b);
+  /** Empieza la auditoría (si no estaba empezada) y lo deja en el historial interno. */
+  function iniciarTelefonica(f, user) {
+    if (TEL.vigente(f)) return TEL.vigente(f);
+    const r = TEL.iniciar(o.db(), f, quien(user), { ahora: ahora() });
+    evento(f, user, 'Auditoría telefónica iniciada', `Fórmula de preguntas versión ${r.formula.version}`, true);
+    return r;
+  }
+
   async function rutasMotivos(req, res, ruta, user) {
     if (esBroker(user)) throw err(403, 'Sin acceso.');
     if (req.method === 'GET' && ruta === 'fichas/motivos') return json(res, 200, { motivos: V.motivos(o.db(), null, { todos: true }), override: V.MOTIVOS_OVERRIDE });
@@ -784,6 +823,27 @@ function crearFichas(o) {
   async function rutas(req, res, url, ruta, user, base) {
     if (!veVentas(user)) throw err(403, 'Tu rol no tiene acceso al Módulo Comercial.');
     const metodo = req.method;
+    // Auditoría telefónica: su bandeja y nada más (ni eventos, ni SLA, ni motivos, ni lista negra, ni carga de Fichas)
+    if (esTelefonica(user)) {
+      const mT = ruta.match(/^fichas\/([\w-]+)(?:\/(.+))?$/);
+      const libre = ruta === 'fichas/telefonica/config' || (mT && !['motivos', 'aporte-minimo', 'sla', 'verificar', 'previos', 'telefonica'].includes(mT[1]) && (!mT[2] || ['tel-guardar', 'tel-intento', 'tel-analisis', 'telefonica', 'documentos'].includes(mT[2]) || /^documentos\/[\w-]+$/.test(mT[2])));
+      if (!libre) throw err(403, 'Tu rol ve solo la bandeja de la auditoría telefónica.');
+    }
+    // Fórmula de preguntas y parámetros del análisis con IA: los ven las auditoras; los edita solo Dirección (versionados)
+    if (ruta === 'fichas/telefonica/config') {
+      if (!modelo.veInformeTelefonico(user.rol)) throw err(403, 'La fórmula de la auditoría telefónica es del equipo de Auditoría.');
+      const c = TEL.config(o.db());
+      const paraRol = () => (user.rol === 'admin' ? TEL.config(o.db()) : Object.assign({}, TEL.config(o.db()), { parametros: [], parametrosOcultos: true, versiones: [] }));
+      if (metodo === 'GET') return json(res, 200, { config: paraRol() });
+      if (metodo !== 'PUT') throw err(405, 'Método no permitido.');
+      if (user.rol !== 'admin') throw err(403, 'La fórmula de preguntas y los parámetros del análisis los edita solo Dirección y administración.');
+      const b = (await readJsonBody(req, 256 * 1024)) || {};
+      const r = TEL.guardarConfig(o.db(), b, quien(user), { ahora: ahora(), nuevoId: o.uid });
+      if (r.formula && !r.formula.sinCambios) o.registrar(user, 'cambio de la fórmula de la auditoría telefónica', { coleccion: 'config', id: 'auditoriaTelefonica', registro: `versión ${c.version} → ${r.formula.version}` });
+      if (r.parametros && r.parametros.ok) o.registrar(user, 'cambio de los parámetros del análisis con IA de la auditoría telefónica', { coleccion: 'config', id: 'auditoriaTelefonica', registro: 'parámetros y franja horaria' });
+      if (!r.sinCambios) o.guardar();
+      return json(res, 200, { config: paraRol(), resultado: r });
+    }
     // Eventos y webhooks
     if (ruta === 'eventos' && metodo === 'GET') { if (esBroker(user)) throw err(403, 'Sin acceso.'); return json(res, 200, { eventos: L('eventos').slice(-200).reverse() }); }
     const mEv = ruta.match(/^eventos\/([\w-]+)\/reintentar$/);
@@ -859,8 +919,8 @@ function crearFichas(o) {
     const f = ficha(m[1]);
     if (!verFicha(user, f)) throw err(404, 'No existe esa Ficha.');
     const accion = m[2] || '';
-    const vista = () => (esBroker(user) ? modelo.fichaParaBroker(f, user) : interna(f));
-    const cuerpo = () => readJsonBody(req, 64 * 1024);
+    const vista = () => vistaPara(user, f);
+    const cuerpo = (n = 64 * 1024) => readJsonBody(req, n);
 
     // Edición del broker: en carga, todo; observada, solo lo que habilitó la administrativa (el plan, nunca)
     if (!accion && metodo === 'PUT') {
@@ -891,7 +951,7 @@ function crearFichas(o) {
       o.guardar();
       return json(res, 200, { ficha: vista() });
     }
-    if (!accion && metodo === 'GET') return json(res, 200, { ficha: vista(), cotizacion: V.cotizar(o.db(), f), stepper: V.stepper(f), sla: esBroker(user) ? null : V.sla(f, { db: o.db() }), trazabilidad: esBroker(user) ? null : V.trazabilidad(o.db(), f) });
+    if (!accion && metodo === 'GET') return json(res, 200, { ficha: vista(), cotizacion: V.cotizar(o.db(), f), stepper: V.stepper(f), sla: esBroker(user) || esTelefonica(user) ? null : V.sla(f, { db: o.db() }), trazabilidad: esBroker(user) || esTelefonica(user) ? null : V.trazabilidad(o.db(), f) });
 
     // Documentos
     if (accion === 'documentos' && metodo === 'POST') {
@@ -903,8 +963,13 @@ function crearFichas(o) {
         if (!propia(user, f)) throw err(403, 'No es tu Ficha.');
         if (interno) throw err(403, 'Ese documento lo sube Auditoría.');
         if (!V.brokerPuedeSubir(f, tipo)) throw err(409, !V.subeBroker(f, tipo) ? 'Ese documento no corresponde a esta Ficha.' : (V.ESTADOS[f.estado] || {}).final ? 'La Ficha ya está cerrada.' : V.SIN_DOC_HABILITADO);
-      } else if (!audita(user)) throw err(403, 'Solo Auditoría y Administración agregan documentos a una Ficha enviada.');
-      else if (tipo === 'qr_arca') {
+      } else if (esTelefonica(user) && tipo !== 'grabacion_auditoria') throw err(403, 'Desde la auditoría telefónica se carga solo el audio de la llamada.');
+      else if (!auditaTelefonica(user)) throw err(403, 'Solo Auditoría y Administración agregan documentos a una Ficha enviada.');
+      else if (tipo === 'grabacion_auditoria' && (esTelefonica(user) || f.estado === 'auditoria_telefonica')) {
+        exigir(f, ['auditoria_telefonica'], 'El audio de la llamada se carga en «2. Auditoría telefónica / Contratos».');
+        if (!TEL.corresponde(f)) throw err(409, 'Este plan no lleva auditoría telefónica.');
+        if (TEL.estadoDe(f) === 'cerrada') throw err(409, 'La auditoría telefónica ya se cerró: su grabación quedó en el legajo.');
+      } else if (tipo === 'qr_arca') {
         exigir(f, ['traspaso'], 'El QR de ARCA se carga en «4. Cierre y emisión de QR», después de la aprobación médica.');
         const ea = V.estadoArca(f);
         if (ea !== 'cargada') throw err(409, ea === 'solicitada' ? 'El broker todavía no cargó la Clave Fiscal ni informó la autogestión.' : 'Primero pedile la Clave Fiscal al broker: «Solicitar Clave Fiscal».');
@@ -923,6 +988,8 @@ function crearFichas(o) {
       if (UNICOS.includes(tipo)) reemplazar(f, tipo, d);
       sellarArchivo(d);
       evento(f, user, 'Documento subido', `${T.nombre}: ${d.nombre}`, !!interno);
+      // El audio de la llamada pasa a ser la grabación de la auditoría telefónica en curso (y no se puede borrar)
+      if (tipo === 'grabacion_auditoria' && f.estado === 'auditoria_telefonica' && TEL.corresponde(f)) { iniciarTelefonica(f, user); TEL.vincularGrabacion(f, d, quien(user), { ahora: ahora() }); }
       encolar(f, d);
       recalcular(f);
       const qr = tipo === 'qr_arca' ? await enviarQr(f, user, d, base) : null;
@@ -933,6 +1000,8 @@ function crearFichas(o) {
     if (md) {
       const d = (f.documentos || []).find((x) => x.id === md[1] && !x.eliminado);
       if (!d || (esBroker(user) && (d.interno || /^evidencia/.test(d.tipo)))) throw err(404, 'Documento no encontrado.');
+      // La auditora telefónica abre solo la videollamada del broker, la grabación y la DDJJ en papel
+      if (esTelefonica(user) && !['consentimiento', 'grabacion_auditoria', 'ddjj'].includes(d.tipo)) throw err(404, 'Documento no encontrado.');
       if (metodo === 'GET') { o.registrar(user, 'descarga de documento de Ficha', { coleccion: 'fichas', id: f.id, registro: `${f.numero} · ${d.nombre}` }); return enviarArchivo(res, d, !!url.searchParams.get('descargar')); }
       if (metodo === 'DELETE') {
         // Legajo inmutable: grabaciones, contratos, DDJJ, QR y evidencia no se borran (ni Dirección)
@@ -1014,7 +1083,57 @@ function crearFichas(o) {
     }
     if (accion === 'verificar' && metodo === 'GET') { if (esBroker(user)) throw err(403, 'Sin acceso.'); return json(res, 200, verificar(f)); }
     if (esBroker(user)) throw err(403, 'Esta acción es interna.');
-    const b = await cuerpo();
+    const TEL_ACCIONES = ['tel-guardar', 'tel-intento', 'tel-analisis', 'telefonica'];
+    if (esTelefonica(user) && !TEL_ACCIONES.includes(accion)) throw err(403, 'Tu rol ve solo la bandeja de la auditoría telefónica.');
+    if (TEL_ACCIONES.includes(accion) && !auditaTelefonica(user)) throw err(403, 'La auditoría telefónica la hacen las auditoras telefónicas y Auditoría.');
+    const b = await cuerpo(accion === 'tel-guardar' || accion === 'telefonica' ? 200 * 1024 : 64 * 1024);
+
+    // Auditoría telefónica, en vivo: respuestas, aclaraciones, comentarios, origen y transcripción (se guarda sola)
+    if (accion === 'tel-guardar') {
+      exigir(f, ['auditoria_telefonica']);
+      if (o.limitado(`tel-guardar:${user.id}`, 2000, 3600e3)) throw err(429, 'Demasiados guardados seguidos. Probá en un rato.');
+      iniciarTelefonica(f, user);
+      TEL.guardarAvance(f, sinSimular(b), quien(user), { ahora: ahora() });
+      o.guardar();
+      return json(res, 200, { ficha: vista(), desactualizado: TEL.desactualizado(o.db(), f) });
+    }
+    // Enchufe 2: cada intento de llamado (fecha y hora del servidor, canal, resultado y preaviso por WhatsApp)
+    if (accion === 'tel-intento') {
+      exigir(f, ['auditoria_telefonica']);
+      if (o.limitado(`tel-intento:${user.id}`, 300, 3600e3)) throw err(429, 'Registraste muchos intentos seguidos.');
+      iniciarTelefonica(f, user);
+      const i = TEL.registrarIntento(o.db(), f, b, quien(user), { ahora: ahora() });
+      const res0 = (TEL.RESULTADOS_INTENTO.find((x) => x.id === i.resultado) || {}).nombre || i.resultado;
+      evento(f, user, 'Intento de llamado', `${i.numero}.º intento · ${res0}${i.preaviso === 'enviado' ? ' · preaviso por WhatsApp' : ''}${i.reprogramadoPara ? ` · reprogramado para el ${fechaHoraAR(i.reprogramadoPara)}` : ''}${i.fueraDeFranja ? ' · fuera de la franja' : ''}`, true);
+      o.guardar();
+      return json(res, 200, { intento: i, ficha: vista() });
+    }
+    // Informe de análisis IA (orientativo): cruza el audio (su transcripción), la DDJJ y lo que marcó la auditora
+    if (accion === 'tel-analisis') {
+      exigir(f, ['auditoria_telefonica']);
+      const r = TEL.vigente(f);
+      if (!r || r.estado !== 'en_curso') throw err(409, r ? 'La auditoría telefónica ya se cerró: el informe quedó en el legajo.' : 'Primero empezá la auditoría.');
+      if (o.limitado(`tel-analisis:${user.id}`, 30, 3600e3)) throw err(429, 'Pediste muchos análisis seguidos. Probá en un rato.');
+      const inf = await analizarTelefonica(f, user);
+      TEL.guardarInforme(f, inf);
+      evento(f, user, 'Informe orientativo de la auditoría telefónica', `${TEL.SEMAFORO[inf.semaforo].nombre} · ${inf.fuente === 'ia' ? 'con IA' : 'sin IA (reglas de la empresa)'}`, true);
+      o.guardar();
+      return json(res, 200, { informe: inf, ficha: vista() });
+    }
+    // Sobre una auditoría no conforme decide Auditoría comercial: seguir (con el motivo) o pedir una nueva
+    if (accion === 'tel-decidir') {
+      if (!audita(user)) throw err(403, 'Sobre una auditoría telefónica no conforme decide Auditoría comercial o Dirección.');
+      const d = TEL.decidir(f, b, quien(user), { ahora: ahora() });
+      let firma = null;
+      if (d.accion === 'continuar') {
+        mover(f, V.siguiente(f), user, 'Auditoría telefónica no conforme: Auditoría comercial decidió seguir');
+        evento(f, user, 'Decisión sobre la auditoría telefónica', `Sigue: ${d.motivo}`, true);
+        firma = await contratoAutomatico(f, base);
+      } else evento(f, user, 'Decisión sobre la auditoría telefónica', `Nueva auditoría pedida: ${d.motivo}`, true);
+      o.registrar(user, 'decisión sobre la auditoría telefónica no conforme', { coleccion: 'fichas', id: f.id, registro: `${f.numero} · ${d.accion === 'continuar' ? 'sigue' : 'nueva auditoría'}` });
+      o.guardar();
+      return json(res, 200, { ficha: vista(), decision: d, firma });
+    }
 
     if (accion === 'tomar') {
       if (!audita(user)) throw err(403, 'Solo Auditoría toma Fichas.');
@@ -1085,35 +1204,33 @@ function crearFichas(o) {
       o.guardar();
       return json(res, 200, { ficha: interna(f) });
     }
-    // Estado 2: validación telefónica (Plan Único, Híbrido y PMO). La hace una auditora: llamada propia
-    // grabada, o la videollamada que aportó el broker (queda «Videollamada aportada por el broker» y quién la auditó)
+    // Estado 2: cierre de la auditoría telefónica (Plan Único, Híbrido y PMO). La hace una auditora: llamada propia
+    // grabada, o la videollamada que aportó el broker («Videollamada aportada por el broker» y quién la auditó).
+    // Queda «Auditoría telefónica realizada por …», el origen, la fecha y hora y el hash; el informe IA va adjunto.
+    // Conforme: sigue sola. No conforme: queda en la etapa y decide Auditoría comercial (seguir, nueva auditoría,
+    // observar o rechazar)
     if (accion === 'telefonica') {
-      if (!audita(user)) throw err(403, 'La auditoría telefónica es de Auditoría.');
       exigir(f, ['auditoria_telefonica']);
-      const ck = b.checklist || {};
-      const PREG = V.GUION_TELEFONICA.map((x) => x[0]);
-      if (b.resultado === 'conforme' && !PREG.every((k) => ck[k] === true)) throw err(400, 'Para que sea conforme, tienen que estar todos los puntos del guion confirmados.');
-      let origen;
-      if (b.origen === 'broker') {
-        const v = (f.documentos || []).find((d) => d.id === b.videoId && d.tipo === 'consentimiento' && V.vigente(d));
-        if (!v) throw err(400, 'Elegí la videollamada que aportó el broker.');
-        origen = { origen: 'broker', medio: 'videollamada', videoId: v.id, videoSha256: v.sha256, aportadaPor: { id: v.subidoPorId || (f.broker || {}).id || null, nombre: v.subidoPor || (f.broker || {}).nombre || '' } };
-      } else {
-        const g = (f.documentos || []).find((d) => d.id === b.grabacionId && d.tipo === 'grabacion_auditoria' && !d.eliminado);
-        if (!g) throw err(400, 'Subí la grabación de la llamada o videollamada.');
-        origen = { origen: 'interna', medio: b.medio === 'videollamada' ? 'videollamada' : 'telefono', grabacionId: g.id, grabacionSha256: g.sha256 };
+      const r0 = TEL.vigente(f);
+      if (!r0 || r0.estado !== 'en_curso') throw err(409, r0 ? 'La auditoría telefónica ya se cerró.' : 'Primero completá la auditoría en la pantalla de la auditora.');
+      if (b.avance && typeof b.avance === 'object') TEL.guardarAvance(f, sinSimular(b.avance), quien(user), { ahora: ahora() });
+      const pr = TEL.problemasCierre(f, b.resultado);
+      if (pr.length) throw err(400, pr[0], { problemas: pr });
+      // El informe orientativo va siempre adjunto al legajo: si falta o quedó viejo, se genera ahora
+      if (!r0.informeIA || TEL.desactualizado(o.db(), f)) {
+        const inf = await analizarTelefonica(f, user);
+        TEL.guardarInforme(f, inf);
+        evento(f, user, 'Informe orientativo de la auditoría telefónica', `${TEL.SEMAFORO[inf.semaforo].nombre} · ${inf.fuente === 'ia' ? 'con IA' : 'sin IA (reglas de la empresa)'}`, true);
       }
-      f.telefonica = Object.assign(origen, { fecha: /^\d{4}-\d{2}-\d{2}/.test(b.fecha || '') ? b.fecha : ahora(), duracionSeg: Number(b.duracionSeg) || null, checklist: PREG.reduce((a2, k) => Object.assign(a2, { [k]: ck[k] === true }), {}), resultado: b.resultado === 'conforme' ? 'conforme' : 'no_conforme', notas: String(b.notas || '').slice(0, 1500), auditora: yo(user), en: ahora() });
+      const c = TEL.cerrar(f, { resultado: b.resultado }, quien(user), { ahora: ahora() });
+      const broker = c.origenAuditoria === 'videollamada_broker';
       let firma = null;
-      if (f.telefonica.resultado === 'conforme') mover(f, V.siguiente(f), user, origen.origen === 'broker' ? 'Videollamada del broker auditada: conforme' : 'Auditoría telefónica conforme');
-      else {
-        avisar(V.observar(o.db(), f, quien(user), { motivo: V.motivoPorCodigo(o.db(), 'telefonica_no_conforme'), comentario: b.comentarioBroker || '', permisos: b.permisos }));
-        evento(f, user, 'Correcciones habilitadas', V.textoCorrecciones(f));
-      }
-      evento(f, user, 'Auditoría telefónica', `${origen.origen === 'broker' ? `Videollamada aportada por el broker (${origen.aportadaPor.nombre})` : 'Llamada de la auditora'} · ${f.telefonica.resultado === 'conforme' ? `conforme · pasa a ${V.ESTADOS[f.estado].nombre}` : 'no conforme'}`, true);
-      if (f.telefonica.resultado === 'conforme') firma = await contratoAutomatico(f, base);
+      if (c.resultado === 'conforme') mover(f, V.siguiente(f), user, broker ? 'Videollamada del broker auditada: conforme' : 'Auditoría telefónica conforme');
+      evento(f, user, 'Auditoría telefónica', `${broker ? `Videollamada aportada por el broker (${f.telefonica.aportadaPor.nombre})` : 'Llamada de la auditora'} · ${c.resultado === 'conforme' ? `conforme · pasa a ${V.ESTADOS[f.estado].nombre}` : 'no conforme · decide Auditoría comercial'} · hash ${c.hash.slice(0, 12)}…`, true);
+      o.registrar(user, 'cierre de la auditoría telefónica', { coleccion: 'fichas', id: f.id, registro: `${f.numero} · ${TEL.RESULTADOS_CIERRE[c.resultado]} · ${c.hash}` });
+      if (c.resultado === 'conforme') firma = await contratoAutomatico(f, base);
       o.guardar();
-      return json(res, 200, { ficha: interna(f), firma });
+      return json(res, 200, { ficha: vista(), cierre: c, firma });
     }
     // Estado 2: contrato + DDJJ al afiliado (Híbrido, Directo y PMO). Salen solos; esto los reenvía
     if (accion === 'enviar-firma') { if (!audita(user)) throw err(403, 'Solo Auditoría envía el contrato y la DDJJ.'); return json(res, 200, await enviarAFirma(f, user, base)); }

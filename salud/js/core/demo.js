@@ -7,16 +7,16 @@
    semilla → mismos datos). Todos los nombres son inventados.
    ========================================================================== */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./modelo.js'), require('./calculos.js'), require('./prestacional.js'), require('./credenciales.js'), require('./firmas.js'), require('./juridico.js'), require('./voz.js'), require('./atencion.js'), require('./ventas.js'), require('./normativa.js'), require('./rnas.js'), require('./padron.js'), require('./credenciales-alta.js'));
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./modelo.js'), require('./calculos.js'), require('./prestacional.js'), require('./credenciales.js'), require('./firmas.js'), require('./juridico.js'), require('./voz.js'), require('./atencion.js'), require('./ventas.js'), require('./normativa.js'), require('./rnas.js'), require('./padron.js'), require('./credenciales-alta.js'), require('./telefonica.js'));
   else {
     root.SALUD = root.SALUD || {};
-    root.SALUD.demo = factory(root.SALUD.modelo, root.SALUD.calculos, root.SALUD.prestacional, root.SALUD.credenciales, root.SALUD.firmas, root.SALUD.juridico, root.SALUD.voz, root.SALUD.atencion, root.SALUD.ventas, root.SALUD.normativa, root.SALUD.rnas, root.SALUD.padron, root.SALUD.credAlta);
+    root.SALUD.demo = factory(root.SALUD.modelo, root.SALUD.calculos, root.SALUD.prestacional, root.SALUD.credenciales, root.SALUD.firmas, root.SALUD.juridico, root.SALUD.voz, root.SALUD.atencion, root.SALUD.ventas, root.SALUD.normativa, root.SALUD.rnas, root.SALUD.padron, root.SALUD.credAlta, root.SALUD.telefonica);
   }
-})(typeof self !== 'undefined' ? self : this, function (modelo, calc, prest, cred, firmas, juridico, voz, atencion, ventas, normativa, rnas, padron, credAlta) {
+})(typeof self !== 'undefined' ? self : this, function (modelo, calc, prest, cred, firmas, juridico, voz, atencion, ventas, normativa, rnas, padron, credAlta, tel) {
   'use strict';
 
   /** Versión de los datos de ejemplo: si cambia, la demostración regenera los guardados en el navegador. */
-  const VERSION = 16; // 2: legajos, vacaciones, legales y prestacional · 3: credenciales digitales · 4: firmas de la Dirección médica · 5: expedientes y buzón de Legales · 6: asistente telefónico, autorizaciones y telemedicina · 7: Ventas y Auditoría de Fichas · 8: Clave Fiscal al final, domicilio completo y trazabilidad por nombre · 9: Celius y MyC (antes Celsius y MIC) · 10: código de plan MyC-PMO · 11: correcciones que habilita Auditoría al observar y aporte mínimo PMO · 12: etapas con nombre claro, broker y auditora con nombre y apellido · 13: obra social del padrón RNAS y modalidad de pago de la cuota · 14: importaciones de altas y bajas del padrón ARCA/SSS · 15: altas de credenciales por plan, provisorias de 15 días, robot de avisos y tilde manual · 16: pedidos de autorización de familiares con la credencial suspendida o provisoria
+  const VERSION = 17; // 2: legajos, vacaciones, legales y prestacional · 3: credenciales digitales · 4: firmas de la Dirección médica · 5: expedientes y buzón de Legales · 6: asistente telefónico, autorizaciones y telemedicina · 7: Ventas y Auditoría de Fichas · 8: Clave Fiscal al final, domicilio completo y trazabilidad por nombre · 9: Celius y MyC (antes Celsius y MIC) · 10: código de plan MyC-PMO · 11: correcciones que habilita Auditoría al observar y aporte mínimo PMO · 12: etapas con nombre claro, broker y auditora con nombre y apellido · 13: obra social del padrón RNAS y modalidad de pago de la cuota · 14: importaciones de altas y bajas del padrón ARCA/SSS · 15: altas de credenciales por plan, provisorias de 15 días, robot de avisos y tilde manual · 16: pedidos de autorización de familiares con la credencial suspendida o provisoria · 17: auditoría telefónica con rol propio, cuestionario de la empresa, intentos de llamado e informe orientativo
 
   const { fechas, r2 } = calc;
 
@@ -1081,20 +1081,101 @@
       paso(f, V.siguiente(f), AUD[f.turno], h, 'Documentación y aportes controlados');
       f.historial.push({ en: iso(h), por: AUD[f.turno].nombre, accion: 'Revisión administrativa aprobada', detalle: 'Documentación y aportes' });
     };
-    const telefonica = (f, h, { videoBroker = false } = {}) => {
-      const aud = { id: AUD[f.turno].id, nombre: AUD[f.turno].nombre };
-      const base = { fecha: iso(h), duracionSeg: 540, checklist: V.GUION_TELEFONICA.reduce((a, [k]) => Object.assign(a, { [k]: true }), {}), resultado: 'conforme', auditora: aud, en: iso(h) };
-      const v = videoBroker ? f.documentos.find((d) => d.tipo === 'consentimiento' && ventas.vigente(d)) : null;
-      if (v) {
-        f.telefonica = Object.assign(base, { origen: 'broker', medio: 'videollamada', videoId: v.id, videoSha256: v.sha256, aportadaPor: { id: f.broker.id, nombre: f.broker.nombre }, notas: 'Revisé la videollamada del broker: cumple todo el guion.' });
-        paso(f, V.siguiente(f), aud, h, 'Videollamada del broker auditada: conforme');
-        f.historial.push({ en: iso(h), por: aud.nombre, accion: 'Auditoría telefónica', detalle: `Videollamada aportada por el broker (${f.broker.nombre}) · conforme` });
-        return;
+    /* Auditoría telefónica (rol «Auditoría telefónica»), con el núcleo como en el panel: la fórmula de la empresa,
+       los intentos de llamado dentro de la franja, el audio de la llamada (o la videollamada del broker), lo que marca
+       la auditora, una transcripción de ejemplo, el informe orientativo y el cierre con hash. Marina Pereyra hace las
+       de los últimos días; Andrea Medina, las anteriores. */
+    const TEL_AUD = { reciente: { id: 'demo-telefonica', nombre: 'Marina Pereyra', rol: 'telefonica' }, anterior: { id: 'demo-tel-medina', nombre: 'Andrea Medina', rol: 'telefonica' } };
+    const FRANJA = tel.config(db).franja;
+    const isoMs = (ms) => new Date(ms).toISOString();
+    /** El último momento dentro de la franja para llamar entre `desde` y `hasta` (ISO); null si no hay ninguno. */
+    const enHorario = (hasta, desde) => { for (let t = Date.parse(hasta); t > Date.parse(desde); t -= 900000) if (tel.enFranja(isoMs(t), FRANJA)) return isoMs(t); return null; };
+    /** Un momento de la franja cerca de `objetivo`: el último antes (sin pasar `desde`) o, si no hay, el primero después (antes de `hasta`). */
+    const horario = (objetivo, desde, hasta) => {
+      const atras = enHorario(objetivo, desde);
+      if (atras) return atras;
+      const sig = tel.siguienteEnFranja(objetivo, FRANJA);
+      if (sig && Date.parse(sig) < Date.parse(hasta)) return sig;
+      return Date.parse(objetivo) > Date.parse(desde) ? objetivo : isoMs(Date.parse(desde) + 60000);
+    };
+    /** Día de Argentina (UTC−3) de un instante. */
+    const diaAR = (x) => new Date(Date.parse(x) - 3 * 3600000).toISOString().slice(0, 10);
+    /** El próximo día de la franja a esa hora, como lo carga la auditora al reprogramar («AAAA-MM-DDTHH:MM», hora de Argentina). */
+    const proximoEnFranja = (desde, hhmm) => { for (let k = 1; k <= 8; k += 1) { const x = `${fechas.sumarDias(diaAR(desde), k)}T${hhmm}`; if (tel.enFranja(tel.instanteAR(x), FRANJA)) return x; } return null; };
+    /** Lo que marca la auditora: las de control «Verificado»; las de salud, «Sí» con el detalle si alguien lo declaró, si no «No». */
+    const tildesTel = (f, r, cambios = {}, respondidas = Infinity) => {
+      const dj = V.ddjjVigente(f);
+      const corto = (k) => (V.PREGUNTAS_DDJJ.find((x) => x.id === k) || {}).corto || k;
+      return r.formula.preguntas.slice(0, respondidas).reduce((a, q) => {
+        let base = { valor: 'verificado', aclaracion: '' };
+        if (q.tipo === 'salud') {
+          const dec = V.personasDe(f).map((pp) => { const resp = (((dj.personas || {})[pp.clave]) || {}).respuestas || {}; const d = (q.ddjj || []).filter((k) => resp[k] && resp[k].si).map((k) => resp[k].detalle || corto(k)); return d.length ? `${pp.titular ? 'Titular' : pp.nombre}: ${d.join(', ')}` : ''; }).filter(Boolean);
+          base = dec.length ? { valor: 'si', aclaracion: dec.join(' · ').slice(0, 300) } : { valor: 'no', aclaracion: '' };
+        }
+        return Object.assign(a, { [q.id]: Object.assign(base, cambios[q.id] || {}) });
+      }, {});
+    };
+    const interno = (f, en, por, accion, detalle = '') => { (f.historialInterno = f.historialInterno || []).push({ en, por: por.nombre, porId: por.id, accion, detalle }); };
+    /**
+     * h: hace cuántas horas terminó. o: { videoBroker, auditora, intentos: [{ h, resultado, preaviso, nota, reprogramadoHora }],
+     * respondidas, tildes, comentarios, transcripcion: { conMencion, mencion, respuestas } o false, informe: 'reglas', false
+     * o un informe con el formato de la IA (ejemplo armado para la demostración), resultado: 'conforme', 'no_conforme'
+     * o null (queda en curso), duracionMin }.
+     */
+    const telefonica = (f, h, o = {}) => {
+      const aud = o.auditora || (h <= 230 ? TEL_AUD.reciente : TEL_AUD.anterior);
+      const entrada = ((f.transiciones || []).filter((t) => t.a === 'auditoria_telefonica').slice(-1)[0] || {}).en || iso(h + 3);
+      const fin = iso(h);
+      const resultado = o.resultado === undefined ? 'conforme' : o.resultado;
+      const video = o.videoBroker ? V.docsDe(f, 'consentimiento').slice(-1)[0] : null;
+      const dur = o.duracionMin || 8 + (n % 6);
+      // Intentos de llamado (la videollamada del broker no lleva): por defecto, uno solo y atendió, dentro de la franja
+      const pedidos = video ? [] : (o.intentos || [{ resultado: 'atendio', preaviso: 'enviado' }]);
+      const ultimo = isoMs(Date.parse(fin) - (dur + 6) * 60000);
+      // Si antes no hubo horario de la franja (un domingo, de noche), el llamado puede correrse hasta antes del paso siguiente
+      const tope = o.antesDe != null ? isoMs(Date.parse(iso(o.antesDe)) - (dur + 15) * 60000) : ultimo;
+      const objetivos = pedidos.map((x) => (x.h != null ? iso(x.h) : ultimo));
+      let previo = entrada;
+      const horas = objetivos.map((objetivo, k) => { previo = horario(objetivo, previo, k + 1 < objetivos.length ? objetivos[k + 1] : tope); return previo; });
+      const primero = horas.length ? Date.parse(horas[0]) : video ? Date.parse(horario(ultimo, entrada, tope)) : Date.parse(fin) - (dur + 14) * 60000;
+      const inicio = isoMs(Math.max(Date.parse(entrada) + 1000, primero - 4 * 60000));
+      const r = tel.iniciar(db, f, aud, { ahora: inicio });
+      interno(f, inicio, aud, 'Auditoría telefónica iniciada', `Fórmula de preguntas versión ${r.formula.version}`);
+      tel.guardarAvance(f, { origenAuditoria: video ? 'videollamada_broker' : 'auditora_humana', videoId: video ? video.id : null }, aud, { ahora: inicio });
+      pedidos.forEach((x, k) => {
+        const i = tel.registrarIntento(db, f, { canal: 'humana', resultado: x.resultado, preaviso: x.preaviso || 'no_enviado', nota: x.nota || '', reprogramadoPara: x.reprogramadoHora ? proximoEnFranja(horas[k], x.reprogramadoHora) : undefined }, aud, { ahora: horas[k] });
+        const res0 = (tel.RESULTADOS_INTENTO.find((y) => y.id === i.resultado) || {}).nombre;
+        interno(f, horas[k], aud, 'Intento de llamado', `${i.numero}.º intento · ${res0}${i.preaviso === 'enviado' ? ' · preaviso por WhatsApp' : ''}${i.reprogramadoPara ? ` · reprogramado para el ${fechas.fechaHora(i.reprogramadoPara)}` : ''}${i.fueraDeFranja ? ' · fuera de la franja' : ''}`);
+      });
+      // La llamada que atendió (o la revisión de la videollamada): de ahí salen el audio, la transcripción y el cierre
+      const k0 = pedidos.findIndex((x) => x.resultado === 'atendio');
+      const hablo = video ? horario(ultimo, entrada, tope) : k0 >= 0 ? horas[k0] : null;
+      if (!video && hablo && o.grabacion !== false) {
+        const g = doc(f, 'grabacion_auditoria', { subidoPor: aud.nombre, subidoPorId: aud.id, subidoEn: isoMs(Date.parse(hablo) + (dur + 1) * 60000), tamano: Math.round(dur * 0.96 * 1048576), mime: 'audio/mpeg' });
+        tel.vincularGrabacion(f, g, aud, { ahora: g.subidoEn });
       }
-      const g = doc(f, 'grabacion_auditoria', { subidoPor: aud.nombre, subidoPorId: aud.id, subidoEn: iso(h), tamano: 9 * 1048576 });
-      f.telefonica = Object.assign(base, { origen: 'interna', medio: 'telefono', notas: 'Confirmó todo el guion.', grabacionId: g.id, grabacionSha256: g.sha256 });
-      paso(f, V.siguiente(f), aud, h, 'Auditoría telefónica conforme');
-      f.historial.push({ en: iso(h), por: aud.nombre, accion: 'Auditoría telefónica', detalle: 'Llamada de la auditora · conforme' });
+      const despues = hablo ? isoMs(Date.parse(hablo) + (dur + 2) * 60000) : fin;
+      const avance = { respuestas: tildesTel(f, r, o.tildes, o.respondidas == null ? Infinity : o.respondidas) };
+      if (hablo || o.comentarios) avance.comentarios = o.comentarios != null ? o.comentarios : video ? 'Revisé la videollamada del broker: respondió todo con claridad.' : 'Atendió y respondió todo con claridad.';
+      if (hablo && o.transcripcion !== false) Object.assign(avance, { transcripcion: tel.transcripcionSimulada(f, r, o.transcripcion || {}), transcripcionFuente: 'simulada', duracionMin: dur });
+      if (!hablo && !o.respondidas) delete avance.respuestas;
+      tel.guardarAvance(f, avance, aud, { ahora: despues });
+      // Informe orientativo: en los datos de ejemplo lo arman las reglas de la empresa (sin IA). Uno viene con el
+      // formato del informe de la IA, marcado como ejemplo de la demostración
+      if (o.informe !== false && (o.informe || (resultado && hablo))) {
+        const e = tel.entradasAnalisis(db, f);
+        const inf = typeof o.informe === 'object'
+          ? Object.assign(tel.normalizarInforme(o.informe, e, { fuente: 'ia', modelo: 'Ejemplo de la demostración', ahora: despues, por: aud }), { ejemplo: true })
+          : tel.normalizarInforme(tel.analisisPorReglas(e), e, { fuente: 'reglas', ahora: despues, por: aud, motivoSinIA: 'Datos de ejemplo de la demostración: lo armaron las reglas de la empresa, sin IA.' });
+        tel.guardarInforme(f, inf);
+        interno(f, despues, aud, 'Informe orientativo de la auditoría telefónica', `${tel.SEMAFORO[inf.semaforo].nombre} · ${inf.fuente === 'ia' ? 'con IA (ejemplo de la demostración)' : 'sin IA (reglas de la empresa)'}`);
+      }
+      if (!resultado || !hablo) return r;
+      const cierre = isoMs(Date.parse(despues) + 60000);
+      const c = tel.cerrar(f, { resultado }, aud, { ahora: cierre });
+      if (resultado === 'conforme') V.transicion(f, V.siguiente(f), aud, { ahora: cierre, detalle: video ? 'Videollamada del broker auditada: conforme' : 'Auditoría telefónica conforme' });
+      interno(f, cierre, aud, 'Auditoría telefónica', `${video ? `Videollamada aportada por el broker (${f.broker.nombre})` : 'Llamada de la auditora'} · ${resultado === 'conforme' ? `conforme · pasa a ${V.ESTADOS[f.estado].nombre}` : 'no conforme · decide Auditoría comercial'} · hash ${c.hash.slice(0, 12)}…`);
+      return r;
     };
     /** DDJJ que firma el afiliado: la pre-auditoría del broker con sus cambios y el campo final obligatorio. */
     const ddjjAfiliado = (f, h, cambios = {}) => {
@@ -1181,6 +1262,37 @@
     const add = (f) => { if (!db.fichas.includes(f)) db.fichas.push(f); return f; };
     const B = BROKERS;
 
+    // Molina (10): en la llamada contó que su esposa toma levotiroxina, que no estaba en la DDJJ del broker (la agregó al firmar)
+    const MOLINA = {
+      duracionMin: 13,
+      transcripcion: { respuestas: { s_cronicas: 'Yo tengo diabetes tipo 2, desde hace años. Mi señora tiene hipotiroidismo.', s_medicacion: 'Yo tomo metformina, 850 por día. Y mi señora, Silvia, toma levotiroxina para la tiroides.', s_internaciones: 'No, ninguno de los dos.' } },
+      tildes: {
+        s_cronicas: { valor: 'si', aclaracion: 'Titular: diabetes tipo 2 · Cónyuge: hipotiroidismo (no figura en la DDJJ)' },
+        s_medicacion: { valor: 'si', aclaracion: 'Titular: metformina 850 mg · Cónyuge: levotiroxina (no figura en la DDJJ)' }
+      },
+      comentarios: 'La cónyuge, Silvia, toma levotiroxina por hipotiroidismo y no estaba en la DDJJ que cargó el broker. Le pedí que lo declare al firmar la DDJJ. El resto coincide.',
+      informe: {
+        semaforo: 'inconsistencias',
+        resumen: 'La llamada coincide con la DDJJ en la diabetes y la metformina del titular. La cónyuge, Silvia Molina, tiene hipotiroidismo y toma levotiroxina todos los días: eso no figura en la DDJJ que cargó el broker (la DDJJ en papel sí menciona hipotiroidismo).',
+        comparativo: [
+          { tema: 'Diabetes o metabólica', persona: 'Titular: Ricardo Molina', ddjj: 'Diabetes tipo 2', audio: 'Mencionó: «Yo tengo diabetes tipo 2, desde hace años»', estado: 'coincide' },
+          { tema: 'Medicación habitual', persona: 'Titular: Ricardo Molina', ddjj: 'Metformina 850 mg', audio: 'Mencionó: «Yo tomo metformina, 850 por día»', estado: 'coincide' },
+          { tema: 'Diabetes o metabólica', persona: 'Cónyuge: Silvia Molina', ddjj: 'No declara', audio: 'Mencionó: «Mi señora tiene hipotiroidismo»', estado: 'no_declarado' },
+          { tema: 'Medicación habitual', persona: 'Cónyuge: Silvia Molina', ddjj: 'No declara', audio: 'Mencionó: «Mi señora, Silvia, toma levotiroxina para la tiroides»', estado: 'no_declarado' },
+          { tema: 'Internaciones o cirugías', persona: 'Grupo familiar', ddjj: 'No declara', audio: 'Lo negó: «No, ninguno de los dos»', estado: 'coincide' }
+        ],
+        observaciones: [
+          { parametroId: 'p_no_declarado', detalle: 'La cónyuge toma levotiroxina todos los días por hipotiroidismo: es medicación crónica y no figura en la DDJJ del broker.', gravedad: 'alta' },
+          { parametroId: 'p_contradicciones', detalle: 'Para la cónyuge, la DDJJ dice «No» en enfermedades metabólicas y en medicación habitual, pero en la llamada se mencionaron las dos.', gravedad: 'alta' },
+          { parametroId: 'p_datos', detalle: 'El empleador y el grupo familiar que nombró coinciden con la Ficha.', gravedad: 'info' }
+        ],
+        fragmentos: [
+          { texto: 'Mi señora tiene hipotiroidismo.', motivo: 'No figura en la DDJJ' },
+          { texto: 'Y mi señora, Silvia, toma levotiroxina para la tiroides.', motivo: 'Medicación crónica no declarada' }
+        ]
+      }
+    };
+
     // 1. Borrador del broker de la demostración (le faltan documentos)
     add(nueva({ modalidad: 'hibrido', broker: B.demo, horas: 4, titular: P('Camila', 'Rossi', 38201456, 31), familiares: [hijo('Mateo', 'Rossi', 55012345, 4)], sinDocs: ['codem', 'sabana', 'cdil', 'cert_negativa', 'partida', 'consentimiento'] }));
     // 2. Observada con comentario: falta un documento de la cónyuge (la administrativa habilitó solo ese documento)
@@ -1196,25 +1308,25 @@
     // 7. Auditoría telefónica pendiente (Plan Único): el broker subió una videollamada de respaldo; la auditora elige cómo valida
     add((() => { const x = nueva({ modalidad: 'unico', broker: B.demo, horas: 50, titular: P('Valentina', 'Suárez', 39222111, 28), video: true }); enviar(x, 48); ingreso(x, 30); return x; })());
     // 8. MyC · Contrato PMO y DDJJ esperando la firma del afiliado (ya vio el enlace)
-    add((() => { const x = nueva({ unidad: 'myc', modalidad: 'pmo', broker: B.lucas, horas: 80, titular: P('Javier', 'Ramírez', 31555666, 41, 'M'), familiares: [conyuge('Paula', 'Ramírez', 32666777, 40), hijo('Sofía', 'Ramírez', 51234567, 11)] }); enviar(x, 78); ingreso(x, 60); telefonica(x, 40); x.firmaAfiliado = { estado: 'vista', enviadoEn: iso(30), vistaEn: iso(8), canales: ['whatsapp', 'email'], documentos: [], hashFicha: V.hashFicha(db, x), demo: true }; return x; })());
+    add((() => { const x = nueva({ unidad: 'myc', modalidad: 'pmo', broker: B.lucas, horas: 80, titular: P('Javier', 'Ramírez', 31555666, 41, 'M'), familiares: [conyuge('Paula', 'Ramírez', 32666777, 40), hijo('Sofía', 'Ramírez', 51234567, 11)] }); enviar(x, 78); ingreso(x, 70); telefonica(x, 40, { antesDe: 30 }); x.firmaAfiliado = { estado: 'vista', enviadoEn: iso(30), vistaEn: iso(8), canales: ['whatsapp', 'email'], documentos: [], hashFicha: V.hashFicha(db, x), demo: true }; return x; })());
     // 9. Auditoría Médica: falta el sello de la auditora (Directo: firmó el afiliado)
     add((() => { const x = nueva({ modalidad: 'directo', broker: B.vale, horas: 70, titular: P('Agustina', 'Herrera', 40111222, 26) }); enviar(x, 68); ingreso(x, 50); firmar(x, 'afiliado', 10); return x; })());
     // 10. Auditoría Médica: espera al Médico Auditor · diabetes declarada y la DDJJ en papel dice algo más (no admite «caso simple»)
-    add((() => { const x = nueva({ modalidad: 'hibrido', broker: B.demo, horas: 110, titular: P('Ricardo', 'Molina', 25444333, 58, 'M'), familiares: [conyuge('Silvia', 'Molina', 26555444, 56)], si: { titular: { metabolica: 'Diabetes tipo 2', medicacion: 'Metformina 850 mg' } }, ddjjPapel: ['Diabetes', 'Hipotiroidismo'] }); enviar(x, 108); ingreso(x, 90); telefonica(x, 70); ddjjAfiliado(x, 30, { fam1: { medicacion: 'Levotiroxina 50 mcg' } }); firmar(x, 'afiliado', 30); firmar(x, 'auditora', 12); return x; })());
+    add((() => { const x = nueva({ modalidad: 'hibrido', broker: B.demo, horas: 110, titular: P('Ricardo', 'Molina', 25444333, 58, 'M'), familiares: [conyuge('Silvia', 'Molina', 26555444, 56)], si: { titular: { metabolica: 'Diabetes tipo 2', medicacion: 'Metformina 850 mg' } }, ddjjPapel: ['Diabetes', 'Hipotiroidismo'] }); enviar(x, 108); ingreso(x, 90); telefonica(x, 70, Object.assign({ antesDe: 30 }, MOLINA)); ddjjAfiliado(x, 30, { fam1: { medicacion: 'Levotiroxina 50 mcg' } }); firmar(x, 'afiliado', 30); firmar(x, 'auditora', 12); return x; })());
     // 11. MyC · Auditoría Médica sin preexistencias: candidata al override (fuera de horario). La validación fue la videollamada que subió el broker
-    add((() => { const x = nueva({ unidad: 'myc', modalidad: 'pmo', broker: B.vale, horas: 40, titular: P('Sebastián', 'Luna', 34567123, 35, 'M'), video: true }); enviar(x, 39, 'tarde'); ingreso(x, 30); telefonica(x, 20, { videoBroker: true }); firmar(x, 'afiliado', 12); firmar(x, 'auditora', 6); return x; })());
+    add((() => { const x = nueva({ unidad: 'myc', modalidad: 'pmo', broker: B.vale, horas: 40, titular: P('Sebastián', 'Luna', 34567123, 35, 'M'), video: true }); enviar(x, 39, 'tarde'); ingreso(x, 34); telefonica(x, 20, { videoBroker: true, antesDe: 12 }); firmar(x, 'afiliado', 12); firmar(x, 'auditora', 6); return x; })());
     // 12. Estado 4 · Administración: falta pedir la Clave Fiscal (Plan Único: sellaron auditora y médico)
-    add((() => { const x = nueva({ modalidad: 'unico', broker: B.lucas, horas: 160, titular: P('Mariana', 'Ibarra', 34777888, 36) }); enviar(x, 158); ingreso(x, 140); telefonica(x, 120); firmarHasta(x, 100); return x; })());
+    add((() => { const x = nueva({ modalidad: 'unico', broker: B.lucas, horas: 160, titular: P('Mariana', 'Ibarra', 34777888, 36) }); enviar(x, 158); ingreso(x, 140); telefonica(x, 120, { antesDe: 100 }); firmarHasta(x, 100); return x; })());
     // 13. Estado 4 · Clave Fiscal pedida al broker de la demostración: la completa en su ficha (o informa la autogestión)
-    add((() => { const x = nueva({ modalidad: 'unico', broker: B.demo, horas: 120, titular: P('Lorena', 'Castro', 33998877, 37) }); enviar(x, 118); ingreso(x, 100); telefonica(x, 90); firmarHasta(x, 60); pedirClave(x, 5, 'La necesitamos para generar el QR del traspaso.'); return x; })());
+    add((() => { const x = nueva({ modalidad: 'unico', broker: B.demo, horas: 120, titular: P('Lorena', 'Castro', 33998877, 37) }); enviar(x, 118); ingreso(x, 104); telefonica(x, 90, { antesDe: 60 }); firmarHasta(x, 60); pedirClave(x, 5, 'La necesitamos para generar el QR del traspaso.'); return x; })());
     // 14. Estado 4 · Celius: el broker ya cargó la Clave Fiscal (cifrada); falta el QR de ARCA
-    add((() => { const x = nueva({ unidad: 'celius', modalidad: 'pmo', broker: B.vale, horas: 140, titular: P('Marcos', 'Giménez', 32111999, 40, 'M') }); enviar(x, 138); ingreso(x, 120); telefonica(x, 110); firmarHasta(x, 90); pedirClave(x, 40); cargarClave(x, 12); return x; })());
+    add((() => { const x = nueva({ unidad: 'celius', modalidad: 'pmo', broker: B.vale, horas: 140, titular: P('Marcos', 'Giménez', 32111999, 40, 'M') }); enviar(x, 138); ingreso(x, 130); telefonica(x, 110, { antesDe: 90 }); firmarHasta(x, 90); pedirClave(x, 40); cargarClave(x, 12); return x; })());
     // 15. Cierre definitivo pendiente · Híbrido aprobado por override del Administrador Principal, QR enviado con el aviso de la Clave Fiscal
-    add((() => { const x = nueva({ modalidad: 'hibrido', broker: B.vale, horas: 220, titular: P('Laura', 'Vega', 33123987, 38), familiares: [hijo('Emma', 'Vega', 52345678, 9)] }); enviar(x, 218); ingreso(x, 200); telefonica(x, 180); firmar(x, 'afiliado', 160); firmar(x, 'auditora', 150); firmar(x, 'override', 140, { motivo: V.MOTIVOS_OVERRIDE[0], comentario: 'Sábado: el Médico Auditor no está de guardia.' }); pedirClave(x, 100); cargarClave(x, 60); qrArca(x, 20); return x; })());
+    add((() => { const x = nueva({ modalidad: 'hibrido', broker: B.vale, horas: 220, titular: P('Laura', 'Vega', 33123987, 38), familiares: [hijo('Emma', 'Vega', 52345678, 9)] }); enviar(x, 218); ingreso(x, 200); telefonica(x, 180, { antesDe: 160 }); firmar(x, 'afiliado', 160); firmar(x, 'auditora', 150); firmar(x, 'override', 140, { motivo: V.MOTIVOS_OVERRIDE[0], comentario: 'Sábado: el Médico Auditor no está de guardia.' }); pedirClave(x, 100); cargarClave(x, 60); qrArca(x, 20); return x; })());
     // 16 a 18. Aprobadas: alta en el padrón, credenciales y comisión
     add((() => { const x = nueva({ modalidad: 'directo', broker: B.demo, horas: 300, titular: P('Tomás', 'Navarro', 36444555, 33, 'M') }); enviar(x, 298); ingreso(x, 280); firmarHasta(x, 250); aprobar(x, 240); enlacePago(x, 236); adhesionPago(x, 200); return x; })());
-    add((() => { const x = nueva({ modalidad: 'hibrido', broker: B.lucas, horas: 400, titular: P('Carolina', 'Benítez', 31987321, 42), familiares: [conyuge('Pablo', 'Benítez', 30876543, 44)] }); enviar(x, 398); ingreso(x, 380); telefonica(x, 360); firmarHasta(x, 330); pedirClave(x, 320); cargarClave(x, 312, { autogestion: true }); qrArca(x, 300); aprobar(x, 290); return x; })());
-    add((() => { const x = nueva({ unidad: 'celius', modalidad: 'pmo', broker: B.demo, horas: 350, titular: P('Andrea', 'Sosa', 30222999, 46) }); enviar(x, 348); ingreso(x, 330); telefonica(x, 320); firmarHasta(x, 300); pedirClave(x, 292); cargarClave(x, 286); qrArca(x, 280); aprobar(x, 270); return x; })());
+    add((() => { const x = nueva({ modalidad: 'hibrido', broker: B.lucas, horas: 400, titular: P('Carolina', 'Benítez', 31987321, 42), familiares: [conyuge('Pablo', 'Benítez', 30876543, 44)] }); enviar(x, 398); ingreso(x, 380); telefonica(x, 360, { antesDe: 330 }); firmarHasta(x, 330); pedirClave(x, 320); cargarClave(x, 312, { autogestion: true }); qrArca(x, 300); aprobar(x, 290); return x; })());
+    add((() => { const x = nueva({ unidad: 'celius', modalidad: 'pmo', broker: B.demo, horas: 350, titular: P('Andrea', 'Sosa', 30222999, 46) }); enviar(x, 348); ingreso(x, 344); telefonica(x, 320, { antesDe: 300 }); firmarHasta(x, 300); pedirClave(x, 292); cargarClave(x, 286); qrArca(x, 280); aprobar(x, 270); return x; })());
     // 19. Rechazada: DNI adulterado → lista negra del CUIT del titular y de los DNI de todo el grupo
     add((() => {
       const x = nueva({ modalidad: 'hibrido', broker: B.vale, horas: 500, titular: P('Hernán', 'Quiroga', 28456123, 45, 'M'), familiares: [conyuge('Mónica', 'Quiroga', 29567234, 43)], dniLeido: { dni: '28.456.128' } });
@@ -1233,10 +1345,16 @@
     // 23. Rechazada en «2. Auditoría telefónica / Contratos»: en la llamada reconoció un tratamiento que no declaró en la DDJJ → lista negra
     add((() => {
       const x = nueva({ unidad: 'celius', modalidad: 'pmo', broker: B.lucas, horas: 260, titular: P('Gustavo', 'Cardozo', 27333444, 50, 'M'), familiares: [hijo('Bruno', 'Cardozo', 47123456, 15)] });
-      enviar(x, 258, 'tarde'); ingreso(x, 240); telefonica(x, 225);
-      const r = V.rechazar(db, x, AUD.tarde, { motivoId: 'rec-ddjj', comentario: 'En la auditoría telefónica reconoció un tratamiento oncológico que no figura en la DDJJ de salud.', nuevoId: id, ahora: iso(220) });
+      enviar(x, 258, 'tarde'); ingreso(x, 255);
+      telefonica(x, 225, {
+        resultado: 'no_conforme', duracionMin: 16, antesDe: 214,
+        transcripcion: { respuestas: { s_tratamientos: 'Bueno... (silencio) Sí, estoy haciendo quimioterapia desde hace dos meses. No lo puse porque pensé que no hacía falta.', ddjj: 'La completé con el asesor... no puse lo del tratamiento.' } },
+        tildes: { s_tratamientos: { valor: 'si', aclaracion: 'Titular: quimioterapia en curso desde hace 2 meses (no figura en la DDJJ)' }, ddjj: { valor: 'no', aclaracion: 'No la ratifica: falta el tratamiento oncológico' } },
+        comentarios: 'En la llamada reconoció que hace quimioterapia desde hace dos meses. No figura en la DDJJ de salud y no la ratifica. Dudó bastante antes de contestar.'
+      });
+      const r = V.rechazar(db, x, AUD.tarde, { motivoId: 'rec-ddjj', comentario: 'En la auditoría telefónica reconoció un tratamiento oncológico que no figura en la DDJJ de salud.', nuevoId: id, ahora: iso(214) });
       db.listaNegra.push(...r.entradas);
-      x.historial.push({ en: iso(220), por: AUD.tarde.nombre, accion: 'Rechazada', detalle: 'Lista negra' });
+      x.historial.push({ en: iso(214), por: AUD.tarde.nombre, accion: 'Rechazada', detalle: 'Lista negra' });
       return x;
     })());
     // 24. Génesis Directo aprobado: el enlace seguro para adherir el medio de pago ya salió (falta que el afiliado lo use)
@@ -1244,11 +1362,49 @@
     // 25 a 27. Aprobadas con grupo familiar: el titular quedó activo definitivo y la familia, con credenciales provisorias por 15 días
     const fam = (nombre, apellido, dni, edad, vinculo) => ({ nombre, apellido, dni: String(dni), nacimiento: nac(edad), vinculo });
     // 25. Care Salud · Plan Único: aprobada hace 6 días (faltan 9 días); un hijo ya mandó el DNI y al cónyuge se lo observaron
-    add((() => { const x = nueva({ modalidad: 'unico', broker: B.vale, horas: 330, titular: P('Verónica', 'Aguirre', 31245678, 39), familiares: [conyuge('Martín', 'Aguirre', 30234567, 41), hijo('Lucía', 'Aguirre', 50123456, 12), hijo('Benjamín', 'Aguirre', 53456789, 7)] }); enviar(x, 328); ingreso(x, 310); telefonica(x, 290); firmarHasta(x, 270); pedirClave(x, 250); cargarClave(x, 240); qrArca(x, 160); aprobar(x, 149); return x; })());
+    add((() => { const x = nueva({ modalidad: 'unico', broker: B.vale, horas: 330, titular: P('Verónica', 'Aguirre', 31245678, 39), familiares: [conyuge('Martín', 'Aguirre', 30234567, 41), hijo('Lucía', 'Aguirre', 50123456, 12), hijo('Benjamín', 'Aguirre', 53456789, 7)] }); enviar(x, 328); ingreso(x, 310); telefonica(x, 290, { antesDe: 270 }); firmarHasta(x, 270); pedirClave(x, 250); cargarClave(x, 240); qrArca(x, 160); aprobar(x, 149); return x; })());
     // 26. MyC · PMO: aprobada hace 16 días; la concubina y el menor a cargo no mandaron sus papeles y se suspendieron solas
-    add((() => { const x = nueva({ unidad: 'myc', modalidad: 'pmo', broker: B.lucas, horas: 560, titular: P('Ramiro', 'Ojeda', 29876123, 43, 'M'), familiares: [fam('Daniela', 'Suárez', 31876234, 38, 'Concubino/a'), fam('Thiago', 'Ojeda', 56789012, 5, 'Menor a cargo')] }); enviar(x, 558); ingreso(x, 540); telefonica(x, 520); firmarHasta(x, 480); pedirClave(x, 450); cargarClave(x, 440, { autogestion: true }); qrArca(x, 400); aprobar(x, 387); return x; })());
+    add((() => { const x = nueva({ unidad: 'myc', modalidad: 'pmo', broker: B.lucas, horas: 560, titular: P('Ramiro', 'Ojeda', 29876123, 43, 'M'), familiares: [fam('Daniela', 'Suárez', 31876234, 38, 'Concubino/a'), fam('Thiago', 'Ojeda', 56789012, 5, 'Menor a cargo')] }); enviar(x, 558); ingreso(x, 540); telefonica(x, 520, { antesDe: 480 }); firmarHasta(x, 480); pedirClave(x, 450); cargarClave(x, 440, { autogestion: true }); qrArca(x, 400); aprobar(x, 387); return x; })());
     // 27. Celius · PMO: aprobada hace 13 días (faltan 2 días): el hijo subió solo el frente del DNI
-    add((() => { const x = nueva({ unidad: 'celius', modalidad: 'pmo', broker: B.vale, horas: 480, titular: P('Cecilia', 'Ponce', 33445566, 36), familiares: [hijo('Joaquín', 'Ponce', 52987654, 10)] }); enviar(x, 478); ingreso(x, 460); telefonica(x, 440); firmarHasta(x, 400); pedirClave(x, 380); cargarClave(x, 372); qrArca(x, 330); aprobar(x, 314); return x; })());
+    add((() => { const x = nueva({ unidad: 'celius', modalidad: 'pmo', broker: B.vale, horas: 480, titular: P('Cecilia', 'Ponce', 33445566, 36), familiares: [hijo('Joaquín', 'Ponce', 52987654, 10)] }); enviar(x, 478); ingreso(x, 460); telefonica(x, 440, { antesDe: 400 }); firmarHasta(x, 400); pedirClave(x, 380); cargarClave(x, 372); qrArca(x, 330); aprobar(x, 314); return x; })());
+    // 28 a 32. En «2. Auditoría telefónica / Contratos»: la bandeja de la auditora telefónica. Cada una se corre hacia
+    // atrás las horas justas para que sus intentos de llamado caigan dentro de la franja (por ejemplo, un lunes temprano,
+    // hasta el sábado a la tarde)
+    const corrida = (...hs) => { for (let k = 0; k <= 240; k += 1) if (hs.every((x) => tel.enFranja(iso(x + k), FRANJA))) return k; return 0; };
+    // 28. Care Salud · Plan Único: para llamar; no atendió (con preaviso por WhatsApp) y después daba ocupado
+    add((() => { const c = corrida(24, 3); const x = nueva({ modalidad: 'unico', broker: B.lucas, horas: 34 + c, titular: P('Alejandra', 'Ruiz', 36222444, 34), familiares: [hijo('Santino', 'Ruiz', 54888111, 8)] }); enviar(x, 32 + c); ingreso(x, 28 + c); telefonica(x, 1 + c, { resultado: null, intentos: [{ h: 24 + c, resultado: 'no_atendio', preaviso: 'enviado', nota: 'Le dejé el preaviso por WhatsApp.' }, { h: 3 + c, resultado: 'ocupado', preaviso: 'enviado' }] }); return x; })());
+    // 29. Celius · PMO: recién llegada, todavía sin llamar
+    add((() => { const x = nueva({ unidad: 'celius', modalidad: 'pmo', broker: B.demo, horas: 12, titular: P('Pablo', 'Domínguez', 31444222, 45, 'M') }); enviar(x, 10); ingreso(x, 5); return x; })());
+    // 30. MyC · PMO: la auditora ya respondió todo; en la llamada dijo que toma levotiroxina (no figura en la DDJJ)
+    add((() => {
+      const c = corrida(2);
+      const x = nueva({ unidad: 'myc', modalidad: 'pmo', broker: B.vale, horas: 26 + c, titular: P('Graciela', 'Torres', 29333111, 47) });
+      enviar(x, 24 + c); ingreso(x, 20 + c);
+      telefonica(x, 0.5 + c, {
+        resultado: null, informe: 'reglas', duracionMin: 11,
+        intentos: [{ h: 2 + c, resultado: 'atendio', preaviso: 'enviado' }],
+        transcripcion: { conMencion: true },
+        tildes: { s_medicacion: { valor: 'si', aclaracion: 'Levotiroxina todos los días (no figura en la DDJJ)' }, s_cronicas: { valor: 'si', aclaracion: 'Tiroides: dijo que es «poca cosa»' } },
+        comentarios: 'Dudó en la pregunta de medicación y después dijo que toma levotiroxina para la tiroides todos los días. No lo declaró en la DDJJ.'
+      });
+      return x;
+    })());
+    // 31. Care Salud · Génesis Híbrido: cerrada no conforme (le ofrecieron un mes gratis): decide Auditoría comercial
+    add((() => {
+      const c = corrida(30, 6.3);
+      const x = nueva({ modalidad: 'hibrido', broker: B.demo, horas: 40 + c, titular: P('Federico', 'Álvarez', 32777555, 41, 'M'), familiares: [conyuge('Inés', 'Álvarez', 33888666, 39)] });
+      enviar(x, 38 + c); ingreso(x, 33 + c);
+      telefonica(x, 6 + c, {
+        resultado: 'no_conforme', duracionMin: 12,
+        intentos: [{ h: 30 + c, resultado: 'no_atendio', preaviso: 'enviado' }, { resultado: 'atendio', preaviso: 'enviado' }],
+        transcripcion: { respuestas: { voluntad: 'Sí, lo decidí yo... bueno, el chico que me atendió me dijo que el primer mes me lo regalaban si me pasaba.' } },
+        tildes: { voluntad: { valor: 'no', aclaracion: 'Le ofrecieron un mes gratis para afiliarse' } },
+        comentarios: 'Dijo que el asesor le ofreció un mes gratis si se afiliaba. El resto de las respuestas coincide con la Ficha y la DDJJ.'
+      });
+      return x;
+    })());
+    // 32. Care Salud · Plan Único: pidió que lo llamen otro día (reprogramado dentro de la franja)
+    add((() => { const c = corrida(5); const x = nueva({ modalidad: 'unico', broker: B.vale, horas: 22 + c, titular: P('Hugo', 'Peralta', 26111888, 55, 'M') }); enviar(x, 20 + c); ingreso(x, 16 + c); telefonica(x, 1 + c, { resultado: null, intentos: [{ h: 5 + c, resultado: 'reprogramado', preaviso: 'enviado', nota: 'Estaba manejando: pidió que lo llamen otro día a la mañana.', reprogramadoHora: '10:30' }] }); return x; })());
     db.fichas.forEach((x) => V.recalcular(db, x, hoy));
 
     // Base normativa inicial

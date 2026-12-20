@@ -243,6 +243,22 @@
         { titulo: 'Organización', items: ['vencimientos'] }
       ]
     },
+    telefonica: {
+      nombre: 'Auditoría telefónica',
+      descripcion: 'Auditoras telefónicas: llaman al afiliado (Plan Único de Care Salud, Génesis Híbrido y PMO de Celius y MyC) o revisan la videollamada que aportó el broker, con el cuestionario de la empresa, los intentos de llamado y el informe orientativo de la IA. Ven solo las Fichas en «2. Auditoría telefónica / Contratos» y las que ya auditaron. No ven borradores, el Génesis Directo, el CRM, Afiliados, Credenciales, Contabilidad ni el resto de los módulos.',
+      modulos: ['ventas'],
+      escritura: true,
+      configuracion: false,
+      telefonica: true,
+      // Pantalla exclusiva, sin ruido: su bandeja (pendientes e historial) y nada más
+      inicio: 'telefonica',
+      menu: [
+        { titulo: 'Auditoría telefónica', items: ['telefonica'] }
+      ],
+      // Las únicas pantallas que abre aunque escriba otra dirección (las demás vuelven a su bandeja).
+      // «configuracion-cuenta» es Mi cuenta: cambiar la contraseña (con el servidor)
+      soloPantallas: ['telefonica', 'configuracion-cuenta']
+    },
     comercial: {
       nombre: 'Comercial y ventas',
       descripcion: 'CRM, planes y consultorios. Sigue las Fichas (en solo lectura) y a cada broker. No ve la pantalla de Afiliados (cuotas y facturación), finanzas ni recursos humanos.',
@@ -376,7 +392,7 @@
   function fichaParaBroker(f, usuario) {
     const x = Object.assign({}, sinSecretosFicha(f));
     const propio = (id) => !!(usuario && id && id === usuario.id);
-    ['preDictamen', 'lecturas', 'historialInterno', 'asignadaA', 'slaAlertadaEn', 'override', 'medico', 'aprobadaPor', 'tomadaEn', 'turno', 'triggers', 'correccion', 'correcciones', 'hashCierre', 'interno'].forEach((k) => { delete x[k]; });
+    ['preDictamen', 'lecturas', 'historialInterno', 'asignadaA', 'slaAlertadaEn', 'override', 'medico', 'aprobadaPor', 'tomadaEn', 'turno', 'triggers', 'correccion', 'correcciones', 'hashCierre', 'interno', 'auditoriaTelefonica'].forEach((k) => { delete x[k]; });
     if (x.auditoria) x.auditoria = { observacion: x.auditoria.observacion || '' };
     if (x.telefonica) x.telefonica = { fecha: x.telefonica.fecha, medio: x.telefonica.medio, origen: x.telefonica.origen || 'interna' };
     const motivo = (m) => (m ? { motivoId: m.motivoId, motivo: m.motivo, comentario: m.comentario || '', en: m.en } : m);
@@ -410,6 +426,71 @@
     });
     return x;
   }
+  /* ---------- Auditoría telefónica: quién ve qué ---------- */
+  /** Modalidades que llevan auditoría telefónica (igual que ventas.MODALIDADES[*].llamada): el Génesis Directo, no. */
+  const CON_LLAMADA = ['unico', 'hibrido', 'pmo'];
+  const esTelefonica = (rol) => !!(rolDe(rol) || {}).telefonica;
+  /** Quiénes ven el informe de la IA, lo que marcó la auditora y sus comentarios. El broker, nunca. */
+  const veInformeTelefonico = (rol) => ['admin', 'auditor', 'medico', 'telefonica'].includes(rol);
+  /**
+   * La auditora telefónica ve las Fichas que esperan la auditoría (en «2. Auditoría telefónica / Contratos», de un plan
+   * que la lleva) y las que ella ya auditó (su historial). Ni borradores, ni el Génesis Directo, ni el resto.
+   */
+  function visibleTelefonica(f, usuario) {
+    if (!f) return false;
+    if (f.estado === 'auditoria_telefonica' && CON_LLAMADA.includes(f.modalidad)) return true;
+    const uid = usuario && usuario.id;
+    if (!uid) return false;
+    const r = f.auditoriaTelefonica || {};
+    const todas = (r.anteriores || []).concat(r.estado ? [r] : []);
+    if (todas.some((x) => x.cierre && x.cierre.por && x.cierre.por.id === uid)) return true;
+    return !!(f.telefonica && f.telefonica.auditora && f.telefonica.auditora.id === uid);
+  }
+  /** Documentos que usa la auditora: la videollamada del broker, la grabación de la llamada y la DDJJ en papel. */
+  const DOC_TELEFONICA = ['consentimiento', 'grabacion_auditoria', 'ddjj'];
+  const CAMPOS_TELEFONICA = ['id', 'numero', 'estado', 'estadoDesde', 'creadoEn', 'enviadaEn', 'unidad', 'modalidad', 'planId', 'titular', 'familiares', 'laboral', 'ddjj', 'telefonica', 'auditoriaTelefonica'];
+  /** Lo que recibe la auditora telefónica de cada Ficha (lista de permitidos): sin pre-dictamen, lecturas, firmas, Clave Fiscal ni notas internas. */
+  function fichaParaTelefonica(f) {
+    const x = {};
+    CAMPOS_TELEFONICA.forEach((k) => { if (f[k] !== undefined) x[k] = f[k]; });
+    x.broker = f.broker ? { id: f.broker.id, nombre: f.broker.nombre } : null;
+    x.documentos = (f.documentos || []).filter((d) => DOC_TELEFONICA.includes(d.tipo) && !d.eliminado).map((d) => {
+      const y = Object.assign({}, d);
+      delete y.lectura; delete y.marcas; delete y.errorLectura; delete y.lecturaDemo; delete y.leidoConIA; delete y.auditadoPor;
+      return y;
+    });
+    x.transiciones = (f.transiciones || []).map((t) => ({ de: t.de, a: t.a, en: t.en }));
+    return x;
+  }
+  /**
+   * Comercial y ventas sigue las Fichas: de la auditoría telefónica ve el estado, el origen y el cierre (quién, cuándo,
+   * con qué resultado y su hash), sin el informe de la IA, lo que marcó la auditora, sus comentarios ni la transcripción.
+   */
+  function telefonicaResumida(f) {
+    if (!f || (!f.auditoriaTelefonica && !f.telefonica)) return f;
+    const x = Object.assign({}, f);
+    const corto = (r) => ({ estado: r.estado || '', origenAuditoria: r.origenAuditoria || '', cantidadIntentos: (r.intentos || []).length, cierre: r.cierre ? { resultado: r.cierre.resultado, por: r.cierre.por, en: r.cierre.en, origenAuditoria: r.cierre.origenAuditoria, hash: r.cierre.hash } : null, decision: r.decision ? { accion: r.decision.accion, por: r.decision.por, en: r.decision.en } : null });
+    if (f.auditoriaTelefonica) {
+      const r = f.auditoriaTelefonica;
+      x.auditoriaTelefonica = Object.assign(corto(r), { anteriores: (r.anteriores || []).map(corto), pedidoNuevo: r.pedidoNuevo ? { por: r.pedidoNuevo.por, en: r.pedidoNuevo.en } : null, resumido: true });
+    }
+    if (f.telefonica) { x.telefonica = Object.assign({}, f.telefonica); delete x.telefonica.notas; delete x.telefonica.checklist; delete x.telefonica.semaforoIA; }
+    return x;
+  }
+  /**
+   * La fórmula de preguntas la ven las auditoras (la completan); los parámetros con los que la empresa «educa» al
+   * análisis y el historial de versiones, solo Dirección y administración, que es quien los edita.
+   */
+  function configTelefonicaPara(config, rol) {
+    const c = config || {};
+    const v = c.ventas || {};
+    const t = v.auditoriaTelefonica;
+    if (rol === 'admin' || !t || typeof t !== 'object') return c;
+    const reducida = veInformeTelefonico(rol) ? { version: t.version, preguntas: t.preguntas, franja: t.franja, parametros: [], parametrosOcultos: true } : null;
+    const ventas = Object.assign({}, v);
+    if (reducida) ventas.auditoriaTelefonica = reducida; else delete ventas.auditoriaTelefonica;
+    return Object.assign({}, c, { ventas });
+  }
   /**
    * Datos que recibe cada rol. `usuario` (opcional) filtra lo propio: el broker ve solo sus Fichas.
    */
@@ -417,8 +498,9 @@
     const c = config || {};
     const v = c.ventas || {};
     const am = v.aporteMinimoPmo;
-    if (!am || typeof am !== 'object') return c;
-    return Object.assign({}, c, { ventas: Object.assign({}, v, { aporteMinimoPmo: { monto: am.monto } }) });
+    const sinFormula = v.auditoriaTelefonica ? (() => { const y = Object.assign({}, v); delete y.auditoriaTelefonica; return y; })() : v;
+    if (!am || typeof am !== 'object') return sinFormula === v ? c : Object.assign({}, c, { ventas: sinFormula });
+    return Object.assign({}, c, { ventas: Object.assign({}, sinFormula, { aporteMinimoPmo: { monto: am.monto } }) });
   }
   function filtrar(db, rol, usuario = null) {
     const out = { version: db.version, meta: db.meta, config: db.config };
@@ -441,7 +523,11 @@
       // Ventas: el broker ve solo sus Fichas (sin lo interno); nunca la lista negra, la base normativa ni los eventos
       // (aislamiento por broker: cada uno recibe solo lo suyo, sin métricas ni datos de otros)
       else if (c === 'fichas' && (rolDe(rol) || {}).broker) out[c] = list.filter((f) => usuario && f.broker && f.broker.id === usuario.id).map((f) => fichaParaBroker(f, usuario));
+      // Auditoría telefónica: solo su bandeja (las Fichas que esperan la entrevista y las que ya auditó), sin ruido
+      else if (c === 'fichas' && esTelefonica(rol)) out[c] = list.filter((f) => visibleTelefonica(f, usuario)).map(fichaParaTelefonica);
+      else if (['listaNegra', 'normativa', 'eventos', 'firmasFicha', 'motivosFicha', 'tareas', 'documentos'].includes(c) && esTelefonica(rol)) out[c] = [];
       else if (['listaNegra', 'normativa', 'eventos', 'firmasFicha', 'motivosFicha'].includes(c) && (rolDe(rol) || {}).broker) out[c] = c === 'firmasFicha' ? list.filter((x) => usuario && (db.fichas || []).some((f) => f.id === x.fichaId && f.broker && f.broker.id === usuario.id)).map((x) => ({ id: x.id, fichaId: x.fichaId, etapa: x.etapa === 'override' ? 'medico' : x.etapa, firmadoEn: x.firmadoEn, orden: x.orden })) : [];
+      else if (c === 'fichas' && !veInformeTelefonico(rol)) out[c] = list.map((f) => telefonicaResumida(sinSecretosFicha(f)));
       else if (c === 'fichas') out[c] = list.map(sinSecretosFicha);
       // Historial de lotes del padrón ARCA/SSS: solo Dirección (opera) y Contabilidad (consulta)
       else if (c === 'importacionesPadron' && !vePadronArca(rol)) out[c] = [];
@@ -453,10 +539,12 @@
     });
     // Un rol que consulta el importador recibe el historial de lotes aunque no tenga el módulo Comercial
     if (!out.importacionesPadron && vePadronArca(rol)) out.importacionesPadron = Array.isArray(db.importacionesPadron) ? db.importacionesPadron : [];
-    // El broker cotiza: recibe la lista de planes vigentes (sin el resto de Comercial)
-    if ((rolDe(rol) || {}).broker) out.planes = (Array.isArray(db.planes) ? db.planes : []).filter((p) => p.activo !== false);
+    // El broker cotiza y la auditora telefónica confirma el precio: reciben la lista de planes vigentes (sin el resto de Comercial)
+    if ((rolDe(rol) || {}).broker || esTelefonica(rol)) out.planes = (Array.isArray(db.planes) ? db.planes : []).filter((p) => p.activo !== false);
     // Del aporte mínimo PMO, el broker recibe solo la regla (el monto): ni quién la cambió ni el historial
     if ((rolDe(rol) || {}).broker) out.config = configParaBroker(db.config);
+    // Los parámetros del análisis con IA y el historial de la fórmula: solo Dirección y administración
+    else out.config = configTelefonicaPara(out.config, rol);
     // Las firmas de sus liquidaciones las ve Prestacional, y las de sus compras, Finanzas
     if (!out.firmas && (puede(rol, 'prestacional') || puede(rol, 'finanzas'))) {
       out.firmas = (Array.isArray(db.firmas) ? db.firmas : []).filter((f) => (f.tipo === 'liquidacion' && puede(rol, 'prestacional')) || (f.tipo === 'compra' && puede(rol, 'finanzas'))).map(sinClave);
@@ -646,6 +734,13 @@
     firmaOverride,
     tieneFirma,
     fichaParaBroker,
+    CON_LLAMADA,
+    esTelefonica,
+    veInformeTelefonico,
+    visibleTelefonica,
+    fichaParaTelefonica,
+    telefonicaResumida,
+    configTelefonicaPara,
     sinClaveArca,
     sinSecretosFicha,
     SOLO_SERVIDOR,

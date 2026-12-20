@@ -154,6 +154,9 @@
     const siguiente = vistas[r.nombre] ? r.nombre : 'inicio';
     // Un rol con pantalla propia entra directo a ella (también desde una dirección vieja o mal escrita)
     if (siguiente === 'inicio' && inicioDelRol()) { root.location.replace(`#${inicioDelRol()}`); return; }
+    // Un rol con pantallas fijas (la auditora telefónica) no abre otras aunque escriba la dirección: vuelve a la suya
+    const solo = datos.rolInfo.soloPantallas;
+    if (solo && inicioDelRol() && !solo.includes(siguiente) && !solo.includes(`${siguiente}-${r.sub}`)) { root.location.replace(`#${inicioDelRol()}`); return; }
     // Otra vista u otra página de la misma (por ejemplo, del tablero a una Ficha): se empieza desde arriba
     const cambio = siguiente !== ruta || r.sub !== sub;
     const previa = ruta;
@@ -204,6 +207,8 @@
       // La consulta normativa es del equipo de Auditoría: el broker no la ve (lo demás lo decide armarMenu)
       if (broker) document.querySelectorAll('[data-staff]').forEach((a) => { a.hidden = true; });
     }
+    // Auditoría telefónica: las Fichas que esperan la llamada o la revisión de la videollamada del broker
+    if (db.fichas && SALUD.telefonica && (SALUD.modelo.esTelefonica(datos.rol) || datos.rol === 'admin')) contar('#count-telefonica', db.fichas.filter((f) => SALUD.telefonica.pendiente(f)).length);
     if (db.liquidaciones) contar('#count-liquidaciones', db.liquidaciones.filter((q) => q.estado === 'Borrador' || q.estado === 'En revisión').length);
   }
 
