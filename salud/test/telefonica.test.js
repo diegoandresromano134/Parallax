@@ -272,6 +272,106 @@ test('informe orientativo: cruza la transcripción, la DDJJ y lo que marcó la a
   assert.deepEqual(Object.values(T.SEMAFORO).map((s) => s.nombre), ['Consistente', 'Revisar puntos', 'Inconsistencias detectadas']);
 });
 
+test('análisis sin IA: las palabras clave cuentan como palabras enteras («persistente» no es «stent», «acudí» no es «CUD»)', () => {
+  const tema = (id) => V.PREGUNTAS_DDJJ.find((q) => q.id === id).corto;
+  /** El informe con las reglas de la empresa cuando la persona dice `dice` (o con toda la transcripción `texto`). */
+  function analizar(dice, texto) {
+    const db = {};
+    const f = ficha();
+    T.iniciar(db, f, AUD, { ahora: LUNES });
+    T.guardarAvance(f, { respuestas: todasRespondidas(f), transcripcion: texto || `Auditora: ¿Hay algo más que quiera contarme?\nAfiliado: ${dice}`, transcripcionFuente: 'pegada' }, AUD, { ahora: LUNES });
+    const e = T.entradasAnalisis(db, f);
+    return T.normalizarInforme(T.analisisPorReglas(e), e, { fuente: 'reglas', ahora: LUNES, por: AUD });
+  }
+  const temasDe = (inf) => inf.comparativo.filter((c) => c.fuente === 'audio').map((c) => c.tema);
+  const dijo = (inf, parametroId, clave) => inf.observaciones.some((o) => o.parametroId === parametroId && o.detalle.includes(`«${clave}»`));
+
+  // Palabras que solo contienen un término: no marcan ningún tema, ninguna duda ni ninguna palabra de riesgo
+  [
+    'Tengo una tos persistente desde el invierno.', // «stent»
+    'Mi hermano es asistente de un dentista.', // «stent»
+    'Todo lo que le dije es consistente con la declaración.', // «stent»
+    'En esa época acudí a la guardia por un esguince.', // «EPOC» y «CUD»
+    'Trabajo en una cooperadora escolar.', // «operado»
+    'Mi hermana es operadora de un centro de llamadas.', // «operado»
+    'Vendemos a una empresa internacional.', // «internación»
+    'Doné plasma el año pasado.', // «asma»
+    'Me dio un poco de adrenalina el examen.', // «renal»
+    'Mi hermano se recibió de abogado.', // «no sé»
+    'No sentí nada raro.', // «no sé»
+    'Creo que nos mudamos en marzo.' // «creo que no»
+  ].forEach((dice) => {
+    const inf = analizar(dice);
+    assert.deepEqual([temasDe(inf), inf.observaciones.map((o) => o.detalle), inf.semaforo], [[], [], 'consistente'], dice);
+  });
+
+  // Las menciones reales siguen marcando su tema, también con otra terminación o dentro de una palabra médica
+  [
+    ['Me pusieron un stent el año pasado.', 'cardio'],
+    ['Tomo enalapril todos los días.', 'cardio'],
+    ['Tengo hipertensión.', 'cardio'],
+    ['Tomo un antihipertensivo.', 'cardio'],
+    ['Me detectaron una taquiarritmia.', 'cardio'],
+    ['Tengo arterioesclerosis.', 'cardio'],
+    ['Soy diabética desde chica.', 'metabolica'],
+    ['Soy diabético.', 'metabolica'],
+    ['Me dijeron que tengo prediabetes.', 'metabolica'],
+    ['Me sacaron una tumoración.', 'oncologica'],
+    ['Tengo EPOC.', 'respiratoria'],
+    ['Soy asmático.', 'respiratoria'],
+    ['Uso un antiasmático.', 'respiratoria'],
+    ['Hago hemodiálisis tres veces por semana.', 'renal'],
+    ['Tengo insuficiencia renal.', 'renal'],
+    ['Mi hijo convulsionó de chico.', 'neuro'],
+    ['Tengo el CUD.', 'discapacidad'],
+    ['Me operaron de la vesícula.', 'internaciones'],
+    ['Tuve una neurocirugía en 2019.', 'internaciones'],
+    ['Estuve en una reinternación.', 'internaciones'],
+    ['Tomo enalapril todos los días.', 'medicacion']
+  ].forEach(([dice, id]) => {
+    const inf = analizar(dice);
+    const c = inf.comparativo.find((x) => x.fuente === 'audio' && x.tema === tema(id));
+    assert.ok(c, `«${dice}» marca ${tema(id)}`);
+    assert.deepEqual([c.estado, inf.semaforo], ['no_declarado', 'inconsistencias'], dice);
+  });
+  assert.ok(!temasDe(analizar('Tengo arterioesclerosis.')).includes(tema('neuro')), 'la arterioesclerosis es cardiovascular, no neurológica');
+
+  // Las palabras clave de la empresa, con la misma regla (y en el informe, sin asteriscos)
+  assert.ok(dijo(analizar('Tengo el CUD desde 2020.'), 'p_palabras', 'CUD'));
+  assert.ok(dijo(analizar('Me sacaron una tumoración.'), 'p_palabras', 'tumor'));
+  assert.ok(dijo(analizar('Espero que me trasplanten un riñón.'), 'p_palabras', 'trasplante'));
+  let inf = analizar('Mmm, no sé... no me acuerdo bien.');
+  assert.ok(dijo(inf, 'p_evasivas', 'no sé') && dijo(inf, 'p_evasivas', 'no me acuerdo'));
+  assert.equal(inf.semaforo, 'revisar');
+  assert.ok(dijo(analizar('(silencio) Bueno, sí.'), 'p_evasivas', '(silencio)'));
+
+  // La negación sigue funcionando
+  inf = analizar('No tomo ninguna medicación.');
+  const med = inf.comparativo.find((c) => c.fuente === 'audio' && c.tema === tema('medicacion'));
+  assert.deepEqual([med.estado, /^Lo negó/.test(med.audio), inf.semaforo], ['coincide', true, 'consistente']);
+
+  // Quién habla: «Botana» es la persona; «Bot» y «Chatbot», la empresa
+  const t1 = temasDe(analizar('', 'Auditora: ¿Toma algo todos los días?\nBotana: Tomo enalapril.'));
+  assert.ok(t1.includes(tema('cardio')) && t1.includes(tema('medicacion')), 'un apellido que empieza con «Bot» no es un bot');
+  assert.deepEqual(temasDe(analizar('', 'Bot: ¿Toma enalapril?\nChatbot: ¿Le pusieron un stent?\nAfiliado: No, nada de eso.')), []);
+
+  // La regla, de cerca
+  const esta = (texto, clave) => T.ubicarClave(texto, clave) >= 0;
+  assert.deepEqual([esta('Me hicieron dos biopsias', 'biopsia'), esta('Tengo dos tumores', 'tumor'), esta('Quedó descomprimido', 'comprimido'), esta('Tengo EPOC', 'epoc'), esta('ÉPOCA', 'EPOC')], [true, true, false, true, false]);
+  assert.deepEqual([esta('Me atiende una oncóloga', 'oncolog*'), esta('Fui a radiooncología', 'oncolog*'), esta('Fui a radiooncología', '*oncolog*'), esta('Tuve una neurocirugía', 'cirugía'), esta('Tuve una neurocirugía', '*cirugía')], [true, false, true, false, true]);
+  assert.deepEqual([esta('Creo que nos vemos', 'creo que no'), esta('Creo que no, nunca', 'creo que no'), esta('Mi hermano se fue', 'no sé'), esta('Dijo (silencio) y siguió', '(silencio)')], [false, true, false, true]);
+  assert.deepEqual([T.textoClave('*oncolog*'), T.textoClave(' trasplante* '), T.textoClave('**')], ['oncolog', 'trasplante', '']);
+  assert.deepEqual(T.limpiarParametros([{ nombre: 'Prueba de asteriscos', palabrasClave: 'oncolog*, *a, **, *cirugía' }], nuevoId)[0].palabrasClave, ['oncolog*', '*cirugía'], 'una palabra clave de una letra no vale, con o sin asterisco');
+
+  // Con IA, Claude recibe las palabras clave sin asteriscos
+  const db = {};
+  const f = ficha();
+  T.iniciar(db, f, AUD, { ahora: LUNES });
+  const ins = T.instruccionesIA(T.entradasAnalisis(db, f));
+  assert.match(ins, /me diagnosticaron, tumor, biopsia/);
+  assert.doesNotMatch(ins, /tumor\*|\*tumor|trasplante\*/);
+});
+
 test('cierre con hash: «Auditoría telefónica realizada por …», origen, fecha y hora; después no se modifica', () => {
   const db = {};
   const f = ficha();

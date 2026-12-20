@@ -114,7 +114,7 @@
     { id: 'p_no_declarado', nombre: 'Detectar mención de medicación crónica, cirugías previas, internaciones o tratamientos en curso no declarados', instruccion: 'Marcá todo remedio, cirugía, internación, estudio o tratamiento que la persona menciona en la llamada y no figura en la DDJJ, aunque lo diga al pasar.', palabrasClave: ['medicación', 'pastilla', 'remedio', 'insulina', 'internado', 'operado', 'cirugía', 'tratamiento', 'quimioterapia', 'diálisis', 'marcapasos'], gravedad: 'alta', activo: true },
     { id: 'p_evasivas', nombre: 'Alertar dudas, evasivas o silencios prolongados en preguntas de salud', instruccion: 'Señalá las respuestas de salud dudosas, evasivas, contradictorias entre sí o con silencios largos antes de contestar.', palabrasClave: ['no sé', 'no me acuerdo', 'creo que no', 'más o menos', 'prefiero no', 'no estoy seguro', 'no estoy segura', '(silencio)'], gravedad: 'media', activo: true },
     { id: 'p_datos', nombre: 'Verificar coincidencia de datos laborales y grupo familiar', instruccion: 'Verificá que el empleador, la antigüedad y los integrantes del grupo que nombra coincidan con la Ficha.', palabrasClave: [], gravedad: 'media', activo: true },
-    { id: 'p_palabras', nombre: 'Palabras clave de riesgo configurables por la empresa', instruccion: 'Avisá cada vez que la persona dice alguna de estas palabras o frases.', palabrasClave: ['me tengo que operar', 'me diagnosticaron', 'tumor', 'biopsia', 'embarazada', 'CUD', 'discapacidad', 'trasplante', 'oncólogo', 'psiquiatra'], gravedad: 'alta', activo: true }
+    { id: 'p_palabras', nombre: 'Palabras clave de riesgo configurables por la empresa', instruccion: 'Avisá cada vez que la persona dice alguna de estas palabras o frases.', palabrasClave: ['me tengo que operar', 'me diagnosticaron', '*tumor*', 'biopsia', 'embarazada', 'CUD', 'discapacidad', 'trasplante*', 'oncólogo', 'psiquiatra'], gravedad: 'alta', activo: true }
   ];
 
   /** Franja para llamar (hora de Argentina): lunes a sábado de 9 a 20. */
@@ -186,7 +186,7 @@
       let id = idLimpio(x.id);
       if (!id || ids.has(id)) id = nuevoId('tp');
       ids.add(id);
-      const claves = (Array.isArray(x.palabrasClave) ? x.palabrasClave : String(x.palabrasClave || '').split(/[,\n]/)).map((k) => linea(k, 60)).filter((k) => k.length >= 2);
+      const claves = (Array.isArray(x.palabrasClave) ? x.palabrasClave : String(x.palabrasClave || '').split(/[,\n]/)).map((k) => linea(k, 60)).filter((k) => textoClave(k).length >= 2);
       if (claves.length > 40) throw falla(400, `El parámetro ${i + 1} admite hasta 40 palabras clave.`);
       return { id, nombre, instruccion: linea(x.instruccion, 1000), palabrasClave: [...new Set(claves)], gravedad: GRAVEDADES[x.gravedad] ? x.gravedad : 'media', activo: x.activo !== false };
     });
@@ -479,7 +479,7 @@
   };
   /** La instrucción para Claude, con los parámetros que cargó la empresa y los datos a cruzar. */
   function instruccionesIA(e) {
-    const params = e.parametros.map((p) => `- [${p.id}] ${p.nombre}${p.instruccion ? `: ${p.instruccion}` : ''}${p.palabrasClave.length ? ` Palabras clave: ${p.palabrasClave.join(', ')}.` : ''} (gravedad: ${p.gravedad})`).join('\n');
+    const params = e.parametros.map((p) => `- [${p.id}] ${p.nombre}${p.instruccion ? `: ${p.instruccion}` : ''}${p.palabrasClave.length ? ` Palabras clave: ${p.palabrasClave.map(textoClave).join(', ')}.` : ''} (gravedad: ${p.gravedad})`).join('\n');
     const datos = { ficha: e.ficha, ddjj: e.ddjj, auditora: e.auditora, transcripcion: e.transcripcion.texto ? e.transcripcion : { texto: '(no hay transcripción de la llamada)', fuente: '' } };
     return [
       `Sos un asistente de auditoría de una empresa de medicina prepaga argentina. Analizás la auditoría telefónica de una solicitud de afiliación (Ficha ${e.ficha.numero}, ${e.ficha.plan}).`,
@@ -533,22 +533,61 @@
   }
 
   /* ---------- Análisis sin IA: las reglas de la empresa sobre la transcripción ---------- */
-  /** Palabras que indican cada tema de la DDJJ (sin tildes: se compara normalizado). */
+  /*
+   * Cómo se busca una palabra clave (en el texto normalizado: minúsculas y sin tildes). Cuenta como palabra entera
+   * y, si es una sola palabra, también en plural: «stent» encuentra «stents», pero no «persistente»; «cud» no
+   * encuentra «acudí», ni «epoc» encuentra «época». Con * al final suma otras terminaciones («diabet*»: diabetes,
+   * diabético) y con * adelante cuenta también dentro de otra palabra («*cirugia»: neurocirugía).
+   */
+  const esLetra = (c) => /[a-z0-9]/.test(c || '');
+  function patronClave(k) {
+    const t = norm(k);
+    const texto = t.replace(/^\*+/, '').replace(/\*+$/, '').trim();
+    return { texto, adentro: t.charAt(0) === '*', sigue: t.charAt(t.length - 1) === '*', plural: !/\s/.test(texto) && esLetra(texto.charAt(texto.length - 1)) };
+  }
+  /** La palabra clave como se la muestra: sin los asteriscos. */
+  const textoClave = (k) => String(k == null ? '' : k).trim().replace(/^\*+/, '').replace(/\*+$/, '').trim();
+  /** Dónde aparece la palabra clave en el texto normalizado respetando sus bordes (o -1). */
+  function ubicar(o, p) {
+    const n = p.texto.length;
+    if (!n) return -1;
+    for (let i = o.indexOf(p.texto); i >= 0; i = o.indexOf(p.texto, i + 1)) {
+      // Empieza donde empieza una palabra (salvo con * adelante)
+      if (!p.adentro && esLetra(p.texto.charAt(0)) && esLetra(o.charAt(i - 1))) continue;
+      const fin = i + n;
+      // Termina donde termina la palabra, o sigue con el plural (salvo con * al final, que admite cualquier terminación)
+      if (p.sigue || !esLetra(p.texto.charAt(n - 1)) || !esLetra(o.charAt(fin))) return i;
+      if (p.plural && /^e?s(?![a-z0-9])/.test(o.slice(fin, fin + 3))) return i;
+    }
+    return -1;
+  }
+  /** Para las pruebas y el editor: dónde aparece una palabra clave en un texto cualquiera (o -1). */
+  const ubicarClave = (texto, clave) => ubicar(norm(texto), patronClave(clave));
+  /**
+   * Palabras que indican cada tema de la DDJJ, con la misma notación que las palabras clave de la empresa. Las raíces
+   * llevan * al final; las que aparecen dentro de otras palabras médicas (hemodiálisis, neurocirugía,
+   * antihipertensivo, taquiarritmia) llevan * adelante. Sin asteriscos van las cortas o las que, seguidas de otras
+   * letras, son otra cosa: stent, cud, epoc, renal (adrenalina), operado (operador), operación (cooperación) e
+   * internación (internacional). «Asma» no va adentro (plasma, fantasma), así que «antiasmático» va aparte; y la
+   * arterioesclerosis es cardiovascular, no neurológica.
+   */
   const TEMAS = {
-    cardio: ['presion alta', 'hipertens', 'corazon', 'infarto', 'arritmia', 'marcapasos', 'enalapril', 'losartan', 'cardiolog', 'bypass', 'stent'],
-    metabolica: ['diabet', 'insulina', 'metformina', 'tiroides', 'levotiroxina', 'hipotiroid', 'hipertiroid'],
-    oncologica: ['cancer', 'tumor', 'quimio', 'oncolog', 'biopsia', 'metastasis', 'rayos'],
-    respiratoria: ['asma', 'epoc', 'inhalador', 'salbutamol', 'broncoespasmo', 'oxigeno'],
-    renal: ['rinon', 'renal', 'dialisis', 'higado', 'hepat', 'cirrosis', 'crohn', 'celiac'],
-    neuro: ['epilepsia', 'convulsion', 'depresion', 'ansiedad', 'psiquiatr', 'antidepresivo', 'esclerosis', 'parkinson', 'alzheimer'],
+    cardio: ['presion alta', '*hipertens*', '*corazon*', '*infarto*', '*arritmia', 'marcapasos', 'enalapril', 'losartan', '*cardiolog*', 'bypass', 'stent', 'arterioesclerosis', 'arteriosclerosis', 'ateroesclerosis', 'aterosclerosis'],
+    metabolica: ['*diabet*', 'insulina*', 'metformina', '*tiroides', 'levotiroxina', 'hipotiroid*', 'hipertiroid*'],
+    oncologica: ['*cancer*', '*tumor*', '*quimio*', '*oncolog*', '*biopsia*', '*metastasis', 'rayos'],
+    respiratoria: ['asma*', 'antiasmatic*', 'epoc', 'inhalador', 'salbutamol', 'broncoespasmo', 'oxigeno*'],
+    renal: ['rinon', 'renal', '*dialisis', 'higado', 'hepat*', 'cirrosis', 'crohn', 'celiac*'],
+    neuro: ['epilepsia', 'convulsion*', 'depresion', 'ansiedad', '*psiquiatr*', 'antidepresivo', 'esclerosis', 'parkinson', 'alzheimer'],
     discapacidad: ['discapacidad', 'cud', 'certificado unico'],
-    embarazo: ['embaraz', 'gestacion'],
-    internaciones: ['internad', 'internacion', 'operad', 'operacion', 'cirugia', 'me operaron'],
-    medicacion: ['medicacion', 'medicamento', 'pastilla', 'remedio', 'comprimido', 'me inyecto', 'levotiroxina', 'metformina', 'enalapril', 'losartan', 'insulina', 'salbutamol', 'antidepresivo', 'clonazepam', 'atorvastatina', 'anticoagulante'],
+    embarazo: ['embaraz*', 'gestacion'],
+    internaciones: ['*internad*', '*internacion', 'operado', 'operada', 'operacion', '*cirugia', 'me operaron'],
+    medicacion: ['*medicacion', 'medicamento*', 'pastilla', 'remedio', 'comprimido', 'me inyecto', 'levotiroxina', 'metformina', 'enalapril', 'losartan', 'insulina*', 'salbutamol', 'antidepresivo', 'clonazepam', 'atorvastatina', 'anticoagulante'],
     pendientes: ['me tengo que operar', 'tengo que hacerme', 'estudio pendiente', 'me indicaron', 'lista de espera']
   };
   const NEGACIONES = ['no', 'nunca', 'ningun', 'ninguna', 'ninguno', 'tampoco', 'jamas', 'nada'];
-  const AUDITORA_RE = /audit|operador|asesor|entrevist|agente|empresa|bot|broker|vendedor/;
+  // Quién habla por la empresa (las demás etiquetas son de la persona). «Bot» va como palabra entera: un apellido
+  // como Botana, Botta o Abbott no es un bot.
+  const AUDITORA_RE = /audit|operador|asesor|entrevist|agente|empresa|broker|vendedor|(?:^|[^a-z0-9])(?:ro|chat)?bots?(?![a-z0-9])/;
   /** Lo que dijo la persona: las líneas que no son de la auditora («Afiliado: …»); sin etiquetas, todo el texto. */
   function lineasAfiliado(txt) {
     const lineas = String(txt || '').split(/\n+/).map((l) => l.trim()).filter(Boolean);
@@ -558,13 +597,12 @@
   }
   /** Menciones de cada palabra clave, con si estaba negada («no tomo ninguna medicación»). */
   function buscar(lineas, claves) {
+    const patrones = claves.map((k) => ({ k, p: patronClave(k) })).filter((x) => x.p.texto);
     const out = [];
     lineas.forEach((l) => {
       norm(l).split(/[.!?;]+/).forEach((o) => {
-        claves.forEach((k) => {
-          const kk = norm(k);
-          if (!kk) return;
-          const i = o.indexOf(kk);
+        patrones.forEach(({ k, p }) => {
+          const i = ubicar(o, p);
           if (i < 0) return;
           // Solo las palabras de la misma frase (después de la última coma) cuentan para la negación
           const antes = o.slice(0, i).split(',').pop().split(/[^a-z0-9]+/).filter(Boolean).slice(-5);
@@ -619,7 +657,7 @@
       const m = buscar(lineas, p.palabrasClave).filter((x) => p.id === 'p_evasivas' || !x.negado);
       if (!m.length) return;
       const claves = [...new Set(m.map((x) => x.clave))];
-      observaciones.push({ parametroId: p.id, detalle: `${p.id === 'p_evasivas' ? 'Respuestas con dudas o evasivas' : 'Dijo'}: ${claves.map((k) => `«${k}»`).join(', ')} (${m.length === 1 ? 'una vez' : `${m.length} veces`}).`, gravedad: p.gravedad });
+      observaciones.push({ parametroId: p.id, detalle: `${p.id === 'p_evasivas' ? 'Respuestas con dudas o evasivas' : 'Dijo'}: ${claves.map((k) => `«${textoClave(k)}»`).join(', ')} (${m.length === 1 ? 'una vez' : `${m.length} veces`}).`, gravedad: p.gravedad });
       m.slice(0, 3).forEach((x) => { if (!fragmentos.some((g) => g.texto === x.frase)) fragmentos.push({ texto: x.frase, motivo: p.nombre }); });
       semaforo = peor(semaforo, 'revisar');
     });
@@ -832,6 +870,7 @@
     enFranja, siguienteEnFranja, textoFranja, instanteAR,
     corresponde, vigente, estadoDe, todas, preguntasPara, iniciar, guardarAvance, vincularGrabacion, grabacionDe, videoDe, registrarIntento,
     entradasAnalisis, huellaEntradas, desactualizado, ESQUEMA_INFORME, instruccionesIA, pedidoJsonIA, cruceTildes, analisisPorReglas, normalizarInforme, guardarInforme,
+    TEMAS, ubicarClave, textoClave,
     problemasCierre, documentoCierre, cerrar, verificarCierre, decidir,
     tipoPendiente, pendiente, esperaDecision, cerradasPor, resumen, transcripcionSimulada
   };

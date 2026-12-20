@@ -628,7 +628,7 @@
   const camposParametro = (p) => [
     { name: 'nombre', label: 'Nombre del parámetro', required: true, span: 2, value: p.nombre || '', attrs: 'maxlength="160"' },
     { name: 'instruccion', label: 'Instrucción para la IA', type: 'textarea', span: 2, value: p.instruccion || '', attrs: 'maxlength="1000" rows="3"', hint: 'Qué tiene que buscar o señalar en cada auditoría, en palabras simples.' },
-    { name: 'palabrasClave', label: 'Palabras clave (separadas por coma)', type: 'textarea', span: 2, value: (p.palabrasClave || []).join(', '), attrs: 'rows="2"', hint: 'Sin IA, se buscan en la transcripción. Con IA, la orientan.' },
+    { name: 'palabrasClave', label: 'Palabras clave (separadas por coma)', type: 'textarea', span: 2, value: (p.palabrasClave || []).join(', '), attrs: 'rows="2"', hint: 'Sin IA, se buscan en la transcripción como palabras enteras, también en plural. Con * al final suman otras terminaciones (oncolog*: oncólogo, oncóloga, oncología); con * adelante, cuentan también dentro de otra palabra (*cirugía: neurocirugía). Con IA, la orientan.' },
     { name: 'gravedad', label: 'Gravedad', type: 'select', value: p.gravedad || 'media', options: Object.entries(T.GRAVEDADES).map(([value, label]) => ({ value, label })) },
     { name: 'activo', label: 'Activo', type: 'switch', value: p.activo !== false }
   ];
@@ -945,7 +945,7 @@
       onSubmit: (v) => {
         const nombreP = String(v.nombre || '').replace(/\s+/g, ' ').trim();
         if (nombreP.length < 3) { ui.toast('Escribí el nombre del parámetro.', 'warn'); return false; }
-        const claves = String(v.palabrasClave || '').split(/[,\n]/).map((k) => k.trim()).filter((k) => k.length >= 2);
+        const claves = String(v.palabrasClave || '').split(/[,\n]/).map((k) => k.trim()).filter((k) => T.textoClave(k).length >= 2);
         const x = { nombre: nombreP, instruccion: String(v.instruccion || '').trim(), palabrasClave: [...new Set(claves)], gravedad: v.gravedad, activo: !!v.activo };
         if (i >= 0) ed.parametros[i] = Object.assign({}, ed.parametros[i], x);
         else ed.parametros.push(Object.assign({ id: '' }, x));

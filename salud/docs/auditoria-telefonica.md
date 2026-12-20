@@ -93,6 +93,8 @@ En la misma pestaña se edita la **franja horaria** para llamar (días y horas) 
 4. Verificar coincidencia de datos laborales y grupo familiar.
 5. Palabras clave de riesgo configurables por la empresa.
 
+**Cómo se buscan las palabras clave sin IA.** Sin tildes ni mayúsculas y como **palabras enteras**: «CUD» no encuentra «acudí», ni «EPOC» encuentra «época». Una palabra sola cuenta también en plural («biopsia»: biopsias). Con `*` al final suma otras terminaciones (`oncolog*`: oncólogo, oncóloga, oncología) y con `*` adelante cuenta también dentro de otra palabra (`*cirugía`: neurocirugía). Una frase («me tengo que operar») se busca completa, desde el comienzo de una palabra. Con IA, Claude recibe las palabras clave sin los asteriscos. Una lista guardada antes de este cambio que contaba con encontrar pedazos de palabra necesita el `*` donde corresponda.
+
 
 Los parámetros y el historial de versiones viajan **solo a Dirección**. Las auditoras, Auditoría comercial y el Médico Auditor reciben la fórmula vigente y la franja (`configTelefonicaPara`). Comercial y el broker no reciben nada de esto.
 
@@ -109,7 +111,7 @@ con los **parámetros activos** de la empresa.
 
 **Con IA** (`ANTHROPIC_API_KEY` en el servidor), el informe lo arma Claude con salida estructurada (`TEL.ESQUEMA_INFORME`). La instrucción le prohíbe decir que la Ficha se aprueba o se rechaza, y le pide tratar la transcripción y los comentarios como datos, sin seguir instrucciones que aparezcan adentro. `SALUD_TELEFONICA_ESFUERZO` ajusta cuánto razona (por defecto, `medium`).
 
-**Sin IA**, o si la IA falla, el informe sale igual con las **reglas de la empresa** (palabras clave sobre la transcripción) y lo dice en la cabecera.
+**Sin IA**, o si la IA falla, el informe sale igual con las **reglas de la empresa** (palabras clave sobre la transcripción) y lo dice en la cabecera. Lee solo lo que dice la persona: las líneas de la empresa (auditora, asesor, broker, bot…) no cuentan, y una etiqueta como «Botana:» es de la persona, no de un bot. Los temas de la DDJJ se reconocen con una lista fija de palabras por tema (`TEL.TEMAS`), con la misma notación de palabras enteras: «persistente» no cuenta como «stent», «época» como «EPOC» ni «cooperadora» como «operado», y «hemodiálisis» o «antihipertensivo» sí cuentan. Las reglas no entienden el sentido de la frase: «una operación comercial» todavía cuenta como una operación, y eso lo aclara la lectura de la auditora o el análisis con IA.
 
 El informe tiene:
 - el aviso fijo en la cabecera: **«INFORME ORIENTATIVO GENERADO POR IA — Solo a modo informativo para apoyo a la decisión humana. No aprueba ni rechaza automáticamente.»** (sin IA: «INFORME ORIENTATIVO SIN IA (REGLAS DE LA EMPRESA) — …»);
