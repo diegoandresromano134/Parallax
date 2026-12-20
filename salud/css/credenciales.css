@@ -209,11 +209,17 @@
 .app-carrusel .cred-ayuda { font-size: 11px; }
 /* Pantallas angostas: si la credencial del celular queda con menos de 330 px (su ancho en escritorio), se dibuja a 330 px
    y se achica entera, en proporción, para verse igual que en escritorio pero más chica. Sin soporte para esta cuenta,
-   la tarjeta se acomoda sola al ancho disponible. En escritorio no cambia nada. */
+   la tarjeta se acomoda sola al ancho disponible. En escritorio no cambia nada.
+   En la pantalla Credenciales digitales pasa lo mismo con menos de 350 px: más angosta, la tarjeta ya no tiene alto para
+   los datos de abajo (y un nombre largo en dos renglones), que quedaban cortados contra el borde. */
 .app-carrusel { container-type: inline-size; }
+.cred-ficha-izq { container-type: inline-size; }
 @supports (zoom: tan(atan2(1px, 1px))) {
   @container (max-width: 329.98px) {
     .app-carrusel .cred-pila { width: 330px; max-width: none; zoom: tan(atan2(100cqi, 330px)); }
+  }
+  @container (max-width: 349.98px) {
+    .cred-ficha-izq .cred-pila { width: 350px; max-width: none; zoom: tan(atan2(100cqi, 350px)); }
   }
 }
 .app-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 14px; font-size: 12.5px; background: var(--cyan-a10); border: 1px solid rgba(62, 230, 196, 0.28); }

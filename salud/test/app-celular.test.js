@@ -32,6 +32,9 @@ test('pantallas angostas: el celular se achica y la credencial se achica entera;
   assert.match(css, /\.app-carrusel \{ container-type: inline-size; \}/);
   const angosto = bloque(bloque(css, '@supports (zoom: tan(atan2(1px, 1px)))'), '@container (max-width: 329.98px)');
   assert.match(angosto, /\.app-carrusel \.cred-pila \{ width: 330px; max-width: none; zoom: tan\(atan2\(100cqi, 330px\)\); \}/);
-  // Es la única regla que achica algo: la credencial de la pantalla Credenciales digitales no cambia
-  assert.equal((css.replace('@supports (zoom: tan(atan2(1px, 1px)))', '').match(/\bzoom:/g) || []).length, 1);
+  // Solo dos reglas achican algo: esta y la de la pantalla Credenciales digitales, que hace lo mismo con su tarjeta
+  // por debajo de 350 px (test/credenciales-angosta.test.js). Una tercera tiene que sumarse acá a propósito
+  const sinComentarios = css.replace(/\/\*[\s\S]*?\*\//g, '').replace('@supports (zoom: tan(atan2(1px, 1px)))', '@supports');
+  const conZoom = sinComentarios.split('}').filter(t => /\bzoom:/.test(t)).map(t => { const p = t.split('{'); return p[p.length - 2].trim(); });
+  assert.deepEqual(conZoom, ['.app-carrusel .cred-pila', '.cred-ficha-izq .cred-pila']);
 });
